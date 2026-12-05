@@ -5,13 +5,16 @@ import type { Env } from '../env';
  * 等價搬進本 Worker 的 Cron Trigger。SQL 逐字取自 web 的 scripts/cleanup-*.sql，cutoff 與保留規則不得放寬。
  * 全部 idempotent（重跑 0 效果），與 web 的 workflow 並行期間互不影響。
  *
- * cron 表達式沿用原 workflow 的頻率；event.cron 必須與 wrangler.toml 的 crons 字串一致。
+ * Cloudflare Workers Free 每個帳號最多 5 個 Cron Trigger，所以整個 Worker 只註冊一個每 10 分鐘的 cron，
+ * 由 cleanupsDueAt() 依 event.scheduledTime（UTC）決定這一個 tick 要跑哪些清理：
+ * 每小時整點跑 rate_limit，每日 03:00 UTC 再加跑 invitations 與 shares（shares 原為 03:17，併入 03:00；皆 idempotent DELETE）。
  * 每支清理獨立 try/catch：失敗只 console.error，不影響同 cron 內其他支。
  * log 只寫表名與刪除筆數，不含任何使用者資料。刻意不發 Telegram（原 workflow 的失敗通知由 GitHub 端負責，這裡避免噪音）。
  */
-export const CRON_RATE_LIMIT = '0 * * * *'; // rate-limit-cleanup.yml：每小時
-export const CRON_SHARES = '17 3 * * *'; // share-cleanup.yml：每日 03:17 UTC
-export const CRON_INVITATIONS = '0 3 * * *'; // invitation-cleanup.yml：每日 03:00 UTC
+// 清理任務的鍵（不再是 cron 字串；原頻率見 cleanupsDueAt）。
+export const CRON_RATE_LIMIT = 'rate-limit'; // rate-limit-cleanup.yml：每小時
+export const CRON_SHARES = 'shares'; // share-cleanup.yml：每日（原 03:17 UTC，現 03:00）
+export const CRON_INVITATIONS = 'invitations'; // invitation-cleanup.yml：每日 03:00 UTC
 
 type Task = { table: string; sql: string };
 
@@ -51,7 +54,14 @@ const TASKS: Record<string, Task[]> = {
   [CRON_INVITATIONS]: [INVITATIONS],
 };
 
-export const isCleanupCron = (cron: string) => cron in TASKS;
+/** 每 10 分鐘 cron 的這個 tick（scheduledTime，UTC）該跑哪些清理；非整點回傳空陣列。 */
+export function cleanupsDueAt(scheduledTime: number): string[] {
+  const t = new Date(scheduledTime);
+  if (t.getUTCMinutes() !== 0) return [];
+  const due = [CRON_RATE_LIMIT];
+  if (t.getUTCHours() === 3) due.push(CRON_INVITATIONS, CRON_SHARES);
+  return due;
+}
 
 export async function runCleanup(env: Env, cron: string): Promise<void> {
   for (const t of TASKS[cron] ?? []) {

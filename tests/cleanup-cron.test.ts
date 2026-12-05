@@ -4,7 +4,7 @@
  * log 只含表名與筆數、cron 表達式對應正確的清理。
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { runCleanup, CRON_RATE_LIMIT, CRON_SHARES, CRON_INVITATIONS } from '../src/lib/cleanup-cron';
+import { runCleanup, cleanupsDueAt, CRON_RATE_LIMIT, CRON_SHARES, CRON_INVITATIONS } from '../src/lib/cleanup-cron';
 import worker from '../src/index';
 import type { Env } from '../src/env';
 import { createD1 } from './support/d1';
@@ -131,11 +131,34 @@ describe('排程分派與隔離', () => {
     expect(out).not.toMatch(/victim|tokhash|secret@/);
   });
 
-  it('worker.scheduled 依 event.cron 分派並 waitUntil', async () => {
+  it('worker.scheduled 依 scheduledTime 分派並 waitUntil（單一 */10 cron）', async () => {
     d1.raw.prepare('INSERT INTO rate_limit_buckets (bucket_key, count, window_start) VALUES (?, 1, ?)').run('old', nowMs() - 2 * H);
     const ps: Promise<unknown>[] = [];
-    worker.scheduled({ cron: CRON_RATE_LIMIT } as ScheduledController, mkEnv(), { waitUntil: (p: Promise<unknown>) => ps.push(p) } as unknown as ExecutionContext);
+    worker.scheduled({ cron: '*/10 * * * *', scheduledTime: Date.UTC(2026, 11, 5, 10, 0) } as ScheduledController, mkEnv(), { waitUntil: (p: Promise<unknown>) => ps.push(p) } as unknown as ExecutionContext);
     await Promise.all(ps);
     expect(count('rate_limit_buckets')).toBe(0);
+  });
+
+  it('worker.scheduled 非整點的 tick 不跑任何清理', async () => {
+    d1.raw.prepare('INSERT INTO rate_limit_buckets (bucket_key, count, window_start) VALUES (?, 1, ?)').run('old', nowMs() - 2 * H);
+    const ps: Promise<unknown>[] = [];
+    worker.scheduled({ cron: '*/10 * * * *', scheduledTime: Date.UTC(2026, 11, 5, 10, 10) } as ScheduledController, mkEnv(), { waitUntil: (p: Promise<unknown>) => ps.push(p) } as unknown as ExecutionContext);
+    await Promise.all(ps);
+    expect(count('rate_limit_buckets')).toBe(1);
+  });
+});
+
+describe('cleanupsDueAt（單一 */10 cron 下哪些清理到期，UTC）', () => {
+  const at = (h: number, m: number) => Date.UTC(2026, 11, 5, h, m);
+  it('非整點（分鐘 ≠ 0）：都不跑', () => {
+    for (const m of [10, 20, 30, 40, 50]) expect(cleanupsDueAt(at(3, m))).toEqual([]);
+    expect(cleanupsDueAt(at(10, 10))).toEqual([]);
+  });
+  it('整點：只跑 rate_limit', () => {
+    expect(cleanupsDueAt(at(10, 0))).toEqual([CRON_RATE_LIMIT]);
+    expect(cleanupsDueAt(at(0, 0))).toEqual([CRON_RATE_LIMIT]);
+  });
+  it('03:00 UTC：rate_limit + invitations + shares（每日清理併入同一 tick）', () => {
+    expect(cleanupsDueAt(at(3, 0)).sort()).toEqual([CRON_RATE_LIMIT, CRON_INVITATIONS, CRON_SHARES].sort());
   });
 });

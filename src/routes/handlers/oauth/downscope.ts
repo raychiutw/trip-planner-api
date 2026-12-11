@@ -42,6 +42,11 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   if (auth.restrictTrip !== undefined) {
     throw new AppError('PERM_DENIED', '受限 token 不可再 downscope');
   }
+  // 委派憑證（存取權杖、MCP OAuth token）不能換發：換到的受限 token 帶 restrictTrip，
+  // 會繞過委派憑證的存取範圍檢查（ADR-0014）。
+  if (auth.delegated !== undefined) {
+    throw new AppError('PERM_DENIED', '委派憑證不可 downscope');
+  }
 
   const body = await parseFormOrJson<{ trip_id?: unknown }>(context.request);
   const tripId = typeof body.trip_id === 'string' ? body.trip_id.trim() : '';

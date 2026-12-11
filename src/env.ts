@@ -1,5 +1,5 @@
 import type { AuthData } from './types';
-export type { AuthData } from './types';
+export type { AuthData, DelegatedCredential, DelegatedCredentialKind, TripRange } from './types';
 
 /** Worker 的 bindings 與設定。欄位由舊入口（functions/api/_types.ts）移植，隨各票接上才補齊。 */
 export interface Env {

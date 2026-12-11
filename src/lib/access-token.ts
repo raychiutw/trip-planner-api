@@ -23,6 +23,17 @@ export const ACCESS_TOKEN_MAX_DAYS = 90;
 export const ACCESS_TOKEN_IDLE_DAYS = 90;
 /** 建立時未指定存取範圍時的預設：只讀行程。 */
 export const DEFAULT_ACCESS_SCOPES: readonly AccessScope[] = ['trips:read'];
+/**
+ * 指定行程的建立檢查（存取權杖、MCP OAuth 同意共用）：`tripIds`（已去重）是否都是使用者目前所屬的行程。
+ * 之後被移出就自動碰不到，由權限 chokepoint 即時判定，這裡只管建立當下。
+ */
+export async function tripsAllBelongToUser(db: D1Database, userId: string, tripIds: readonly string[]): Promise<boolean> {
+  const row = await db
+    .prepare('SELECT COUNT(DISTINCT trip_id) AS n FROM trip_permissions WHERE user_id = ? AND trip_id IN (SELECT value FROM json_each(?))')
+    .bind(userId, JSON.stringify(tripIds))
+    .first<{ n: number }>();
+  return (row?.n ?? 0) === tripIds.length;
+}
 /** last_used_at 最多每分鐘寫一次，避免每個 MCP 請求都多一次 D1 寫入。 */
 const LAST_USED_THROTTLE_MS = 60_000;
 const DAY_MS = 24 * 60 * 60 * 1000;

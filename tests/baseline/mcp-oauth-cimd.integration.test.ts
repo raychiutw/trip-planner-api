@@ -330,7 +330,7 @@ describe('/authorize：resource 與回呼網址', () => {
     expect(bad.status).toBe(400);
   });
 
-  it('核發只給 trips:read（即使申請更多範圍）', async () => {
+  it('approve 沒帶勾選時只核發 trips:read（即使申請更多範圍）', async () => {
     const t = await tokensFor({ scope: 'trips:read trips:write favorites:read offline_access' });
     expect(t.scope).toBe('trips:read');
   });
@@ -456,13 +456,13 @@ describe('CIMD 快取過期後重抓失敗：/token、/revoke 退回曾驗證過
   });
 });
 
-describe('同意頁資料（沿用現有同意頁）', () => {
+describe('同意頁資料', () => {
   it('GET requests/:id 回 client 名稱、回呼主機、localhost 警示與 MCP 資訊', async () => {
     const res = await api.fetch(new Request(authorizeUrl({ code_challenge: 'c', scope: 'trips:read trips:write offline_access' })));
     const id = new URL(res.headers.get('Location')!).searchParams.get('request_id')!;
     const info = await (await api.get(`/api/oauth/authorize/requests/${id}`, { bearer: session })).json() as Record<string, unknown>;
     expect(info.client).toEqual({ client_id: CLAUDE_CODE_CIMD, app_name: 'Claude Code', kind: 'mcp_oauth' });
-    expect(info.scopes).toEqual(['trips:read']);
+    expect(info.scopes).toEqual(['trips:read', 'trips:write']);
     expect(info.redirect_host).toBe('127.0.0.1:41234');
     expect(info.localhost_redirect).toBe(true);
     expect(info.mcp).toEqual({ resource: MCP_URL, requested_scopes: ['trips:read', 'trips:write'], trip_range: { kind: 'all' } });
@@ -596,7 +596,7 @@ describe('即時失效：停權、撤銷（已連結的應用、RFC 7009）', ()
 });
 
 describe('403 insufficient_scope（step-up）', () => {
-  /** 直接造一張缺 trips:read 的 MCP OAuth token（#113 的流程一律核發 trips:read，造不出這種 token）。 */
+  /** 直接造一張缺 trips:read 的 MCP OAuth token（同意流程一定含 trips:read，造不出這種 token）。 */
   async function narrowToken(): Promise<string> {
     const token = `cimd-narrow-${crypto.randomUUID()}`;
     await db.prepare('INSERT INTO oauth_models (name, id, payload, expires_at) VALUES (?, ?, ?, ?)').bind(
@@ -627,11 +627,13 @@ describe('403 insufficient_scope（step-up）', () => {
     expect(res.headers.get('WWW-Authenticate')).toBe(EXPECTED);
   });
 
-  it('缺的範圍授權流程拿不到（目前只核發 trips:read）→ 不發 403 challenge（避免 client 無限重新授權），改由工具回錯誤', async () => {
-    const { access_token } = await tokensFor();
+  it('存取權杖缺範圍（不能 step-up，使用者要自己重建）→ 不發 403 challenge，改由工具回錯誤', async () => {
+    const created = await api.request('POST', '/api/account/access-tokens', { bearer: session, json: { name: 'step-up 測試', scopes: ['trips:read'], expiresInDays: 1 } });
+    expect(created.status).toBe(201);
+    const { token } = await created.json() as { token: string };
     const res = await api.fetch(new Request(MCP_URL, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', Authorization: `Bearer ${access_token}` },
+      headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', Authorization: `Bearer ${token}` },
       body: JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'deleteTrip', arguments: { tripId: TRIP_MINE } } }),
     }));
     expect(res.status).toBe(200);
@@ -645,5 +647,154 @@ describe('403 insufficient_scope（step-up）', () => {
     const { access_token } = await tokensFor();
     const res = await callTool(access_token, {});
     expect(res.status).toBe(200);
+  });
+});
+
+describe('同意頁勾選存取範圍與行程範圍（#116）', () => {
+  const TRIP_MINE_2 = 'cimd-trip-mine-2';
+  beforeAll(async () => {
+    await seedTrip(db, { id: TRIP_MINE_2, owner: OWNER, published: 0 });
+  });
+
+  /** 打開授權網址、拿到 request_id（不批准）。 */
+  async function openRequest(params: Record<string, string | undefined> = {}): Promise<{ id: string; verifier: string }> {
+    const { verifier, challenge } = await pkcePair();
+    const res = await api.fetch(new Request(authorizeUrl({ code_challenge: challenge, ...params })));
+    expect(res.status).toBe(302);
+    return { id: new URL(res.headers.get('Location')!).searchParams.get('request_id')!, verifier };
+  }
+
+  const approveWith = (id: string, json?: unknown) =>
+    api.request('POST', `/api/oauth/authorize/requests/${id}/approve`, { bearer: session, ...(json === undefined ? {} : { json }) });
+
+  async function exchange(approve: Response, verifier: string): Promise<{ access_token: string; refresh_token: string; scope: string }> {
+    expect(approve.status).toBe(200);
+    const code = new URL(((await approve.json()) as { redirect_to: string }).redirect_to).searchParams.get('code')!;
+    const res = await tokenRequest({ grant_type: 'authorization_code', code, code_verifier: verifier, redirect_uri: CALLBACK, resource: MCP_URL });
+    expect(res.status).toBe(200);
+    return res.json() as never;
+  }
+
+  async function listMyTrips(token: string): Promise<string[]> {
+    const res = await api.fetch(new Request(MCP_URL, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 9, method: 'tools/call', params: { name: 'listMyTrips', arguments: {} } }),
+    }));
+    expect(res.status).toBe(200);
+    const text = await res.text();
+    const json = JSON.parse(text.includes('data:') ? text.split('\n').find((l) => l.startsWith('data:'))!.slice(5) : text) as {
+      result: { structuredContent: { trips: Array<{ tripId: string }> } };
+    };
+    return json.result.structuredContent.trips.map((t) => t.tripId).sort();
+  }
+
+  it('批准時帶勾選的範圍與指定行程 → token 只帶這些範圍，只看得到指定的行程', async () => {
+    const { id, verifier } = await openRequest({ scope: 'trips:read trips:write favorites:read offline_access' });
+    const t = await exchange(await approveWith(id, { scopes: ['trips:read', 'trips:write'], trip_range: { kind: 'selected', tripIds: [TRIP_MINE_2] } }), verifier);
+    expect(t.scope).toBe('trips:read trips:write');
+    expect(await listMyTrips(t.access_token)).toEqual([TRIP_MINE_2]);
+  });
+
+  it('勾了 client 沒申請的範圍 → 400，授權請求不被消耗（改了再送可成功）', async () => {
+    const { id, verifier } = await openRequest({ scope: 'trips:read offline_access' });
+    const bad = await approveWith(id, { scopes: ['trips:read', 'trips:write'] });
+    expect(bad.status).toBe(400);
+    expect(((await bad.json()) as { error: { code: string } }).error.code).toBe('DATA_VALIDATION');
+    const t = await exchange(await approveWith(id, { scopes: ['trips:read'] }), verifier);
+    expect(t.scope).toBe('trips:read');
+  });
+
+  it('沒勾 trips:read → 400；scopes 空陣列、不認得的範圍、offline_access → 400', async () => {
+    const { id } = await openRequest({ scope: 'trips:read trips:write offline_access' });
+    for (const scopes of [['trips:write'], [], ['admin'], ['trips:read', 'offline_access']]) {
+      const res = await approveWith(id, { scopes });
+      expect(res.status, JSON.stringify(scopes)).toBe(400);
+    }
+  });
+
+  it('指定行程不是自己所屬的行程 → 400；tripIds 空陣列 → 400', async () => {
+    const { id } = await openRequest();
+    expect((await approveWith(id, { scopes: ['trips:read'], trip_range: { kind: 'selected', tripIds: [TRIP_MINE, TRIP_OTHER] } })).status).toBe(400);
+    expect((await approveWith(id, { trip_range: { kind: 'selected', tripIds: [] } })).status).toBe(400);
+    expect((await approveWith(id, { trip_range: { kind: 'some' } })).status).toBe(400);
+  });
+
+  it('沒帶 body（舊版 web）→ 只核發 trips:read、行程範圍全部', async () => {
+    const { id, verifier } = await openRequest({ scope: 'trips:read trips:write offline_access' });
+    const t = await exchange(await approveWith(id), verifier);
+    expect(t.scope).toBe('trips:read');
+    expect(await listMyTrips(t.access_token)).toEqual([TRIP_MINE, TRIP_MINE_2].sort());
+  });
+
+  it('只帶 trip_range → 範圍只有 trips:read；只帶 scopes → 行程範圍全部', async () => {
+    const a = await openRequest({ scope: 'trips:read trips:write offline_access' });
+    const ta = await exchange(await approveWith(a.id, { trip_range: { kind: 'selected', tripIds: [TRIP_MINE] } }), a.verifier);
+    expect(ta.scope).toBe('trips:read');
+    expect(await listMyTrips(ta.access_token)).toEqual([TRIP_MINE]);
+    const b = await openRequest({ scope: 'trips:read trips:write offline_access' });
+    const tb = await exchange(await approveWith(b.id, { scopes: ['trips:write', 'trips:read'] }), b.verifier);
+    expect(tb.scope).toBe('trips:read trips:write');
+    expect(await listMyTrips(tb.access_token)).toEqual([TRIP_MINE, TRIP_MINE_2].sort());
+  });
+
+  it('refresh 後仍只帶勾選的範圍與行程範圍；「已連結的應用」顯示勾選結果', async () => {
+    const { id, verifier } = await openRequest({ scope: 'trips:read favorites:read offline_access' });
+    const t = await exchange(await approveWith(id, { scopes: ['trips:read', 'favorites:read'], trip_range: { kind: 'selected', tripIds: [TRIP_MINE_2] } }), verifier);
+    const r = await tokenRequest({ grant_type: 'refresh_token', refresh_token: t.refresh_token, resource: MCP_URL });
+    expect(r.status).toBe(200);
+    const t2 = await r.json() as { access_token: string; scope: string };
+    expect(t2.scope).toBe('trips:read favorites:read');
+    expect(await listMyTrips(t2.access_token)).toEqual([TRIP_MINE_2]);
+    const list = await (await api.get('/api/account/connected-apps', { bearer: session })).json() as { apps: Array<Record<string, unknown>> };
+    expect(list.apps.find((a) => a.client_id === CLAUDE_CODE_CIMD)).toMatchObject({
+      scopes: ['trips:read', 'favorites:read'], trip_range: { kind: 'selected', tripIds: [TRIP_MINE_2] },
+    });
+  });
+
+  it('預先註冊的 client 帶 scopes／trip_range → 400；帶空物件照常（與沒帶相同）', async () => {
+    await db.prepare(`INSERT OR IGNORE INTO client_apps (client_id, client_type, app_name, redirect_uris, allowed_scopes, status)
+      VALUES ('cimd-reg-partner', 'public', 'Partner', ?, ?, 'active')`).bind(JSON.stringify(['https://partner.example/cb']), JSON.stringify(['openid'])).run();
+    const reg = (async () => {
+      const { challenge } = await pkcePair();
+      const res = await api.fetch(new Request(authorizeUrl({ client_id: 'cimd-reg-partner', redirect_uri: 'https://partner.example/cb', scope: 'openid', code_challenge: challenge, resource: undefined })));
+      return new URL(res.headers.get('Location')!).searchParams.get('request_id')!;
+    });
+    const id = await reg();
+    expect((await approveWith(id, { scopes: ['trips:read'] })).status).toBe(400);
+    expect((await approveWith(id, {})).status).toBe(200);
+  });
+
+  it('GET requests/:id 的 scopes＝預設勾選（client 申請的存取範圍，加上必勾的 trips:read）', async () => {
+    const get = async (scope: string) => {
+      const { id } = await openRequest({ scope });
+      return (await (await api.get(`/api/oauth/authorize/requests/${id}`, { bearer: session })).json() as { scopes: string[]; mcp: { requested_scopes: string[] } });
+    };
+    const a = await get('favorites:read trips:write trips:read offline_access');
+    expect(a.scopes).toEqual(['trips:read', 'trips:write', 'favorites:read']);
+    expect(a.mcp.requested_scopes).toEqual(['favorites:read', 'trips:write', 'trips:read']);
+    const b = await get('trips:delete offline_access');
+    expect(b.scopes).toEqual(['trips:read', 'trips:delete']);
+  });
+
+  it('step-up：只有 trips:read 的 token 呼叫 deleteTrip → 403 insufficient_scope；帶該範圍重新授權、照預設勾選批准後可執行', async () => {
+    const { id, verifier } = await openRequest();
+    const t = await exchange(await approveWith(id, { scopes: ['trips:read'] }), verifier);
+    const del = (token: string) => api.fetch(new Request(MCP_URL, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'deleteTrip', arguments: { tripId: 'cimd-trip-nonexistent' } } }),
+    }));
+    const res = await del(t.access_token);
+    expect(res.status).toBe(403);
+    expect(res.headers.get('WWW-Authenticate')).toContain('scope="trips:delete"');
+
+    const again = await openRequest({ scope: 'trips:delete' });
+    const info = await (await api.get(`/api/oauth/authorize/requests/${again.id}`, { bearer: session })).json() as { scopes: string[] };
+    const t2 = await exchange(await approveWith(again.id, { scopes: info.scopes }), again.verifier);
+    expect(t2.scope).toBe('trips:read trips:delete');
+    const res2 = await del(t2.access_token);
+    expect(res2.status).toBe(200);
+    expect(res2.headers.get('WWW-Authenticate')).toBeNull();
   });
 });

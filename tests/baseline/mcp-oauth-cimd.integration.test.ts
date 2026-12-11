@@ -512,6 +512,20 @@ describe('403 insufficient_scope（step-up）', () => {
     expect(res.headers.get('WWW-Authenticate')).toBe(EXPECTED);
   });
 
+  it('缺的範圍授權流程拿不到（目前只核發 trips:read）→ 不發 403 challenge（避免 client 無限重新授權），改由工具回錯誤', async () => {
+    const { access_token } = await tokensFor();
+    const res = await api.fetch(new Request(MCP_URL, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', Authorization: `Bearer ${access_token}` },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'deleteTrip', arguments: { tripId: TRIP_MINE } } }),
+    }));
+    expect(res.status).toBe(200);
+    expect(res.headers.get('WWW-Authenticate')).toBeNull();
+    const text = await res.text();
+    expect(text).toContain('"isError":true');
+    expect(await db.prepare('SELECT id FROM trips WHERE id = ?').bind(TRIP_MINE).first()).not.toBeNull();
+  });
+
   it('範圍足夠時照常執行', async () => {
     const { access_token } = await tokensFor();
     const res = await callTool(access_token, {});

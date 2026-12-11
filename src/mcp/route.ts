@@ -22,6 +22,7 @@ import type { AuthData } from '../types';
 import { recordSecurityEvent } from '../lib/security-events';
 import { apiLogs } from '../middleware/api-logs';
 import { hasTripScope } from '../lib/permissions';
+import { MCP_GRANTED_SCOPES } from '../lib/oauth-server/validate-authorize-request';
 import type { McpCallerContext } from './call-handler';
 import { bearerChallenge, MCP_PATH, mcpResourceUrl, registerMcpDiscoveryRoutes } from './discovery';
 import { mcpToolCallRateLimit } from './rate-limit';
@@ -57,6 +58,18 @@ export async function resolveMcpCredential(db: D1Database, token: string, resour
   return resolveMcpOAuthToken(db, token, resource);
 }
 
+/**
+ * MCP OAuth client 重新走一次授權流程，「有可能」拿到 `scope` 嗎？是才對缺這個範圍的請求發 403 insufficient_scope
+ * （MCP「Scope Challenge Handling」：client 收到後會帶著該範圍重新授權）。拿不到還發 challenge，client 會無限重新授權。
+ *
+ * 目前同意頁不能勾選範圍，授權流程一律只核發 MCP_GRANTED_SCOPES（trips:read），所以只有 trips:read 拿得到；
+ * 其餘範圍改由工具回錯誤。同意頁開放勾選範圍（raychiutw/trip-planner#1775）上線後，改這個函式即可
+ * （例如改成 CIMD_ALLOWED_SCOPES 內的範圍都算拿得到）。
+ */
+export function mcpOAuthStepUpObtainable(scope: string): boolean {
+  return MCP_GRANTED_SCOPES.includes(scope);
+}
+
 /** 只認 `Authorization: Bearer <MCP 憑證>`；其餘（含沒帶、DPoP、web／App token）一律 401。 */
 const mcpAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
   const header = c.req.header('Authorization');
@@ -72,11 +85,11 @@ const mcpAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
     await recordSecurityEvent(c.env, c.req.raw, { kind: 'auth_failure', reason: token ? 'invalid_token' : 'malformed_authorization' });
     return unauthorized(c.env, c.req.raw, !!token);
   }
-  // MCP OAuth token 缺工具需要的範圍 → 403 insufficient_scope，讓 client 走 step-up 重新授權。
-  // 存取權杖不能 step-up（使用者要自己重建），維持由工具回錯誤。
+  // MCP OAuth token 缺工具需要的範圍、且重新授權拿得到 → 403 insufficient_scope，讓 client 走 step-up 重新授權。
+  // 重新授權也拿不到的範圍、以及存取權杖（不能 step-up，使用者要自己重建）維持由工具回錯誤。
   if (auth.delegated?.kind === 'mcp_oauth') {
     const required = MCP_TOOL_SCOPES[(await calledToolName(c.req.raw)) ?? ''];
-    if (required && !hasTripScope(auth, required)) {
+    if (required && !hasTripScope(auth, required) && mcpOAuthStepUpObtainable(required)) {
       const res = errorResponse(new AppError('PERM_DENIED', `存取範圍不足：需要 ${required}`));
       res.headers.set('WWW-Authenticate', bearerChallenge(c.env, c.req.raw, 'insufficient_scope', [required]));
       return res;

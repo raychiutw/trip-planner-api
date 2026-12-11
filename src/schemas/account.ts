@@ -106,6 +106,7 @@ export const Account_ConnectedAppRevoked = z.object({
 export const Account_ChangePasswordBody = z.object({
   current_password: z.string().optional().openapi({ description: '目前密碼；沒帶或錯誤一律 CHANGE_PASSWORD_CURRENT_INVALID' }),
   new_password: z.string().openapi({ description: '新密碼，至少 8 字元，不可與目前密碼相同' }),
+  revoke_access_tokens: z.boolean().optional().openapi({ description: 'true＝同時撤銷這個帳號所有的存取權杖（第三方工具會立即無法連線）；沒帶或 false＝不撤銷。不是布林值 → 400 DATA_VALIDATION。每張被撤銷的權杖記入 auth_audit_log（access_token_revoke）' }),
 }).openapi('Account_ChangePasswordBody');
 
 export const Account_DeletePreview = z.object({
@@ -385,7 +386,7 @@ export const Account_AccessTokenCreateBody = z.object({
   name: z.string().trim().min(1).max(50).openapi({ description: '名稱（讓使用者辨認用途，例如 MuseBot），1–50 字' }),
   scopes: z.array(AccessScopeSchema).min(1).optional().openapi({ description: '存取範圍；沒帶預設只有 trips:read' }),
   tripRange: Account_TripRange.optional().openapi({ description: '行程範圍；沒帶預設全部行程' }),
-  expiresInDays: z.number().int().min(1).max(90).optional().openapi({ description: '幾天後到期，1–90，預設 30' }),
+  expiresInDays: z.number().int().min(1).max(90).openapi({ description: '幾天後到期，1–90，必填（介面預設 30 天由 client 帶）。另有閒置失效：最後一次使用（從未使用則自建立起）超過 90 天即失效' }),
 }).openapi('Account_AccessTokenCreateBody');
 
 export const Account_AccessToken = z.object({

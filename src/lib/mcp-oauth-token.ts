@@ -32,7 +32,7 @@ export function parseTripRange(v: unknown): TripRange {
   return { kind: 'selected', tripIds: [] };
 }
 
-interface Row { payload: string; expires_at: number; u_email: string | null; u_status: string | null }
+interface Row { payload: string; expires_at: number; u_email: string | null; u_status: string | null; app_name: string | null; cimd_name: string | null }
 
 /**
  * MCP OAuth token 的解析入口：明文 → AuthData（`delegated.kind: 'mcp_oauth'`），無效回 null。
@@ -41,9 +41,12 @@ interface Row { payload: string; expires_at: number; u_email: string | null; u_s
 export async function resolveMcpOAuthToken(db: D1Database, token: string, resource: string, now = Date.now()): Promise<AuthData | null> {
   const row = await db
     .prepare(
-      `SELECT m.payload, m.expires_at, u.email AS u_email, u.status AS u_status
+      `SELECT m.payload, m.expires_at, u.email AS u_email, u.status AS u_status,
+              ca.app_name, cc.client_name AS cimd_name
          FROM oauth_models m
          LEFT JOIN users u ON u.id = json_extract(m.payload, '$.user_id')
+         LEFT JOIN client_apps ca ON ca.client_id = json_extract(m.payload, '$.client_id')
+         LEFT JOIN oauth_cimd_clients cc ON cc.client_id = json_extract(m.payload, '$.client_id')
         WHERE m.name = 'AccessToken' AND m.id = ?`,
     )
     .bind(token)
@@ -71,6 +74,19 @@ export async function resolveMcpOAuthToken(db: D1Database, token: string, resour
     grantId: p.grantId,
     isFirstPartyClient: false,
     clientFirstParty: null,
-    delegated: { kind: 'mcp_oauth', credentialId: p.grantId, tripRange: parseTripRange(p.trip_range) },
+    delegated: {
+      kind: 'mcp_oauth',
+      credentialId: p.grantId,
+      tripRange: parseTripRange(p.trip_range),
+      name: row.app_name ?? row.cimd_name ?? hostOf(p.client_id),
+    },
   };
+}
+
+function hostOf(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return url;
+  }
 }

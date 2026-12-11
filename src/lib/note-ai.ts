@@ -49,7 +49,7 @@ interface NoteAiJobRow {
   status: NoteAiJobStatus;
 }
 
-function compact(value: string): string {
+export function compact(value: string): string {
   return value
     .normalize('NFKC')
     .toLocaleLowerCase('zh-Hant')

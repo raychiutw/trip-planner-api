@@ -20,6 +20,14 @@ const rowBase = {
   version: z.number().int().openapi({ description: '樂觀鎖版本；每次 PATCH／reorder 加 1。' }),
   createdAt: z.string(),
   updatedAt: z.string(),
+  botName: z.string().nullable().openapi({ description: '最後寫入的 Bot 名稱（存取權杖或已連結的應用）；人工項目為 null。' }),
+  botWrittenAt: z.string().nullable(),
+};
+
+const maintenanceColumns = {
+  origin: z.enum(['human', 'ai']),
+  managedBy: z.enum(['human', 'ai']),
+  semanticKey: z.string().nullable(),
 };
 
 /** AI 維護欄位（只有 pretrip／emergency 兩張表有，migration 0091）。 */
@@ -40,6 +48,7 @@ export const Notes_Flight = z.object({
   departAt: z.string(),
   arriveAt: z.string(),
   note: z.string(),
+  ...maintenanceColumns,
 }).openapi('Notes_Flight');
 
 /** trip_lodgings 的文字欄位在 migration 0074 重建表時沒有 NOT NULL，未帶的欄位回 null。 */
@@ -52,6 +61,7 @@ export const Notes_Lodging = z.object({
   bookingNo: z.string().nullable(),
   phone: z.string().nullable(),
   note: z.string().nullable(),
+  ...maintenanceColumns,
 }).openapi('Notes_Lodging');
 
 export const Notes_Reservation = z.object({
@@ -63,6 +73,7 @@ export const Notes_Reservation = z.object({
   reservationNo: z.string(),
   phone: z.string(),
   note: z.string(),
+  ...maintenanceColumns,
 }).openapi('Notes_Reservation');
 
 export const Notes_PretripNote = z.object({

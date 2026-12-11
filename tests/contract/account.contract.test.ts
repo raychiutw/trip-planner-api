@@ -265,11 +265,11 @@ describe('/api/account/access-tokens（存取權杖）', () => {
   });
   it('POST 400（文件與 handler 都判定不合法）／409 ACCESS_TOKEN_LIMIT_REACHED', async () => {
     const s = await sessionFor(db, 'acct-pat-limit@test.com');
-    for (const json of [{ name: '' }, { name: 'x', scopes: ['admin'] }, { name: 'x', expiresInDays: 0 }, { name: 'x', tripRange: { kind: 'selected', tripIds: [] } }]) {
+    for (const json of [{ name: '' }, { name: 'x', scopes: ['admin'] }, { name: 'x', expiresInDays: 0 }, { name: 'x', tripRange: { kind: 'selected', tripIds: [] } }, { name: 'x' }]) {
       await expectApiError(await hit(R, 'post', R, { bearer: s.bearer, json: invalid(S.Account_AccessTokenCreateBody, json) }), 400, 'DATA_VALIDATION');
     }
-    for (let i = 0; i < 10; i++) expect((await hit(R, 'post', R, { bearer: s.bearer, json: { name: `t${i}` } })).status).toBe(201);
-    await expectApiError(await hit(R, 'post', R, { bearer: s.bearer, json: { name: 'over' } }), 409, 'ACCESS_TOKEN_LIMIT_REACHED');
+    for (let i = 0; i < 10; i++) expect((await hit(R, 'post', R, { bearer: s.bearer, json: { name: `t${i}`, expiresInDays: 30 } })).status).toBe(201);
+    await expectApiError(await hit(R, 'post', R, { bearer: s.bearer, json: { name: 'over', expiresInDays: 30 } }), 409, 'ACCESS_TOKEN_LIMIT_REACHED');
   });
   it('未登入 → 401；第三方 client／受限 token → 403', async () => {
     await expectApiError(await hit(R, 'get', R), 401, 'AUTH_REQUIRED');

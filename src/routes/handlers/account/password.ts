@@ -1,9 +1,13 @@
 /**
  * POST /api/account/password — 已登入的「變更密碼」（spec flutter#529）
- * Body: { current_password, new_password }
+ * Body: { current_password, new_password, revoke_access_tokens? }
  *
  * 與 /api/oauth/reset-password 不同：這裡靠「目前密碼」確認本人，不靠信件連結。
- * 成功後：更新密碼 → 撤銷「其他」grant（保留目前這個）→ 寄通知信（best-effort）→ 稽核。
+ * 成功後：（選擇撤銷時）撤銷所有存取權杖 → 更新密碼 → 撤銷「其他」grant（保留目前這個）→ 寄通知信（best-effort）→ 稽核。
+ *
+ * `revoke_access_tokens`（#111）：true＝同時撤銷所有存取權杖，由呼叫端（web／App）讓使用者選；沒帶或 false＝不撤銷。
+ * 撤銷放在更新密碼之前且不吞錯：使用者明確要求的安全動作不能 best-effort；若之後更新密碼失敗，
+ * 權杖已撤銷只是比較保守，不會留下「以為撤銷了其實沒有」的狀態。每張被撤銷的權杖各記一筆 access_token_revoke。
  *
  * 目前密碼錯回 403 而非 401：401 會被 client 當成登入過期而清掉憑證。
  * 限流以使用者為單位：只計失敗，成功清零；沿用 LOGIN 政策（第 6 次錯才上鎖）。
@@ -13,6 +17,7 @@ import { AppError, buildRateLimitResponse } from '../../../errors';
 import { hashPassword, verifyPassword, MIN_PASSWORD_LEN } from '../../../lib/password';
 import { bumpRateLimit, checkRateLimit, resetRateLimit, RATE_LIMITS } from '../../../lib/rate-limit';
 import { D1Adapter } from '../../../lib/oauth-d1-adapter';
+import { accessTokenClientId, revokeAllAccessTokens } from '../../../lib/access-token';
 import { recordAuthEvent } from '../../../lib/auth-audit';
 import { recordEmailEvent } from '../../../lib/audit';
 import { sendEmail, EmailError } from '../../../lib/email';
@@ -26,6 +31,7 @@ import type { Env } from '../../../env';
 interface Body {
   current_password?: unknown;
   new_password?: unknown;
+  revoke_access_tokens?: unknown;
 }
 
 export const onRequestPost: PagesFunction<Env> = async (context) => {
@@ -49,6 +55,11 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   const body = (await parseJsonBody<Body>(request)) ?? {};
   const current = typeof body.current_password === 'string' ? body.current_password : '';
   const next = typeof body.new_password === 'string' ? body.new_password : '';
+  if (body.revoke_access_tokens !== undefined && typeof body.revoke_access_tokens !== 'boolean') {
+    await audit('failure', 'invalid_body');
+    throw new AppError('DATA_VALIDATION', '欄位不正確：revoke_access_tokens');
+  }
+  const revokeAccessTokens = body.revoke_access_tokens === true;
 
   const identity = await env.DB
     .prepare(`SELECT password_hash FROM auth_identities WHERE user_id = ? AND provider = 'local' AND password_hash IS NOT NULL`)
@@ -73,6 +84,17 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   if (next === current) {
     await audit('failure', 'same_password');
     throw new AppError('CHANGE_PASSWORD_SAME');
+  }
+
+  const revokedAccessTokenIds = revokeAccessTokens ? await revokeAllAccessTokens(env.DB, user.uid) : [];
+  for (const id of revokedAccessTokenIds) {
+    await recordAuthEvent(env.DB, request, {
+      eventType: 'access_token_revoke',
+      outcome: 'success',
+      userId: user.uid,
+      clientId: accessTokenClientId(id),
+      metadata: { accessTokenId: id, reason: 'password_change' },
+    }, env);
   }
 
   await env.DB
@@ -106,7 +128,11 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     // eslint-disable-next-line no-console
     console.error('[change-password] confirmation failed:', (err as Error).message);
   }
-  await audit('success', undefined, revokeFailed ? { revoke_failed: true } : undefined);
+  const successMeta = {
+    ...(revokeFailed ? { revoke_failed: true } : {}),
+    ...(revokeAccessTokens ? { revoked_access_tokens: revokedAccessTokenIds.length } : {}),
+  };
+  await audit('success', undefined, Object.keys(successMeta).length ? successMeta : undefined);
   return rawJson({ ok: true });
 };
 

@@ -8,7 +8,6 @@
 import { AppError } from '../../../errors';
 import { requireAccountUser } from '../../../lib/account-user';
 import {
-  ACCESS_TOKEN_DEFAULT_DAYS,
   DEFAULT_ACCESS_SCOPES,
   accessTokenClientId,
   createAccessToken,
@@ -50,7 +49,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     name: body.name,
     scopes: body.scopes ?? DEFAULT_ACCESS_SCOPES,
     tripRange: tripRange.kind === 'selected' ? { kind: 'selected', tripIds: [...new Set(tripRange.tripIds)] } : tripRange,
-    expiresInDays: body.expiresInDays ?? ACCESS_TOKEN_DEFAULT_DAYS,
+    expiresInDays: body.expiresInDays,
   });
   if (!created) throw new AppError('ACCESS_TOKEN_LIMIT_REACHED');
 

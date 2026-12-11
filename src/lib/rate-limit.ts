@@ -285,6 +285,7 @@ export const RATE_LIMITS = {
   // #119：新建行程（POST /api/trips，含公開 MCP createTrip）比照 clone 做 per-user＋per-IP 兩層，
   // 疊在 MAX_TRIPS_PER_USER 之上。建立空行程比 clone 便宜，門檻放寬一級：30/hr/帳號、60/hr/IP，
   // 真人建立行程的節奏打不中；擋的是持 trips:write 的第三方迴圈灌空行程。經 MCP 時 IP＝cred:<id>（per-credential）。
+  // #120：匯入（POST /api/trips/import，含 MCP importTrip）沿用這兩個數值（owner 決定同值），bucket 另開 trip-import:*。
   TRIP_CREATE_PER_USER: { maxAttempts: 30, windowMs: 60 * 60 * 1000, lockoutMs: 60 * 60 * 1000 },
   TRIP_CREATE_PER_IP: { maxAttempts: 60, windowMs: 60 * 60 * 1000, lockoutMs: 60 * 60 * 1000 },
   // #1597：AI 聊天請求每帳號 — 每筆都會喚起一次 AI 處理（額度有限）。30/hr 遠高於真人對話節奏，

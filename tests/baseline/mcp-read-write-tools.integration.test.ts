@@ -44,7 +44,7 @@ afterAll(async () => {
 });
 
 async function createToken(body: Record<string, unknown>, bearer = ownerSession): Promise<{ token: string; id: string }> {
-  const res = await api.request('POST', '/api/account/access-tokens', { bearer, json: { name: 'tool', ...body } });
+  const res = await api.request('POST', '/api/account/access-tokens', { bearer, json: { name: 'tool', expiresInDays: 30, ...body } });
   expect(res.status).toBe(201);
   const json = await res.json() as { token: string; accessToken: { id: string } };
   return { token: json.token, id: json.accessToken.id };

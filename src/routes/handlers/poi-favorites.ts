@@ -11,7 +11,7 @@ import { AppError } from '../../errors';
 import { buildRateLimitResponse } from '../../errors';
 import { json, parseJsonBody } from '../../lib/utils';
 import { bumpRateLimit, RATE_LIMITS } from '../../lib/rate-limit';
-import { assertNotTripRestricted } from '../../lib/permissions';
+import { assertDelegatedScopeAllowed, isTripInDelegatedRange } from '../../lib/permissions';
 import {
   pickFavoriteBucketForActor,
   preGateFavoriteThrottle,
@@ -28,8 +28,8 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
   const auth = (context.data as { auth?: AuthData }).auth ?? null;
   // restrict_trip token 不可碰跨 trip 的 user 收藏（favorites 是 user-scoped，非單 trip）
   // — security-auditor HIGH：v2.55.56 downscoped token 的 user_id=owner，此 user-path
-  //   會列舉 owner 全跨 trip 收藏。containment。
-  if (auth) assertNotTripRestricted(auth);
+  //   會列舉 owner 全跨 trip 收藏。containment。委派憑證（ADR-0014）要 favorites:read。
+  if (auth) assertDelegatedScopeAllowed(auth, 'favorites:read');
 
   // anonymous / service-token without userId → []
   let effectiveUserId: string;
@@ -93,7 +93,9 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
 
   const enriched = (results ?? []).map((r) => {
     const { usages_json, ...rest } = r as Record<string, unknown> & { usages_json?: string };
-    return { ...rest, usages: usages_json ? JSON.parse(usages_json) : [] };
+    const usages = (usages_json ? JSON.parse(usages_json) : []) as Array<{ tripId: string }>;
+    // 委派憑證只限部分行程時，usages 不透露範圍外的行程（名稱、天數）
+    return { ...rest, usages: auth ? usages.filter((u) => isTripInDelegatedRange(auth, u.tripId)) : usages };
   });
 
   return json(enriched);
@@ -101,8 +103,9 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
 
 export const onRequestPost: PagesFunction<Env> = async (context) => {
   // restrict_trip token 不可寫跨 trip 的 user 收藏（favorites user-scoped）— containment。
+  // 委派憑證（ADR-0014）要 favorites:write。
   const auth = (context.data as { auth?: AuthData }).auth ?? null;
-  if (auth) assertNotTripRestricted(auth);
+  if (auth) assertDelegatedScopeAllowed(auth, 'favorites:write');
 
   // v2.33.105 SEC-2: pre-gate per-IP throttle 在 actor resolve 之前。寬鬆
   // 200/5min/IP，正常 user 不會打中；攻擊者 hammer 才會觸 lock。

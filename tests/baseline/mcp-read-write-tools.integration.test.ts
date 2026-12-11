@@ -191,11 +191,14 @@ describe('寫入工具', () => {
     await client.close();
   });
 
-  it('工具清單不含刪除類工具（#110 範圍）', async () => {
+  it('工具清單含讀寫工具；刪除與移除類工具都需要 trips:delete／trips:manage／favorites:write（#110）', async () => {
     const client = await connect((await createToken(WRITE)).token);
     const names = (await client.listTools()).tools.map((t) => t.name);
     expect(names).toEqual(expect.arrayContaining(['listMyTrips', 'getTrip', 'getDay', 'poiSearch', 'addEntry', 'patchEntry', 'createRequest', 'runHealthCheck', 'generateNotes']));
-    expect(names.filter((n) => /delete|remove/i.test(n))).toEqual([]);
+    // trips:write 的權杖看得到刪除類工具，但呼叫會被存取範圍擋下
+    const r = await client.callTool({ name: 'deleteTrip', arguments: { tripId: TRIP } });
+    expect(r.isError).toBe(true);
+    expect(text(r)).toContain('trips:delete');
     await client.close();
   });
 });

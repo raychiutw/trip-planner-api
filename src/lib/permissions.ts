@@ -28,10 +28,33 @@ export function assertNotTripRestricted(auth: AuthData): void {
   if (auth.restrictTrip !== undefined) {
     throw new AppError('PERM_DENIED', '受限 token 不可執行擁有者層級操作');
   }
-  // 委派憑證（ADR-0014）：擁有者層級與帳號層級操作先一律 fail closed；
-  // trips:delete／trips:manage／favorites:* 由之後的票在各自的端點依存取範圍開放。
+  // 委派憑證（ADR-0014）一律拒絕：帳號層級操作（requireAccountUser、個人資料等）不在任何存取範圍內。
+  // 依存取範圍開放給委派憑證的端點改用 assertDelegatedScopeAllowed。
   if (auth.delegated !== undefined) {
     throw new AppError('PERM_DENIED', '委派憑證不可執行此操作');
+  }
+}
+
+/**
+ * 依存取範圍開放給委派憑證的擁有者層級或使用者層級操作（ADR-0014，#110）：刪除行程（`trips:delete`）、
+ * 成員與邀請管理（`trips:manage`）、收藏（`favorites:*`）。
+ *
+ * - 自家受限 token（`restrictTrip`）：一律拒絕，與 assertNotTripRestricted 相同（行為不變）。
+ * - 委派憑證：必須帶 `delegatedScope`；給了 `tripId` 時還要在行程範圍內。
+ *   **只檢查存取範圍上限**，成員角色（例如僅擁有者）仍由呼叫端照原本邏輯判斷——
+ *   member 拿 `trips:manage` 也不能做擁有者層級操作。
+ * - 其他憑證：放行（no-op），交給呼叫端既有的檢查。
+ */
+export function assertDelegatedScopeAllowed(auth: AuthData, delegatedScope: AccessScope, tripId?: string): void {
+  if (auth.restrictTrip !== undefined) {
+    throw new AppError('PERM_DENIED', '受限 token 不可執行擁有者層級操作');
+  }
+  if (auth.delegated === undefined) return;
+  if (!hasAccessScope(auth.scopes ?? [], delegatedScope)) {
+    throw new AppError('PERM_DENIED', `存取範圍不足：需要 ${delegatedScope}`);
+  }
+  if (tripId !== undefined && !isTripInDelegatedRange(auth, tripId)) {
+    throw new AppError('PERM_DENIED');
   }
 }
 
@@ -90,6 +113,29 @@ export async function requireTripWrite(
   tripId: string,
 ): Promise<void> {
   if (!(await hasWritePermission(db, auth, tripId))) throw new AppError('PERM_DENIED');
+}
+
+/**
+ * 寫入層級角色（owner／member，排除 viewer）、但委派憑證要的存取範圍不是 `trips:write` 的行程操作（ADR-0014）：
+ * 刪除行程項目與備選（`trips:delete`）、分享連結（`trips:manage`）。
+ * 委派憑證：存取範圍＋行程範圍＋當下成員角色取交集（`trips:delete`／`trips:manage` 不隱含 `trips:write`，反之亦然）。
+ * 其他憑證（第一方 session、自家受限 token、第三方 OAuth）行為與 requireTripWrite 完全相同。
+ */
+export async function requireTripRoleWrite(
+  db: D1Database,
+  auth: AuthData,
+  tripId: string,
+  delegatedScope: AccessScope,
+): Promise<void> {
+  if (!auth.delegated) return requireTripWrite(db, auth, tripId);
+  if (!auth.userId || !hasAccessScope(auth.scopes ?? [], delegatedScope) || !isTripInDelegatedRange(auth, tripId)) {
+    throw new AppError('PERM_DENIED');
+  }
+  const row = await db
+    .prepare("SELECT 1 FROM trip_permissions WHERE user_id = ? AND trip_id = ? AND role != 'viewer'")
+    .bind(auth.userId, tripId)
+    .first();
+  if (!row) throw new AppError('PERM_DENIED');
 }
 
 

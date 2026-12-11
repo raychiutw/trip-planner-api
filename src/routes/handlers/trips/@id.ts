@@ -1,5 +1,5 @@
 import { logAudit, computeDiff, auditActor } from '../../../lib/audit';
-import { assertNotTripRestricted, hasWritePermission, requireAuth, requireTripReadAccess } from '../../../lib/permissions';
+import { assertDelegatedScopeAllowed, hasWritePermission, requireAuth, requireTripReadAccess } from '../../../lib/permissions';
 import { AppError } from '../../../errors';
 import { json, parseJsonBody, buildUpdateClause, getAuth, publicIfAnonymous } from '../../../lib/utils';
 import type { Env } from '../../../env';
@@ -69,10 +69,11 @@ function safeParseJson(raw: string): unknown {
  */
 export const onRequestDelete: PagesFunction<Env> = async (context) => {
   const auth = requireAuth(context);
-  // v2.55.56: 受限 token 不可刪任何 trip（含自己那個）— destructive，超出內容編輯 agent 的職權。
-  assertNotTripRestricted(auth);
-
   const { id } = context.params as { id: string };
+  // v2.55.56: 受限 token 不可刪任何 trip（含自己那個）— destructive，超出內容編輯 agent 的職權。
+  // 委派憑證要 trips:delete 且行程在範圍內；仍須是擁有者（下方 owner 檢查）。
+  assertDelegatedScopeAllowed(auth, 'trips:delete', id);
+
   const db = context.env.DB;
 
   const existing = await db

@@ -80,7 +80,7 @@ const ShareSections = z.array(z.enum(['flights', 'lodgings', 'reservations', 'pr
 export const Signup_ShareListItem = z.object({
   id: z.number().int(),
   label: z.string(),
-  visibleSections: z.string().openapi({ description: '注意：是 JSON 字串（例如 \'["flights"]\'），不是陣列；與建立時回的 visibleSections 陣列型別不一致' }),
+  visibleSections: ShareSections,
   expiresAt: z.number().nullable().openapi({ description: 'epoch ms；null＝永不過期' }),
   viewCount: z.number().int(),
   anonymous: z.number().int().openapi({ description: '0／1' }),

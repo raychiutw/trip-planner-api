@@ -16,6 +16,7 @@ import { json } from '../../../../lib/utils';
 import {
   generateShareToken,
   hashToken,
+  parseVisibleSections,
   sanitizeVisibleSections,
   validateExpiresAt,
   DEFAULT_SHARE_SECTIONS,
@@ -37,7 +38,11 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
     )
     .bind(id)
     .all();
-  return json({ shares: results ?? [] });
+  const shares = (results ?? []).map((r) => {
+    const row = r as Record<string, unknown> & { visible_sections: string | null };
+    return { ...row, visible_sections: parseVisibleSections(row.visible_sections) };
+  });
+  return json({ shares });
 };
 
 export const onRequestPost: PagesFunction<Env> = async (context) => {

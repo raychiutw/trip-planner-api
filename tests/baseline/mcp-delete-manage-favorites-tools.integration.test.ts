@@ -225,7 +225,8 @@ describe('管理類工具（trips:manage）', () => {
 
     const list = await client.callTool({ name: 'listShares', arguments: { tripId: TRIP } });
     expect(list.isError, text(list)).toBeFalsy();
-    expect(data<{ shares: Array<{ id: number }> }>(list).shares.map((x) => x.id)).toContain(shareId);
+    const listed = data<{ shares: Array<{ id: number; visibleSections: unknown }> }>(list).shares.find((x) => x.id === shareId);
+    expect(listed?.visibleSections).toEqual(['flights', 'lodgings', 'pretrip']);
 
     const upd = await client.callTool({ name: 'updateShare', arguments: { tripId: TRIP, shareId, action: 'update', label: '改名' } });
     expect(upd.isError, text(upd)).toBeFalsy();

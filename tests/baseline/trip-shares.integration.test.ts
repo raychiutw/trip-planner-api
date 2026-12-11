@@ -397,10 +397,11 @@ describe('update — edit without new URL (PR-A)', () => {
     expect(after.notes.emergencyContacts.length).toBe(1);
     expect(after.meta.sharedBy).toBe('');
     // list reflects label + anonymous
-    const list = (await (await listShares(id)).json()) as { shares: { id: number; label: string; anonymous: number }[] };
+    const list = (await (await listShares(id)).json()) as { shares: { id: number; label: string; anonymous: number; visibleSections: unknown }[] };
     const row = list.shares.find((s) => s.id === created.id);
     expect(row?.label).toBe('給爸媽');
     expect(row?.anonymous).toBe(1);
+    expect(row?.visibleSections).toEqual(['flights', 'lodgings', 'pretrip', 'emergency']);
   });
 
   it('cannot update a revoked link (404)', async () => {

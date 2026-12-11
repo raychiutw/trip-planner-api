@@ -10,15 +10,15 @@ import { AppError } from '../errors';
 import type { AppEnv } from '../env';
 import { alertAdminTelegram } from '../lib/alert';
 
-export type ApiLogSource = 'scheduler' | 'companion' | 'service_token' | 'user_jwt' | 'delegated' | 'anonymous';
+export type ApiLogSource = 'scheduler' | 'service_token' | 'user_jwt' | 'delegated' | 'anonymous';
 
 /**
  * 偵測 request source，用於 api_logs.source 欄位。
- * 優先順序: delegated > scheduler > companion > service_token／user_jwt（依已驗證的 auth）> anonymous。
+ * 優先順序: delegated > scheduler > service_token／user_jwt（依已驗證的 auth）> anonymous。
  * delegated：委派憑證（ADR-0014，公開 MCP）。它是已驗證的身分，排最前面——第三方自己帶的
- * X-Tripline-Source／X-Request-Scope 不能把它偽裝成 scheduler 或 companion。
+ * X-Tripline-Source 不能把它偽裝成 scheduler。
  *
- * ⚠️ Trust boundary: scheduler／companion 是 **self-reported telemetry**（X-Tripline-Source、X-Request-Scope
+ * ⚠️ Trust boundary: scheduler 是 **self-reported telemetry**（X-Tripline-Source
  * 可被匿名呼叫端偽造），不是 auth decision；消費端不能單憑 source 做授權。
  * 舊入口用 CF-Access-Client-* 與 CF_Authorization cookie 判斷 service_token／user_jwt；新 api 沒有這兩者，
  * 改看路由 middleware 驗證後掛在 context 的 auth（service token → service_token，使用者 token → user_jwt）。
@@ -27,7 +27,6 @@ export type ApiLogSource = 'scheduler' | 'companion' | 'service_token' | 'user_j
 export function detectSource(request: Request, auth?: { isServiceToken?: boolean; delegated?: unknown } | null): ApiLogSource {
   if (auth?.delegated) return 'delegated';
   if (request.headers.get('X-Tripline-Source') === 'scheduler') return 'scheduler';
-  if (request.headers.get('X-Request-Scope') === 'companion') return 'companion';
   if (auth) return auth.isServiceToken ? 'service_token' : 'user_jwt';
   return 'anonymous';
 }

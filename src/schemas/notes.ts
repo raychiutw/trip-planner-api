@@ -172,28 +172,6 @@ export const Notes_DeleteResult = z.object({
 export const Notes_ReorderResult = z.object({ ok: z.boolean(), updated: z.number().int() }).openapi('Notes_ReorderResult');
 export const Notes_Ok = z.object({ ok: z.boolean() }).openapi('Notes_Ok');
 
-export const Notes_AiJobState = z.object({
-  docType: z.enum(['lodging-tips', 'tips', 'emergency']),
-  status: z.enum(['idle', 'pending', 'processing', 'completed', 'failed', 'timedOut']).openapi({ description: "從未生成過為 'idle'；DB 的 timed_out 轉成 'timedOut'。" }),
-  jobId: z.number().int().nullable(),
-  requestId: z.number().int().nullable(),
-  generation: z.number().int(),
-  insertedCount: z.number().int(),
-  replacedCount: z.number().int(),
-  preservedManualCount: z.number().int(),
-  duplicateExcludedCount: z.number().int(),
-  suppressedCount: z.number().int(),
-  errorCode: z.string().nullable(),
-  errorMessage: z.string().nullable(),
-  createdAt: z.string().nullable(),
-  startedAt: z.string().nullable(),
-  timeoutAt: z.string().nullable(),
-  completedAt: z.string().nullable(),
-  exclusionCount: z.number().int(),
-}).openapi('Notes_AiJobState');
-
-export const Notes_AiState = z.object({ jobs: z.array(Notes_AiJobState) }).openapi('Notes_AiState');
-
 export const Notes_Exclusion = z.object({
   id: Id,
   docType: z.enum(['lodging-tips', 'tips', 'emergency']),
@@ -201,16 +179,6 @@ export const Notes_Exclusion = z.object({
   label: z.string(),
   deletedAt: z.string(),
 }).openapi('Notes_Exclusion');
-
-export const Notes_GenerateJob = z.object({
-  jobId: z.number().int(),
-  requestId: z.number().int(),
-  status: z.string().openapi({ description: "新建為 'pending'；已有進行中的 job 時回其目前狀態（pending／processing）。" }),
-  generation: z.number().int(),
-  timeoutAt: z.string(),
-  tripId: z.string(),
-  docType: z.enum(['lodging-tips', 'tips', 'emergency']),
-}).openapi('Notes_GenerateJob');
 
 export const Notes_MaintenanceInput = z.object({
   managedBy: z.enum(['ai', 'human']),

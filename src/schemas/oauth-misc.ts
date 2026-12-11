@@ -122,8 +122,6 @@ export const OauthMisc_RestrictedToken = z.object({
 
 /** handler 同時接受 form 與 JSON，文件以 JSON 描述。 */
 export const OauthMisc_DownscopeBody = z.object({ trip_id: z.string() });
-export const OauthMisc_MintRestrictedBody = z.object({ request_id: z.union([z.string(), z.number()]) });
-
 /** RFC 7009；handler 同時接受 form 與 JSON，文件以 JSON 描述。 */
 export const OauthMisc_RevokeBody = z.object({
   token: z.string(),

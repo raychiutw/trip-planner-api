@@ -36,21 +36,6 @@ const maskMembers: Masker = (data, { auth }) =>
 const maskMyTrips: Masker = (data, { auth }) =>
   mapRows(data, (t) => (isSelf(t.ownerUserId, auth.userId) ? t : omit(t, 'owner')));
 
-const sameEmail = (a: unknown, b: string): boolean =>
-  typeof a === 'string' && a.trim().toLowerCase() === b.trim().toLowerCase();
-
-/** 旅伴請求列：`submittedBy` 是送出者 email；顯示名稱另有 `submittedByDisplayName`。 */
-const maskRequestRow = (row: Row, { auth }: McpCallerContext): Row =>
-  sameEmail(row.submittedBy, auth.email) ? row : omit(row, 'submittedBy');
-
-/** listRequests：分頁時 `{ items, hasMore }`，否則陣列；createRequest：單一列。 */
-const maskRequests: Masker = (data, caller) => {
-  const fn = (r: Row) => maskRequestRow(r, caller);
-  if (Array.isArray(data)) return mapRows(data, fn);
-  if (isRow(data) && Array.isArray(data.items)) return { ...data, items: mapRows(data.items, fn) };
-  return isRow(data) ? fn(data) : data;
-};
-
 /** getTripNotes：緊急聯絡人（含家人等私人聯絡人）的電話與 email 一律不給；住宿、預約的店家電話不是成員個資，照給。 */
 const maskTripNotes: Masker = (data) =>
   isRow(data) && Array.isArray(data.emergencyContacts)
@@ -65,8 +50,6 @@ const MASKERS: Record<string, Masker> = {
   addEmergencyContact: maskEmergencyContact,
   updateEmergencyContact: maskEmergencyContact,
   listMembers: maskMembers,
-  listRequests: maskRequests,
-  createRequest: maskRequests,
 };
 
 export function presentToolOutput(toolName: string, caller: McpCallerContext, data: unknown): unknown {

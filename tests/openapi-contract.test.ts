@@ -1,5 +1,5 @@
 /**
- * 純 Hono 路由（token／login／sse-ticket／events）的 OpenAPI 文件與實際行為的契約測試（T19 產生 client 的依據）：
+ * 純 Hono 路由（token／login）的 OpenAPI 文件與實際行為的契約測試（T19 產生 client 的依據）：
  * 文件列出的路徑與 schema 必須存在，且**實際回應能通過文件用的同一份 zod schema**。
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import { createApp } from '../src/app';
 import type { Env } from '../src/env';
 import { hashPassword } from '../src/lib/password';
-import { LoginRequest, LoginResponse, NestedError, OAuthError, SseTicketResponse, TokenRequest, TokenResponse } from '../src/schemas/oauth';
+import { LoginRequest, LoginResponse, NestedError, OAuthError, TokenRequest, TokenResponse } from '../src/schemas/oauth';
 import { createD1 } from './support/d1';
 
 let d1: ReturnType<typeof createD1>;
@@ -26,7 +26,6 @@ beforeEach(async () => {
   d1.raw.prepare("INSERT INTO auth_identities (user_id, provider, provider_user_id, password_hash, password_algo) VALUES ('u1', 'local', 'a@example.com', ?, 'pbkdf2')").run(HASH);
   d1.raw.prepare("INSERT INTO trips (id, name, owner_user_id) VALUES ('t1', 'T', 'u1')").run();
   d1.raw.prepare("INSERT INTO trip_permissions (user_id, trip_id, role) VALUES ('u1', 't1', 'owner')").run();
-  d1.raw.prepare("INSERT INTO trip_requests (id, trip_id, message, status) VALUES (1, 't1', 'hi', 'open')").run();
 });
 afterEach(() => d1.close());
 
@@ -38,22 +37,18 @@ const post = (path: string, body: unknown, headers: Record<string, string> = {},
   app.request(path, { method: 'POST', headers: { 'content-type': 'application/json', 'CF-Connecting-IP': '1.1.1.1', ...headers }, body: JSON.stringify(body) }, e);
 
 describe('文件列出的路徑與方法', () => {
-  it('token、login、sse-ticket、events 都在 OpenAPI 裡', async () => {
+  it('token、login 都在 OpenAPI 裡', async () => {
     const s = await spec();
     expect(s.paths['/api/oauth/token']?.post).toBeDefined();
     expect(s.paths['/api/oauth/login']?.post).toBeDefined();
-    expect(s.paths['/api/requests/{id}/sse-ticket']?.post).toBeDefined();
-    expect(s.paths['/api/requests/{id}/events']?.get).toBeDefined();
   });
-  it('token 同時接受 form 與 JSON；login 只接 JSON；events 回 text/event-stream', async () => {
+  it('token 同時接受 form 與 JSON；login 只接 JSON', async () => {
     const s = await spec();
     expect(Object.keys(s.paths['/api/oauth/token']!.post!.requestBody!.content).sort()).toEqual(['application/json', 'application/x-www-form-urlencoded']);
     expect(Object.keys(s.paths['/api/oauth/login']!.post!.requestBody!.content)).toEqual(['application/json']);
-    expect(Object.keys(s.paths['/api/requests/{id}/events']!.get!.responses['200']!.content!)).toEqual(['text/event-stream']);
   });
-  it('需要 bearer 的端點標示 security；token／login 是公開的', async () => {
+  it('token／login 是公開的', async () => {
     const s = await spec();
-    expect(s.paths['/api/requests/{id}/sse-ticket']!.post!.security).toBeDefined();
     expect(s.paths['/api/oauth/login']!.post!.security ?? []).toEqual([]);
     expect(s.components?.securitySchemes).toBeDefined();
   });
@@ -91,15 +86,6 @@ describe('實際回應符合文件用的 schema', () => {
     expect(parsed.success, JSON.stringify(parsed)).toBe(true);
     const err = await app.request('/api/oauth/token', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', 'CF-Connecting-IP': '2.2.2.2' }, body: 'grant_type=password&client_id=x' }, env);
     expect(OAuthError.safeParse(await err.json()).success).toBe(true);
-  });
-
-  it('sse-ticket 成功與未登入', async () => {
-    d1.raw.prepare("INSERT INTO oauth_models (name, id, payload, expires_at) VALUES ('AccessToken', 'tok', ?, ?)").run(JSON.stringify({ client_id: 'web', user_id: 'u1', scopes: ['trips:read'], grantId: 'g' }), Date.now() + 3600_000);
-    const ok = await app.request('/api/requests/1/sse-ticket', { method: 'POST', headers: { Authorization: 'Bearer tok' } }, env);
-    expect(ok.status).toBe(200);
-    expect(SseTicketResponse.safeParse(await ok.json()).success).toBe(true);
-    const no = await app.request('/api/requests/1/sse-ticket', { method: 'POST' }, env);
-    expect(NestedError.safeParse(await no.json()).success).toBe(true);
   });
 
   it('schema 不是空殼：缺欄位、型別錯會被擋下', () => {

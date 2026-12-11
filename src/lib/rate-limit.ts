@@ -297,9 +297,6 @@ export const RATE_LIMITS = {
   // #120：匯入（POST /api/trips/import，含 MCP importTrip）。owner 決定與新建同值，但常數獨立，日後可各自調整；bucket 為 trip-import:*。
   TRIP_IMPORT_PER_USER: { maxAttempts: 30, windowMs: 60 * 60 * 1000, lockoutMs: 60 * 60 * 1000 },
   TRIP_IMPORT_PER_IP: { maxAttempts: 60, windowMs: 60 * 60 * 1000, lockoutMs: 60 * 60 * 1000 },
-  // #1597：AI 聊天請求每帳號 — 每筆都會喚起一次 AI 處理（額度有限）。30/hr 遠高於真人對話節奏，
-  // 超過鎖 10 分鐘（等待時間夠短，使用者回來還能繼續）。與舊入口同值，改動要兩邊同步。
-  AI_REQUEST_PER_USER: { maxAttempts: 30, windowMs: 60 * 60 * 1000, lockoutMs: 10 * 60 * 1000 },
   // #1597：重算交通每帳號 — 整趟重算最多 ~47 次付費 Google Routes（~$5/1000）。30/hr 容得下連續編輯
   // 行程的自動重算，worst case 每帳號每小時約 1400 次呼叫；超過鎖 10 分鐘。與舊入口同值。
   RECOMPUTE_TRAVEL_PER_USER: { maxAttempts: 30, windowMs: 60 * 60 * 1000, lockoutMs: 10 * 60 * 1000 },

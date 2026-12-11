@@ -116,7 +116,7 @@ describe('D1 往返（關鍵路徑）', () => {
     expect(crit.roundTrips).toBeLessThanOrEqual(5);
   });
 
-  for (const [path, max] of [['/api/account/stats', 2], ['/api/my-trips', 2], ['/api/oauth/userinfo', 2], ['/api/account/ai-data-consent', 2], ['/api/account', 2]] as const) {
+  for (const [path, max] of [['/api/account/stats', 2], ['/api/my-trips', 2], ['/api/oauth/userinfo', 2], ['/api/account', 2]] as const) {
     it(`GET ${path}（DPoP）`, async () => {
       const { res, crit } = await run(`GET ${path}`, (ctx) => authedGet(path, ctx));
       expect(res.status).toBe(200);

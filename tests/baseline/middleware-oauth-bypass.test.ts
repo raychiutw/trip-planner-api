@@ -23,7 +23,7 @@ describe('_middleware.ts — OAuth bypass (V2-P1)', () => {
   // 行為變更：舊測試用 /api/oauth/logout（cookie session 登出）驗 bypass；新 api 沒有 cookie session 與該端點，
   // bypass 由「路由各自宣告 auth 模式」取代，故移除。對照組（受保護路由匿名 → 401）保留如下。
   it('對照組：受保護路由匿名 → 401；公開路由 /api/reports 匿名不是 401', async () => {
-    const guarded = await api.get('https://test.com/api/requests');
+    const guarded = await api.get('https://test.com/api/my-trips');
     expect(guarded.status).toBe(401);
   });
 

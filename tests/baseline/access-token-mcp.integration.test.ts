@@ -10,6 +10,7 @@ import { createTestDb, disposeMiniflare } from './setup';
 import { mockEnv, seedTrip, userIdFor } from './helpers';
 import { sessionFor } from './account-session-helper';
 import { createApi, type Api } from './http';
+import { hashPassword } from '../../src/lib/password';
 
 const OWNER = 'pat-owner@test.com';
 const OTHER = 'pat-other@test.com';
@@ -38,8 +39,9 @@ afterAll(async () => {
   await disposeMiniflare();
 });
 
+/** 建立存取權杖；沒指定 expiresInDays 時帶 30（介面的預設值由 client 帶）。 */
 async function createToken(body: Record<string, unknown> = { name: 'MuseBot' }, bearer = session): Promise<{ token: string; id: string }> {
-  const res = await api.request('POST', '/api/account/access-tokens', { bearer, json: body });
+  const res = await api.request('POST', '/api/account/access-tokens', { bearer, json: { expiresInDays: 30, ...body } });
   expect(res.status).toBe(201);
   const json = await res.json() as { token: string; accessToken: { id: string } };
   return { token: json.token, id: json.accessToken.id };
@@ -163,9 +165,9 @@ describe('Origin', () => {
 });
 
 describe('建立、列出、撤銷', () => {
-  it('建立回傳一次明文（tripline_pat_ 前綴），預設存取範圍只有 trips:read、全部行程、30 天到期', async () => {
+  it('建立回傳一次明文（tripline_pat_ 前綴），預設存取範圍只有 trips:read、全部行程；到期日依 expiresInDays', async () => {
     const before = Date.now();
-    const res = await api.request('POST', '/api/account/access-tokens', { bearer: session, json: { name: 'MuseBot' } });
+    const res = await api.request('POST', '/api/account/access-tokens', { bearer: session, json: { name: 'MuseBot', expiresInDays: 30 } });
     expect(res.status).toBe(201);
     const body = await res.json() as { token: string; accessToken: Record<string, unknown> };
     expect(body.token).toMatch(/^tripline_pat_[0-9A-Za-z]{49}$/);
@@ -190,11 +192,11 @@ describe('建立、列出、撤銷', () => {
   it('每人最多 10 張有效的存取權杖；撤銷一張後可再建立', async () => {
     const ids: string[] = [];
     for (let i = 0; i < 10; i++) ids.push((await createToken({ name: `t${i}` })).id);
-    const over = await api.request('POST', '/api/account/access-tokens', { bearer: session, json: { name: 'over' } });
+    const over = await api.request('POST', '/api/account/access-tokens', { bearer: session, json: { name: 'over', expiresInDays: 30 } });
     expect(over.status).toBe(409);
     expect(((await over.json()) as { error: { code: string } }).error.code).toBe('ACCESS_TOKEN_LIMIT_REACHED');
     expect((await api.request('DELETE', `/api/account/access-tokens/${ids[0]}`, { bearer: session })).status).toBe(200);
-    expect((await api.request('POST', '/api/account/access-tokens', { bearer: session, json: { name: 'again' } })).status).toBe(201);
+    expect((await api.request('POST', '/api/account/access-tokens', { bearer: session, json: { name: 'again', expiresInDays: 30 } })).status).toBe(201);
   });
 
   it('撤銷後立即失效：/mcp 回 401，也不再出現在列表', async () => {
@@ -221,19 +223,91 @@ describe('建立、列出、撤銷', () => {
     expect((await api.fetch(initRequest({ Authorization: `Bearer ${token}` }))).status).toBe(401);
   });
 
-  it('使用者被停權後，存取權杖打 /mcp → 401', async () => {
-    const SUSPENDED = 'pat-suspended@test.com';
-    const s = (await sessionFor(db, SUSPENDED, userIdFor(SUSPENDED))).bearer;
-    const { token } = await createToken({ name: 'x' }, s);
-    await db.prepare("UPDATE users SET status = 'suspended' WHERE id = ?").bind(userIdFor(SUSPENDED)).run();
-    expect((await api.fetch(initRequest({ Authorization: `Bearer ${token}` }))).status).toBe(401);
-  });
-
-  it('不合法的 body → 400（名稱空白、未知存取範圍、到期超過 90 天）', async () => {
-    for (const json of [{ name: '  ' }, { name: 'x', scopes: ['admin'] }, { name: 'x', expiresInDays: 91 }, { name: 'x', scopes: [] }]) {
+  it('不合法的 body → 400（名稱空白、未知存取範圍、到期超過 90 天、沒帶到期天數）', async () => {
+    for (const json of [
+      { name: '  ', expiresInDays: 30 }, { name: 'x', scopes: ['admin'], expiresInDays: 30 }, { name: 'x', expiresInDays: 91 },
+      { name: 'x', expiresInDays: 0 }, { name: 'x', scopes: [], expiresInDays: 30 }, { name: 'x' },
+    ]) {
       const res = await api.request('POST', '/api/account/access-tokens', { bearer: session, json });
       expect(res.status, JSON.stringify(json)).toBe(400);
     }
+  });
+});
+
+describe('帳號停權或刪除：所有存取權杖立即失效', () => {
+  const mcpStatus = async (token: string) => (await api.fetch(initRequest({ Authorization: `Bearer ${token}` }))).status;
+
+  it('停權後，這個帳號的每一張存取權杖打 /mcp 都 401', async () => {
+    const SUSPENDED = 'pat-suspended@test.com';
+    const s = (await sessionFor(db, SUSPENDED, userIdFor(SUSPENDED))).bearer;
+    const a = await createToken({ name: 'a' }, s);
+    const b = await createToken({ name: 'b', scopes: ['trips:read', 'trips:write'] }, s);
+    expect(await mcpStatus(a.token)).toBe(200);
+    await db.prepare("UPDATE users SET status = 'suspended' WHERE id = ?").bind(userIdFor(SUSPENDED)).run();
+    expect(await mcpStatus(a.token)).toBe(401);
+    expect(await mcpStatus(b.token)).toBe(401);
+  });
+
+  it('刪除帳號後，存取權杖打 /mcp 401，資料列也連動刪除', async () => {
+    const DELETED = 'pat-deleted@test.com';
+    const uid = userIdFor(DELETED);
+    const password = 'correct-horse-battery';
+    const s = (await sessionFor(db, DELETED, uid)).bearer;
+    await db.prepare(`INSERT INTO auth_identities (user_id, provider, provider_user_id, password_hash, password_algo) VALUES (?, 'local', ?, ?, 'pbkdf2')`)
+      .bind(uid, DELETED, await hashPassword(password)).run();
+    const a = await createToken({ name: 'a' }, s);
+    const b = await createToken({ name: 'b' }, s);
+    expect(await mcpStatus(a.token)).toBe(200);
+
+    expect((await api.request('DELETE', '/api/account', { bearer: s, json: { password } })).status).toBe(200);
+
+    expect(await mcpStatus(a.token)).toBe(401);
+    expect(await mcpStatus(b.token)).toBe(401);
+    const left = await db.prepare('SELECT COUNT(*) AS n FROM access_tokens WHERE user_id = ?').bind(uid).first<{ n: number }>();
+    expect(left!.n).toBe(0);
+  });
+});
+
+const DAY = 86_400_000;
+
+describe('閒置 90 天自動失效', () => {
+  /** 到期日還沒到（直接改 DB 把時間往前推，模擬長期沒用）。 */
+  async function age(id: string, cols: { createdDaysAgo: number; lastUsedDaysAgo: number | null }) {
+    const now = Date.now();
+    await db.prepare('UPDATE access_tokens SET created_at = ?, last_used_at = ?, expires_at = ? WHERE id = ?')
+      .bind(now - cols.createdDaysAgo * DAY, cols.lastUsedDaysAgo === null ? null : now - cols.lastUsedDaysAgo * DAY, now + 30 * DAY, id)
+      .run();
+  }
+  const mcpStatus = async (token: string) => (await api.fetch(initRequest({ Authorization: `Bearer ${token}` }))).status;
+  const listedIds = async () =>
+    ((await (await api.get('/api/account/access-tokens', { bearer: session })).json()) as { accessTokens: Array<{ id: string }> }).accessTokens.map((t) => t.id);
+
+  it('最後使用超過 90 天 → /mcp 401，也不再出現在列表', async () => {
+    const { token, id } = await createToken();
+    await age(id, { createdDaysAgo: 200, lastUsedDaysAgo: 91 });
+    expect(await mcpStatus(token)).toBe(401);
+    expect(await listedIds()).toEqual([]);
+  });
+
+  it('從未使用、建立超過 90 天 → /mcp 401', async () => {
+    const { token, id } = await createToken();
+    await age(id, { createdDaysAgo: 91, lastUsedDaysAgo: null });
+    expect(await mcpStatus(token)).toBe(401);
+    expect(await listedIds()).toEqual([]);
+  });
+
+  it('建立很久但 90 天內用過 → 仍有效', async () => {
+    const { token, id } = await createToken();
+    await age(id, { createdDaysAgo: 200, lastUsedDaysAgo: 89 });
+    expect(await mcpStatus(token)).toBe(200);
+    expect(await listedIds()).toEqual([id]);
+  });
+
+  it('閒置失效的權杖不佔每人 10 張的名額', async () => {
+    const ids: string[] = [];
+    for (let i = 0; i < 10; i++) ids.push((await createToken({ name: `t${i}` })).id);
+    await age(ids[0]!, { createdDaysAgo: 91, lastUsedDaysAgo: null });
+    expect((await api.request('POST', '/api/account/access-tokens', { bearer: session, json: { name: 'again', expiresInDays: 30 } })).status).toBe(201);
   });
 });
 
@@ -249,7 +323,7 @@ describe('行程範圍', () => {
   });
 
   it('指定不屬於自己的行程 → 400', async () => {
-    const res = await api.request('POST', '/api/account/access-tokens', { bearer: session, json: { name: 'x', tripRange: { kind: 'selected', tripIds: [TRIP_OTHER] } } });
+    const res = await api.request('POST', '/api/account/access-tokens', { bearer: session, json: { name: 'x', expiresInDays: 30, tripRange: { kind: 'selected', tripIds: [TRIP_OTHER] } } });
     expect(res.status).toBe(400);
   });
 

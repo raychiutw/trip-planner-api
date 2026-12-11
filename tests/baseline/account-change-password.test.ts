@@ -36,6 +36,7 @@ afterAll(async () => {
     await db.prepare('DELETE FROM users WHERE id = ?').bind(id).run();
   }
   await db.prepare(`DELETE FROM client_apps WHERE client_id = 'chgpw-third-party'`).run();
+  await db.prepare(`DELETE FROM access_tokens WHERE user_id LIKE 'chgpw-%'`).run();
   await disposeMiniflare();
 });
 
@@ -249,5 +250,84 @@ describe('POST /api/account/password', () => {
     for (let i = 0; i < 4; i++) {
       expect((await change(u.bearer, { current_password: `again-${i}-xxxx`, new_password: 'another-pass-999' })).status).toBe(403);
     }
+  });
+
+  describe('revoke_access_tokens：同時撤銷所有存取權杖', () => {
+    const createPat = async (bearer: string, name = 'MuseBot') => {
+      const res = await api.request('POST', '/api/account/access-tokens', { bearer, json: { name, expiresInDays: 30 } });
+      expect(res.status).toBe(201);
+      return (await res.json() as { token: string; accessToken: { id: string } });
+    };
+    /** 用存取權杖打 /mcp 的 initialize，回狀態碼（有效 200、失效 401）。 */
+    const mcpStatus = async (token: string) => (await api.fetch(new Request('https://test.com/mcp', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } } }),
+    }))).status;
+
+    it('預設不撤銷：沒帶選項時，存取權杖改完密碼後仍可用', async () => {
+      const u = await seed();
+      const pat = await createPat(u.bearer);
+      stubMailer();
+      expect((await change(u.bearer, { current_password: OLD, new_password: NEW })).status).toBe(200);
+      expect(await mcpStatus(pat.token)).toBe(200);
+    });
+
+    it('false 也不撤銷', async () => {
+      const u = await seed();
+      const pat = await createPat(u.bearer);
+      stubMailer();
+      expect((await change(u.bearer, { current_password: OLD, new_password: NEW, revoke_access_tokens: false })).status).toBe(200);
+      expect(await mcpStatus(pat.token)).toBe(200);
+    });
+
+    it('true：自己的存取權杖全部失效（/mcp 401、列表清空），別人的不受影響', async () => {
+      const u = await seed();
+      const stranger = await seed();
+      const a = await createPat(u.bearer, 'a');
+      const b = await createPat(u.bearer, 'b');
+      const theirs = await createPat(stranger.bearer);
+      stubMailer();
+      const res = await change(u.bearer, { current_password: OLD, new_password: NEW, revoke_access_tokens: true });
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ ok: true });
+      expect(await mcpStatus(a.token)).toBe(401);
+      expect(await mcpStatus(b.token)).toBe(401);
+      expect(await mcpStatus(theirs.token)).toBe(200);
+      const list = await (await api.get('/api/account/access-tokens', { bearer: u.bearer })).json() as { accessTokens: unknown[] };
+      expect(list.accessTokens).toEqual([]);
+    });
+
+    it('true：每張被撤銷的權杖都記入 auth_audit_log（access_token_revoke，原因 password_change）', async () => {
+      const u = await seed();
+      const a = await createPat(u.bearer, 'a');
+      const b = await createPat(u.bearer, 'b');
+      stubMailer();
+      await change(u.bearer, { current_password: OLD, new_password: NEW, revoke_access_tokens: true });
+      const { results } = await db.prepare(
+        `SELECT client_id, outcome, metadata FROM auth_audit_log WHERE user_id = ? AND event_type = 'access_token_revoke' ORDER BY client_id`,
+      ).bind(u.userId).all<{ client_id: string; outcome: string; metadata: string }>();
+      expect(results.map((r) => r.client_id).sort()).toEqual([`pat:${a.accessToken.id}`, `pat:${b.accessToken.id}`].sort());
+      for (const r of results) {
+        expect(r.outcome).toBe('success');
+        expect(JSON.parse(r.metadata)).toMatchObject({ reason: 'password_change' });
+      }
+    });
+
+    it('目前密碼錯時不撤銷任何存取權杖', async () => {
+      const u = await seed();
+      const pat = await createPat(u.bearer);
+      expect((await change(u.bearer, { current_password: 'not-my-password', new_password: NEW, revoke_access_tokens: true })).status).toBe(403);
+      expect(await mcpStatus(pat.token)).toBe(200);
+    });
+
+    it('不是布林值 → 400，密碼不變、權杖不動', async () => {
+      const u = await seed();
+      const pat = await createPat(u.bearer);
+      const res = await change(u.bearer, { current_password: OLD, new_password: NEW, revoke_access_tokens: 'true' });
+      expect(res.status).toBe(400);
+      expect(await verifyPassword(OLD, (await storedHash(u.userId))!)).toBe(true);
+      expect(await mcpStatus(pat.token)).toBe(200);
+    });
   });
 });

@@ -81,7 +81,7 @@ export function registerAccountRoutes(app: OpenAPIHono<AppEnv>): void {
     method: 'post', path: '/api/account/access-tokens', auth: 'required', handler: accountAccessTokensPost, summary: '建立存取權杖',
     docs: { body: S.Account_AccessTokenCreateBody, responses: {
       201: { description: '已建立；明文 token 只在這裡出現一次', schema: S.Account_AccessTokenCreated },
-      400: E400('name 長度、scopes、tripRange（指定行程必須是自己目前所屬的行程）或 expiresInDays 不符規則，或 body 不是合法 JSON'),
+      400: E400('name 長度、scopes、tripRange（指定行程必須是自己目前所屬的行程）或 expiresInDays 沒帶或不符規則（1–90），或 body 不是合法 JSON'),
       401: E401, 403: E403_ACCOUNT,
       409: err('有效的存取權杖已達上限 10 張（code: ACCESS_TOKEN_LIMIT_REACHED）'),
     } },
@@ -148,8 +148,8 @@ export function registerAccountRoutes(app: OpenAPIHono<AppEnv>): void {
     docs: {
       body: S.Account_ChangePasswordBody,
       responses: {
-        200: { description: '密碼已更新；其他裝置的登入已全部失效，目前這個登入保留；已寄通知信（寄信失敗不影響結果）', schema: S.Account_Ok },
-        400: err('新密碼少於 8 字元（CHANGE_PASSWORD_TOO_SHORT），或與目前密碼相同（CHANGE_PASSWORD_SAME）'),
+        200: { description: '密碼已更新；其他裝置的登入已全部失效，目前這個登入保留；revoke_access_tokens 為 true 時所有存取權杖也已撤銷；已寄通知信（寄信失敗不影響結果）', schema: S.Account_Ok },
+        400: err('新密碼少於 8 字元（CHANGE_PASSWORD_TOO_SHORT），或與目前密碼相同（CHANGE_PASSWORD_SAME），或 revoke_access_tokens 不是布林值（DATA_VALIDATION）'),
         401: E401,
         403: err('目前密碼不正確或沒帶（CHANGE_PASSWORD_CURRENT_INVALID，刻意不用 401，避免 client 當成登入過期）；或非第一方 client／受限 token（PERM_DENIED）'),
         409: err('此帳號沒有 local 密碼（沒有設定密碼）（CHANGE_PASSWORD_NO_PASSWORD）'),

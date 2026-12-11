@@ -15,6 +15,7 @@ import type { MiddlewareHandler } from 'hono';
 import { AppError, errorResponse } from '../errors';
 import type { AppEnv } from '../env';
 import { resolveAccessToken } from '../lib/access-token';
+import type { AuthData } from '../types';
 import { recordSecurityEvent } from '../lib/security-events';
 import { createTriplineMcpServer, type McpCallerContext } from './server';
 
@@ -32,14 +33,29 @@ function unauthorized(): Response {
   return res;
 }
 
-/** 只認 `Authorization: Bearer <存取權杖>`；其餘（含沒帶、DPoP、web／App token）一律 401。 */
+/**
+ * `/mcp` 憑證的唯一解析入口：明文 → AuthData，無效回 null（呼叫端回 401）。
+ *
+ * 目前只有存取權杖。MCP OAuth token（#1770／#1773）要接在這裡，並且必須與 resolveAccessToken 一樣
+ * 在「每個請求」即時判定憑證狀態，才能滿足 #111「帳號停權或刪除時立即失效」：
+ * - 停權：JOIN users，`status !== 'active'` 或使用者不存在 → null（同 resolveAccessToken、bearerAuth 的 lookupToken）。
+ * - 刪帳號：MCP OAuth token 若存在 oauth_models，erasure 的 OAUTH_MODELS_ERASE_SQL 已依 user_id 清除；
+ *   若另建資料表，user_id 要 `REFERENCES users(id) ON DELETE CASCADE`（同 access_tokens），並在
+ *   tests/baseline/access-token-mcp.integration.test.ts「帳號停權或刪除」補同樣的案例。
+ * 不可只靠簽發時的檢查或快取（例如 JWT 自驗而不查表），否則停權後仍可用到 token 到期。
+ */
+export async function resolveMcpCredential(db: D1Database, token: string): Promise<AuthData | null> {
+  return resolveAccessToken(db, token);
+}
+
+/** 只認 `Authorization: Bearer <MCP 憑證>`；其餘（含沒帶、DPoP、web／App token）一律 401。 */
 const mcpAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
   const header = c.req.header('Authorization');
   if (header === undefined) return unauthorized();
   const token = /^Bearer[ \t]+(.+)$/i.exec(header)?.[1]?.trim();
   let auth = null;
   try {
-    if (token && token.length <= MAX_TOKEN_LENGTH) auth = await resolveAccessToken(c.env.DB, token);
+    if (token && token.length <= MAX_TOKEN_LENGTH) auth = await resolveMcpCredential(c.env.DB, token);
   } catch {
     auth = null; // fail closed
   }

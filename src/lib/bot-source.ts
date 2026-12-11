@@ -1,12 +1,12 @@
-import type { AuthData } from '../env';
+import type { AuthData } from '../types';
 
 export interface BotSource {
   name: string;
   credentialId: string;
 }
 
-export function botSourceFromAuth(auth: Pick<AuthData, 'delegated'>): BotSource | null {
+export function botSourceFromAuth(auth: AuthData): BotSource | null {
   const d = auth.delegated;
   if (!d) return null;
-  return { name: d.name || d.credentialId, credentialId: d.credentialId };
+  return { name: d.name ?? d.credentialId, credentialId: d.credentialId };
 }

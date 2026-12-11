@@ -32,6 +32,14 @@ export function parseTripRange(v: unknown): TripRange {
   return { kind: 'selected', tripIds: [] };
 }
 
+function hostOf(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return url;
+  }
+}
+
 interface Row { payload: string; expires_at: number; u_email: string | null; u_status: string | null; app_name: string | null; cimd_name: string | null }
 
 /**
@@ -42,7 +50,7 @@ export async function resolveMcpOAuthToken(db: D1Database, token: string, resour
   const row = await db
     .prepare(
       `SELECT m.payload, m.expires_at, u.email AS u_email, u.status AS u_status,
-              ca.app_name, cc.client_name AS cimd_name
+              ca.app_name AS app_name, cc.client_name AS cimd_name
          FROM oauth_models m
          LEFT JOIN users u ON u.id = json_extract(m.payload, '$.user_id')
          LEFT JOIN client_apps ca ON ca.client_id = json_extract(m.payload, '$.client_id')
@@ -74,19 +82,6 @@ export async function resolveMcpOAuthToken(db: D1Database, token: string, resour
     grantId: p.grantId,
     isFirstPartyClient: false,
     clientFirstParty: null,
-    delegated: {
-      kind: 'mcp_oauth',
-      credentialId: p.grantId,
-      tripRange: parseTripRange(p.trip_range),
-      name: row.app_name ?? row.cimd_name ?? hostOf(p.client_id),
-    },
+    delegated: { kind: 'mcp_oauth', credentialId: p.grantId, tripRange: parseTripRange(p.trip_range), name: row.app_name ?? row.cimd_name ?? hostOf(p.client_id) },
   };
-}
-
-function hostOf(url: string): string {
-  try {
-    return new URL(url).host;
-  } catch {
-    return url;
-  }
 }

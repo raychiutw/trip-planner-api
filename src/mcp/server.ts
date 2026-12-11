@@ -12,6 +12,7 @@
  */
 import { McpServer, type McpRequestContext } from '@modelcontextprotocol/server';
 import { z } from 'zod';
+import { healthCheckPromptText, healthFindingsSchema } from '../lib/health-report';
 import { NOTE_AI_DOC_TYPES } from '../lib/note-ai';
 import { SHARE_SECTIONS } from '../lib/share';
 import { hasTripScope, type AccessScope } from '../lib/permissions';
@@ -41,7 +42,7 @@ import { onRequestDelete as alternateDelete } from '../routes/handlers/trips/@id
 import { onRequestPatch as alternatesReorderPatch } from '../routes/handlers/trips/@id/entries/@eid/alternates/reorder';
 import { onRequestPatch as entryMasterPatch } from '../routes/handlers/trips/@id/entries/@eid/master';
 import { onRequestPut as entryPoiIdPut } from '../routes/handlers/trips/@id/entries/@eid/poi-id';
-import { onRequestGet as healthCheckGet, onRequestPost as healthCheckPost } from '../routes/handlers/trips/@id/health-check';
+import { onRequestGet as healthCheckGet, onRequestPost as healthCheckPost, onRequestPut as healthCheckPut } from '../routes/handlers/trips/@id/health-check';
 import { onRequestGet as notesAggregateGet } from '../routes/handlers/trips/@id/notes';
 import { onRequestPost as notesGeneratePost } from '../routes/handlers/trips/@id/notes/@type/generate';
 import { onRequestPost as recomputePost } from '../routes/handlers/trips/@id/recompute-travel';
@@ -311,6 +312,13 @@ export const TOOLS = [
     call: (a) => ({ method: 'POST', path: `/api/trips/${seg(a.tripId)}/health-check`, params: { id: a.tripId } }),
   }),
   defineTool({
+    name: 'saveHealthReport', title: '寫入行程健檢報告', scope: 'trips:write',
+    description: '把你對行程的健檢結果寫回 Tripline，取代該行程目前的健檢報告，web／App 健檢頁立即顯示；報告會標示由哪個 Bot 產生。準則與 findings 格式見 prompt healthCheckTrip；沒有問題傳 findings: []。任何一項格式不合格整份都不寫入。需要 trips:write，且你在該行程是擁有者或成員。',
+    input: z.object({ tripId, findings: healthFindingsSchema.describe('健檢結果（格式見 prompt healthCheckTrip）') }),
+    handler: h(healthCheckPut),
+    call: (a) => ({ method: 'PUT', path: `/api/trips/${seg(a.tripId)}/health-check`, params: { id: a.tripId }, body: { findings: a.findings } }),
+  }),
+  defineTool({
     name: 'generateNotes', title: 'AI 生成行程筆記', scope: 'trips:write',
     description: '由 AI 生成行程筆記（住宿提醒、旅遊須知、緊急聯絡；行程擁有者需已同意 AI 資料處理）。需要 trips:write。',
     input: z.object({ tripId, type: z.enum(NOTE_AI_DOC_TYPES) }),
@@ -559,5 +567,16 @@ export function createTriplineMcpServer(ctx: McpRequestContext): McpServer {
       (args: Record<string, unknown>) => runTool(tool, caller, args),
     );
   }
+  server.registerPrompt(
+    'healthCheckTrip',
+    {
+      title: '健檢這個行程',
+      description: '健檢準則與 findings 格式：讀完行程、依準則檢查，再用 saveHealthReport 寫回。Tripline 不會因此執行任何東西。',
+      argsSchema: z.object({ tripId: z.string().min(1).max(100).describe('要健檢的行程 id（listMyTrips 的 tripId）') }),
+    },
+    ({ tripId: id }) => ({
+      messages: [{ role: 'user' as const, content: { type: 'text' as const, text: healthCheckPromptText(id) } }],
+    }),
+  );
   return server;
 }

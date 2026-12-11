@@ -17,10 +17,12 @@
  * trip_health_reports.findings_json + status='completed'。
  */
 
-import { hasPermission, requireAuth, requireTripWrite } from '../../../../lib/permissions';
+import { hasPermission, requireAuth, requireTripRoleWrite, requireTripWrite, TRIP_WRITE_SCOPE } from '../../../../lib/permissions';
+import { botSourceFromAuth } from '../../../../lib/bot-source';
+import { parseHealthFindings } from '../../../../lib/health-report';
 import { assertAiConsent } from '../../../../lib/ai-data-consent';
 import { AppError } from '../../../../errors';
-import { json } from '../../../../lib/utils';
+import { json, parseJsonBody } from '../../../../lib/utils';
 import { recordEmailEvent } from '../../../../lib/audit';
 import { alertAdminTelegram } from '../../../../lib/alert';
 import { agentAuthHeaders } from '../../../../lib/signing';
@@ -193,6 +195,56 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
       errorMessage: row.error_message,
       createdAt: row.created_at,
       completedAt: row.completed_at,
+      sourceBotName: row.source_bot_name ?? null,
+      generatedAt: row.status === 'completed' ? row.completed_at : null,
+    },
+  });
+};
+
+export const onRequestPut: PagesFunction<Env> = async (context) => {
+  const { env, params, request } = context;
+  const auth = requireAuth(context);
+  const tripId = params.id as string;
+
+  await requireTripRoleWrite(env.DB, auth, tripId, TRIP_WRITE_SCOPE);
+
+  const body = await parseJsonBody<{ findings?: unknown }>(request);
+  const parsed = parseHealthFindings(body?.findings);
+  if (!parsed.ok) throw new AppError('DATA_VALIDATION', parsed.error);
+
+  const source = botSourceFromAuth(auth);
+  const row = await env.DB
+    .prepare(
+      `INSERT INTO trip_health_reports
+         (trip_id, user_id, status, request_id, findings_json, error_message, created_at, completed_at, source_bot_name, source_credential_id)
+       VALUES (?, ?, 'completed', NULL, ?, NULL, datetime('now'), datetime('now'), ?, ?)
+       ON CONFLICT(trip_id) DO UPDATE SET
+         user_id = excluded.user_id,
+         status = 'completed',
+         request_id = NULL,
+         findings_json = excluded.findings_json,
+         error_message = NULL,
+         created_at = excluded.created_at,
+         completed_at = excluded.completed_at,
+         source_bot_name = excluded.source_bot_name,
+         source_credential_id = excluded.source_credential_id
+       RETURNING created_at, completed_at`,
+    )
+    .bind(tripId, auth.userId, JSON.stringify(parsed.findings), source?.name ?? null, source?.credentialId ?? null)
+    .first<{ created_at: string; completed_at: string }>();
+
+  return json({
+    report: {
+      tripId,
+      userId: auth.userId,
+      status: 'completed',
+      requestId: null,
+      findings: parsed.findings,
+      errorMessage: null,
+      createdAt: row?.created_at ?? null,
+      completedAt: row?.completed_at ?? null,
+      sourceBotName: source?.name ?? null,
+      generatedAt: row?.completed_at ?? null,
     },
   });
 };

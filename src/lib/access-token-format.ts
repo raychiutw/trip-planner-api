@@ -5,7 +5,8 @@
 
 export const ACCESS_TOKEN_PREFIX = 'tripline_pat_';
 const BASE62 = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
-/** 32 bytes（256 bits）以 base62 表示最多 43 字元；CRC32 最多 6 字元。都左補 0 成固定長度。 */
+/** 隨機段固定 32 bytes（256 bits），以 base62 表示最多 43 字元；CRC32 最多 6 字元。都左補 0 成固定長度。 */
+const RANDOM_BYTES = 32;
 const RANDOM_LEN = 43;
 const CHECKSUM_LEN = 6;
 const TOKEN_RE = new RegExp(`^${ACCESS_TOKEN_PREFIX}([0-9A-Za-z]{${RANDOM_LEN}})([0-9A-Za-z]{${CHECKSUM_LEN}})$`);
@@ -19,8 +20,9 @@ function toBase62(n: bigint, width: number): string {
   return out.padStart(width, '0');
 }
 
-export function generateRandomBase62(byteLen: number): string {
-  const bytes = new Uint8Array(byteLen);
+/** 存取權杖的隨機段：32 bytes 隨機值的 base62（固定 43 字元）。長度固定，TOKEN_RE 才能驗格式。 */
+export function generateRandomBase62(): string {
+  const bytes = new Uint8Array(RANDOM_BYTES);
   crypto.getRandomValues(bytes);
   let n = 0n;
   for (const b of bytes) n = (n << 8n) | BigInt(b);

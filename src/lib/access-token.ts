@@ -41,7 +41,7 @@ export const accessTokenClientId = (id: string) => `pat:${id}`;
 
 /** 產生一張新的存取權杖明文。 */
 export function generateAccessToken(): string {
-  const random = generateRandomBase62(32);
+  const random = generateRandomBase62();
   return `${ACCESS_TOKEN_PREFIX}${random}${crc32Base62(random)}`;
 }
 

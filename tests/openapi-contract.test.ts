@@ -63,6 +63,10 @@ describe('文件列出的路徑與方法', () => {
     expect(s.paths['/api/oauth/login']!.post!.responses['401']).toBeDefined();
     expect(s.paths['/api/oauth/login']!.post!.responses['429']).toBeDefined();
   });
+  it('匯入行程的限流回應有寫進文件（#120）', async () => {
+    const s = await spec();
+    expect(s.paths['/api/trips/import']!.post!.responses['429']).toBeDefined();
+  });
 });
 
 describe('實際回應符合文件用的 schema', () => {

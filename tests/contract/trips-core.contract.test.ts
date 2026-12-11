@@ -169,6 +169,15 @@ describe('POST /api/trips/import', () => {
     err('POST', '/api/trips/import', '/api/trips/import', 400, { as: OWNER, json: { ...file, notes: { pad: 'x'.repeat(520 * 1024) } } }));
   it('401：未登入', () => err('POST', '/api/trips/import', '/api/trips/import', 401, { json: file }));
   it('403：受限 token 不可匯入', () => err('POST', '/api/trips/import', '/api/trips/import', 403, { as: OWNER, restrictTrip: PUB, json: file }));
+  it('429：帳號匯入超過頻率上限（#120）', async () => {
+    const key = `trip-import:user:${userIdFor(OWNER)}`;
+    await db.prepare('INSERT OR REPLACE INTO rate_limit_buckets (bucket_key, count, window_start, locked_until) VALUES (?, 30, ?, NULL)').bind(key, Date.now()).run();
+    try {
+      await err('POST', '/api/trips/import', '/api/trips/import', 429, { as: OWNER, json: file });
+    } finally {
+      await db.prepare('DELETE FROM rate_limit_buckets WHERE bucket_key = ?').bind(key).run();
+    }
+  });
 });
 
 describe('GET /api/trips/:id（optional 認證）', () => {

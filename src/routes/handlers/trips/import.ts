@@ -21,6 +21,7 @@ import { AppError } from '../../../errors';
 import { parseAndValidateImport, MAX_IMPORT_BYTES, type NImportNotes } from '../../../lib/trip-import';
 import { assertTripCap, generateUniqueTripId } from '../../../lib/trip-write';
 import { createTripFromPlan, type NewTripPlan } from '../../../lib/create-trip';
+import { consumeUserBucket, clientIp, RATE_LIMITS } from '../../../lib/rate-limit';
 
 type Stmt = D1PreparedStatement;
 
@@ -30,6 +31,14 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   // 委派憑證要 trips:write＋全部行程範圍（#118）。
   assertCanCreateTrip(auth);
   if (!auth.userId) throw new AppError('AUTH_REQUIRED', '需 V2 OAuth 登入才能匯入行程');
+  const db = context.env.DB;
+
+  // #120：與新建行程（#119）同數值的 per-IP 預檢＋per-user 限流，bucket 獨立（trip-import:*）。
+  // 在讀 body／驗證之前計入這一次嘗試，第 maxAttempts+1 次起回 429。經 MCP 時 clientIp＝cred:<id>，即 per-credential。
+  const ipLimited = await consumeUserBucket(db, `trip-import:ip:${clientIp(context.request)}`, RATE_LIMITS.TRIP_CREATE_PER_IP);
+  if (ipLimited) return ipLimited;
+  const userLimited = await consumeUserBucket(db, `trip-import:user:${auth.userId}`, RATE_LIMITS.TRIP_CREATE_PER_USER);
+  if (userLimited) return userLimited;
 
   // Enforce the REAL body size (Content-Length is attacker-controllable / may be
   // absent) — read the text, cap, then parse.
@@ -47,8 +56,6 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   const result = parseAndValidateImport(raw);
   if (!result.ok) throw new AppError('DATA_VALIDATION', result.error);
   const data = result.data;
-
-  const db = context.env.DB;
 
   // Cap trips-per-user (anti import-spam DoS).
   await assertTripCap(db, auth.userId);

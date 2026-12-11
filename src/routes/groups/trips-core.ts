@@ -63,7 +63,8 @@ export function registerTripsCoreRoutes(app: OpenAPIHono<AppEnv>): void {
       201: { description: '匯入成功，建立一個新行程', schema: S.Trips_ImportResult },
       400: { description: '檔案過大（512KB）、不是 JSON、格式版本不符、內容超過上限、缺名稱，或行程數已達上限', schema: ApiError },
       401: E.unauthorized,
-      403: { description: '受限 token 不可匯入', schema: ApiError },
+      403: { description: '受限 token 不可匯入；委派憑證需 trips:write 且行程範圍為全部行程', schema: ApiError },
+      429: { description: 'SYS_RATE_LIMIT：per-IP（經 MCP 時為 per-credential）／per-user 額度用盡（附 Retry-After），與新建行程同數值、額度分開計', schema: ApiError },
     } },
   });
 

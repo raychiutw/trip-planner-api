@@ -24,7 +24,11 @@ export type Defer = (work: () => Promise<unknown>) => void;
 type LifecycleError = 'invalid_request' | 'invalid_grant' | 'invalid_scope' | 'invalid_target';
 
 export type TokenLifecycleResult =
-  | { ok: true; tokens: { access_token: string; refresh_token: string }; userId: string; scopes: string[]; expiresIn: number }
+  | {
+    ok: true; tokens: { access_token: string; refresh_token: string }; userId: string; scopes: string[]; expiresIn: number;
+    /** 核發的 token 是否綁了 DPoP 金鑰（決定回應的 token_type：DPoP／Bearer）。 */
+    dpopBound: boolean;
+  }
   | { ok: false; error: LifecycleError; description: string };
 
 function failure(error: LifecycleError, description: string): TokenLifecycleResult {
@@ -48,12 +52,16 @@ interface AuthorizationCodePayload extends AdapterPayload {
   trip_range?: unknown;
 }
 
-/** MCP OAuth 的 grant（帶 aud）沿用到新 token 的欄位與效期；一般 grant 照舊。 */
-function grantShape(row: { aud?: unknown; trip_range?: unknown }): { extra: AdapterPayload; accessTtl: number; refreshTtl: number } {
+/**
+ * MCP OAuth 的 grant（帶 aud）沿用到新 token 的欄位與效期；一般 grant 照舊。
+ * MCP grant 不綁 DPoP（`dpop: false`）：`/mcp` 只收 Bearer（resolveMcpOAuthToken 拒絕帶 `cnf` 的 token），
+ * client 換 code／refresh 時即使帶了 DPoP proof 也核發 Bearer（RFC 9449 §5：token_type 告訴 client 實際的型別）。
+ */
+function grantShape(row: { aud?: unknown; trip_range?: unknown }): { extra: AdapterPayload; accessTtl: number; refreshTtl: number; dpop: boolean } {
   if (typeof row.aud === 'string') {
-    return { extra: { aud: row.aud, trip_range: row.trip_range }, accessTtl: MCP_ACCESS_TOKEN_TTL_SEC, refreshTtl: MCP_REFRESH_TOKEN_IDLE_SEC };
+    return { extra: { aud: row.aud, trip_range: row.trip_range }, accessTtl: MCP_ACCESS_TOKEN_TTL_SEC, refreshTtl: MCP_REFRESH_TOKEN_IDLE_SEC, dpop: false };
   }
-  return { extra: {}, accessTtl: USER_ACCESS_TOKEN_TTL_SEC, refreshTtl: REFRESH_TOKEN_TTL_SEC };
+  return { extra: {}, accessTtl: USER_ACCESS_TOKEN_TTL_SEC, refreshTtl: REFRESH_TOKEN_TTL_SEC, dpop: true };
 }
 
 /** token 請求帶的 scope。MCP grant 一律發 refresh token，`offline_access`（官方 SDK 會自動帶）不算範圍，略過。 */
@@ -95,6 +103,7 @@ async function issueTokenPair(
   dpopJkt: string | undefined,
   shape: ReturnType<typeof grantShape>,
 ): Promise<{ access_token: string; refresh_token: string; grantId: string } | null> {
+  const jkt = shape.dpop ? dpopJkt : undefined;
   const grantId = source.grantId ?? crypto.randomUUID();
   // 48 bytes (~64 char base64url) — RFC 6749 doesn't fix length but 32 bytes
   // ~256 bits of entropy is the de-facto minimum; bump to 48 for headroom.
@@ -103,7 +112,7 @@ async function issueTokenPair(
 
   const stored = await new D1Adapter(db, source.model).storeIssuedPair(
     source.id,
-    { client_id: clientId, user_id: userId, scopes, grantId, ...shape.extra, ...(dpopJkt ? { cnf: { jkt: dpopJkt } } : {}) },
+    { client_id: clientId, user_id: userId, scopes, grantId, ...shape.extra, ...(jkt ? { cnf: { jkt } } : {}) },
     { id: accessToken, expiresIn: shape.accessTtl },
     { id: refreshToken, expiresIn: shape.refreshTtl },
   );
@@ -211,7 +220,7 @@ export async function exchangeAuthorizationCode(
     metadata: { grant_type: 'authorization_code', scopes: finalScopes },
   }, env);
   if (opts.defer) opts.defer(successAudit); else await successAudit();
-  return { ok: true, tokens, userId: codeRow.user_id, scopes: finalScopes, expiresIn: shape.accessTtl };
+  return { ok: true, tokens, userId: codeRow.user_id, scopes: finalScopes, expiresIn: shape.accessTtl, dpopBound: shape.dpop && !!opts.dpopJkt };
 }
 
 interface RefreshTokenPayload extends AdapterPayload {
@@ -327,5 +336,5 @@ export async function rotateRefreshToken(
     metadata: { grant_type: 'refresh_token', scopes: finalScopes },
   }, env);
   if (opts.defer) opts.defer(successAudit); else await successAudit();
-  return { ok: true, tokens, userId: refreshRow.user_id, scopes: finalScopes, expiresIn: shape.accessTtl };
+  return { ok: true, tokens, userId: refreshRow.user_id, scopes: finalScopes, expiresIn: shape.accessTtl, dpopBound: shape.dpop && !!opts.dpopJkt };
 }

@@ -235,7 +235,7 @@ async function handleToken(c: Ctx, track: <T>(p: Promise<T>) => Promise<T>, defe
     return tokenJson({
       access_token: result.tokens.access_token,
       refresh_token: result.tokens.refresh_token,
-      token_type: dpopJkt ? 'DPoP' : 'Bearer',
+      token_type: result.dpopBound ? 'DPoP' : 'Bearer',
       expires_in: result.expiresIn,
       scope: result.scopes.join(' '),
       ...(idToken ? { id_token: idToken } : {}),

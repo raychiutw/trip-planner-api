@@ -22,6 +22,7 @@ import { mockEnv, seedTrip, userIdFor } from './helpers';
 import { sessionFor } from './account-session-helper';
 import { createApi, type Api } from './http';
 import { hashPassword } from '../../src/lib/password';
+import { newKey, proof } from '../support/dpop';
 
 const ORIGIN = 'https://test.com';
 const MCP_URL = `${ORIGIN}/mcp`;
@@ -185,8 +186,8 @@ async function codeFor(params: Record<string, string | undefined> = {}): Promise
   return { code: redirect.searchParams.get('code')!, verifier, redirect };
 }
 
-async function tokenRequest(form: Record<string, string>): Promise<Response> {
-  return api.request('POST', '/api/oauth/token', { form: { client_id: CLAUDE_CODE_CIMD, ...form } });
+async function tokenRequest(form: Record<string, string>, headers: Record<string, string> = {}): Promise<Response> {
+  return api.request('POST', '/api/oauth/token', { form: { client_id: CLAUDE_CODE_CIMD, ...form }, headers });
 }
 
 async function tokensFor(params: Record<string, string | undefined> = {}): Promise<{ access_token: string; refresh_token: string; expires_in: number; scope: string }> {
@@ -225,6 +226,31 @@ describe('audience：MCP OAuth token 只能用在 /mcp', () => {
     const a = await codeFor({ resource: 'HTTPS://TEST.COM/mcp' });
     const res = await tokenRequest({ grant_type: 'authorization_code', code: a.code, code_verifier: a.verifier, redirect_uri: CALLBACK, resource: MCP_URL });
     expect(res.status).toBe(200);
+  });
+});
+
+describe('DPoP：MCP grant 一律核發 Bearer（/mcp 只收 Bearer）', () => {
+  const TOKEN_URL = `${ORIGIN}/api/oauth/token`;
+
+  it('換 code 帶有效的 DPoP proof → token_type Bearer、不綁金鑰，打 /mcp 成功；refresh 帶 proof 也一樣', async () => {
+    const key = await newKey();
+    const a = await codeFor();
+    const res = await tokenRequest(
+      { grant_type: 'authorization_code', code: a.code, code_verifier: a.verifier, redirect_uri: CALLBACK, resource: MCP_URL },
+      { DPoP: await proof(key, { htu: TOKEN_URL }) },
+    );
+    expect(res.status).toBe(200);
+    const first = await res.json() as { access_token: string; refresh_token: string; token_type: string };
+    expect(first.token_type).toBe('Bearer');
+    expect((await api.fetch(mcpInit(first.access_token))).status).toBe(200);
+
+    const r = await tokenRequest({ grant_type: 'refresh_token', refresh_token: first.refresh_token }, { DPoP: await proof(key, { htu: TOKEN_URL }) });
+    expect(r.status).toBe(200);
+    const second = await r.json() as { access_token: string; refresh_token: string; token_type: string };
+    expect(second.token_type).toBe('Bearer');
+    expect((await api.fetch(mcpInit(second.access_token))).status).toBe(200);
+    // 沒綁金鑰：之後不帶 proof 也能 refresh
+    expect((await tokenRequest({ grant_type: 'refresh_token', refresh_token: second.refresh_token })).status).toBe(200);
   });
 });
 

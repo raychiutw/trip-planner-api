@@ -168,7 +168,7 @@ async function handleToken(c: Ctx, track: <T>(p: Promise<T>) => Promise<T>, defe
     // CIMD client（client_id 是 metadata document 網址，#113）：不在 client_apps，取文件（快取或抓取）；一律 public client
     let client = clientRows![0] as ClientAppRow | undefined;
     if (!client && isCimd) {
-      const cimd = await loadCimdClient(DB, clientId, { request });
+      const cimd = await loadCimdClient(DB, clientId, { request, purpose: 'token' });
       if (cimd) client = { client_id: clientId, client_type: 'public', client_secret_hash: null, status: 'active', allowed_scopes: JSON.stringify(CIMD_ALLOWED_SCOPES) };
     }
     if (!client || client.status !== 'active') return oauthError('invalid_client', 'Unknown or inactive client_id', 401);

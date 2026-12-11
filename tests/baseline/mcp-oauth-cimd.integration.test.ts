@@ -403,6 +403,59 @@ describe('CIMD metadata document 的驗證與 SSRF 防護', () => {
   });
 });
 
+describe('CIMD 快取過期後重抓失敗：/token、/revoke 退回曾驗證過的快取，/authorize 維持嚴格', () => {
+  const expireCache = () => db.prepare('UPDATE oauth_cimd_clients SET expires_at = 0').run();
+  const docDown = () => cimdDocs.set(CLAUDE_CODE_CIMD, { body: {}, status: 503 });
+
+  it('refresh：重抓失敗 → 用過期的快取，refresh 成功', async () => {
+    const t = await tokensFor();
+    await expireCache();
+    docDown();
+    const res = await tokenRequest({ grant_type: 'refresh_token', refresh_token: t.refresh_token });
+    expect(res.status).toBe(200);
+    expect(cimdFetches).toContain(CLAUDE_CODE_CIMD);
+  });
+
+  it('refresh：與 /authorize 共用的每 IP 抓取配額已用完 → 仍會重抓，且不計入該配額', async () => {
+    const t = await tokensFor();
+    await expireCache();
+    const ip = '203.0.113.77';
+    const now = Date.now();
+    await db.prepare('INSERT OR REPLACE INTO rate_limit_buckets (bucket_key, count, window_start, locked_until) VALUES (?, ?, ?, ?)')
+      .bind(`cimd-fetch:ip:${ip}`, 31, now, now + 60_000).run();
+    cimdFetches = [];
+    const res = await tokenRequest({ grant_type: 'refresh_token', refresh_token: t.refresh_token }, { 'CF-Connecting-IP': ip });
+    expect(res.status).toBe(200);
+    expect(cimdFetches).toEqual([CLAUDE_CODE_CIMD]);
+    const bucket = await db.prepare('SELECT count FROM rate_limit_buckets WHERE bucket_key = ?').bind(`cimd-fetch:ip:${ip}`).first<{ count: number }>();
+    expect(bucket!.count).toBe(31);
+  });
+
+  it('revoke：重抓失敗 → 用過期的快取，撤銷成功', async () => {
+    const t = await tokensFor();
+    await expireCache();
+    docDown();
+    const res = await api.request('POST', '/api/oauth/revoke', { form: { client_id: CLAUDE_CODE_CIMD, token: t.refresh_token, token_type_hint: 'refresh_token' } });
+    expect(res.status).toBe(200);
+    expect((await api.fetch(mcpInit(t.access_token))).status).toBe(401);
+  });
+
+  it('/authorize：快取過期且重抓失敗 → 400（必須有新鮮文件）', async () => {
+    await tokensFor();
+    await expireCache();
+    docDown();
+    const res = await api.fetch(new Request(authorizeUrl({ code_challenge: 'c' })));
+    expect(res.status).toBe(400);
+  });
+
+  it('從沒驗證過（沒有快取）且抓不到 → /token 仍是 invalid_client', async () => {
+    docDown();
+    const res = await tokenRequest({ grant_type: 'refresh_token', refresh_token: 'whatever' });
+    expect(res.status).toBe(401);
+    expect(((await res.json()) as { error: string }).error).toBe('invalid_client');
+  });
+});
+
 describe('同意頁資料（沿用現有同意頁）', () => {
   it('GET requests/:id 回 client 名稱、回呼主機、localhost 警示與 MCP 資訊', async () => {
     const res = await api.fetch(new Request(authorizeUrl({ code_challenge: 'c', scope: 'trips:read trips:write offline_access' })));

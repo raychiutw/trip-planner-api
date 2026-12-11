@@ -22,6 +22,11 @@
  *
  * 快取：存在 `oauth_cimd_clients`，依 Cache-Control 的 max-age（上限 24 小時；沒給 5 分鐘；no-store／no-cache 視為 0，
  * 每次授權都重抓）。抓取失敗或文件無效一律不寫入（草案 §4.4），授權請求直接失敗（§4.3：SHOULD abort）。
+ *
+ * `/token`、`/revoke`（loadCimdClient 的 `purpose: 'token'`）：快取過期後重抓失敗，退回使用過期但曾驗證過的快取列，
+ * 不讓 metadata 主機短暫故障砍掉已授權使用者的 refresh／撤銷；這兩個端點不用 redirect_uris，只需確認 client 曾通過驗證。
+ * 它們的重抓也不計入上面與 `/authorize` 共用的每 IP 抓取配額（各自已有每 IP 的請求配額），避免同 IP 的授權流量擠掉 refresh。
+ * `/authorize` 維持嚴格：必須有新鮮文件（回呼網址等內容以當下文件為準）。
  */
 import { bumpRateLimit, checkRateLimit, clientIp } from '../rate-limit';
 import { ACCESS_SCOPES } from '../permissions';
@@ -226,21 +231,25 @@ export async function readCachedCimdClient(db: D1Database, clientId: string): Pr
 
 /**
  * 取得 CIMD client：快取未過期就用快取，否則抓文件（通過才寫回快取）。失敗 → null。
- * `request` 有給時以來源 IP 限制實際對外抓取的次數。
+ * - `purpose: 'authorize'`（預設）：`request` 有給時以來源 IP 限制實際對外抓取的次數；抓不到就失敗。
+ * - `purpose: 'token'`（/token、/revoke）：不計每 IP 抓取配額；抓不到時退回過期但曾驗證過的快取列。
  */
-export async function loadCimdClient(db: D1Database, clientId: string, opts: { request?: Request; now?: number } = {}): Promise<CimdClient | null> {
+export async function loadCimdClient(
+  db: D1Database,
+  clientId: string,
+  opts: { request?: Request; now?: number; purpose?: 'authorize' | 'token' } = {},
+): Promise<CimdClient | null> {
   if (!isCimdClientId(clientId)) return null;
   const now = opts.now ?? Date.now();
   const row = await db
     .prepare('SELECT client_id, client_name, client_uri, logo_uri, redirect_uris, expires_at FROM oauth_cimd_clients WHERE client_id = ?')
     .bind(clientId)
     .first<CimdRow>();
-  if (row && row.expires_at > now) {
-    const cached = rowToClient(row);
-    if (cached) return cached;
-  }
+  const cached = row ? rowToClient(row) : null;
+  if (cached && row!.expires_at > now) return cached;
+  const forToken = opts.purpose === 'token';
 
-  if (opts.request) {
+  if (opts.request && !forToken) {
     const key = `cimd-fetch:ip:${clientIp(opts.request)}`;
     const check = await checkRateLimit(db, key, FETCH_RATE_LIMIT);
     if (!check.ok) return null;
@@ -249,8 +258,8 @@ export async function loadCimdClient(db: D1Database, clientId: string, opts: { r
 
   const fetched = await fetchCimdDocument(clientId);
   if (!fetched.ok) {
-    console.warn('[cimd] metadata document rejected:', fetched.reason);
-    return null;
+    console.warn('[cimd] metadata document rejected:', fetched.reason, forToken && cached ? '(using stale cache)' : '');
+    return forToken ? cached : null;
   }
   const c = fetched.client;
   await db

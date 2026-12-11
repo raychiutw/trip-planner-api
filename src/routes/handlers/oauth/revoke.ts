@@ -95,7 +95,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
 
   // CIMD client（#113）：client_id 是 metadata document 網址，一律 public client（不在 client_apps）
   const client: ClientAppRow | null = isCimdClientId(clientId)
-    ? (cimdEnabled(context.env) && (await loadCimdClient(context.env.DB, clientId, { request: context.request }))
+    ? (cimdEnabled(context.env) && (await loadCimdClient(context.env.DB, clientId, { request: context.request, purpose: 'token' }))
       ? { client_id: clientId, client_type: 'public', client_secret_hash: null, status: 'active' }
       : null)
     : await context.env.DB

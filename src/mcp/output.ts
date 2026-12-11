@@ -54,12 +54,16 @@ const maskRequests: Masker = (data, caller) => {
 /** getTripNotes：緊急聯絡人（含家人等私人聯絡人）的電話與 email 一律不給；住宿、預約的店家電話不是成員個資，照給。 */
 const maskTripNotes: Masker = (data) =>
   isRow(data) && Array.isArray(data.emergencyContacts)
-    ? { ...data, emergencyContacts: mapRows(data.emergencyContacts, (c) => omit(c, 'phone', 'email')) }
+    ? { ...data, emergencyContacts: mapRows(data.emergencyContacts, (c) => omit(c, 'phone', 'email', 'semanticKey')) }
     : data;
+
+const maskEmergencyContact: Masker = (data) => (isRow(data) ? omit(data, 'phone', 'email', 'semanticKey') : data);
 
 const MASKERS: Record<string, Masker> = {
   listMyTrips: maskMyTrips,
   getTripNotes: maskTripNotes,
+  addEmergencyContact: maskEmergencyContact,
+  updateEmergencyContact: maskEmergencyContact,
   listMembers: maskMembers,
   listRequests: maskRequests,
   createRequest: maskRequests,

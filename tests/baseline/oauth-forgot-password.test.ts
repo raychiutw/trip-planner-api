@@ -9,6 +9,7 @@ import { createTestDb, disposeMiniflare } from './setup';
 import { mockEnv } from './helpers';
 import { createApi } from './http';
 import { sha256Base64 } from '../../src/lib/utils';
+import { tokenId } from '../support/oauth-token';
 
 const PREFIX = 'oauth-forgot-test';
 const emailOf = (name: string) => `${PREFIX}-${name}@x.com`;
@@ -205,9 +206,12 @@ describe('POST /api/oauth/forgot-password', () => {
     const body = JSON.parse(init.body as string) as Record<string, unknown>;
     expect(body.to).toBe(u.email);
     expect(body.subject).toContain('重設');
-    // 信裡的連結帶的就是剛寫入 D1 的 token
+    // 信裡的連結帶的 token，雜湊後就是剛寫入 D1 的那一列；D1 只存雜湊，不存明文（#114）
     const [stored] = await resetTokensFor(u.id);
-    expect(body.html).toContain(`https://x.com/auth/password/reset?token=${encodeURIComponent(stored!.id)}`);
+    const linked = /https:\/\/x\.com\/auth\/password\/reset\?token=([^"&\s<]+)/.exec(body.html as string)?.[1];
+    expect(linked).toBeTruthy();
+    expect(stored!.id).toBe(tokenId(decodeURIComponent(linked!)));
+    expect(body.html).not.toContain(stored!.id);
     expect(body.template).toBe('forgot-password');
 
     // 稽核：email 寄送成功 + auth_audit_log 成功事件（只存遮罩 email）

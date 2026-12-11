@@ -6,6 +6,7 @@ import { AppError } from '../src/errors';
 import type { Env } from '../src/env';
 import { legacyRoute, type LegacyContext } from '../src/legacy';
 import { createD1 } from './support/d1';
+import { tokenId } from './support/oauth-token';
 
 let d1: ReturnType<typeof createD1>;
 let env: Env;
@@ -13,8 +14,8 @@ beforeEach(() => {
   d1 = createD1();
   env = { DB: d1.db, ALLOWED_ORIGINS: '' } as Env;
   d1.raw.prepare("INSERT INTO users (id, email) VALUES ('u1', 'a@example.com')").run();
-  d1.raw.prepare("INSERT INTO oauth_models (name, id, payload, expires_at) VALUES ('AccessToken', 'tok', ?, ?)")
-    .run(JSON.stringify({ client_id: 'web', user_id: 'u1', scopes: ['trips:read'], grantId: 'g' }), Date.now() + 3600_000);
+  d1.raw.prepare("INSERT INTO oauth_models (name, id, payload, expires_at) VALUES ('AccessToken', ?, ?, ?)")
+    .run(tokenId('tok'), JSON.stringify({ client_id: 'web', user_id: 'u1', scopes: ['trips:read'], grantId: 'g' }), Date.now() + 3600_000);
 });
 afterEach(() => d1.close());
 

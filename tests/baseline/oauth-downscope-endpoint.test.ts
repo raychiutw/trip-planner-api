@@ -24,6 +24,7 @@ import { createTestDb, disposeMiniflare } from './setup';
 import { mockEnv, seedTrip, userIdFor } from './helpers';
 import { createApi, type Api } from './http';
 import { D1Adapter } from '../../src/lib/oauth-d1-adapter';
+import { tokenId } from '../support/oauth-token';
 
 const DOWNSCOPE_TTL_SEC = 2 * 60 * 60;
 // 共用 D1：本檔專用 email／trip／client／token 前綴
@@ -56,11 +57,11 @@ async function seedToken(token: string, opts: { userId: string | null; restrictT
 const downscope = (body: unknown, bearer: string) =>
   api.request('POST', '/api/oauth/downscope', { json: body, bearer });
 
-/** 被換發出來的 token：同 user／client、id 不是呼叫端自己種的 dse- 開頭（換發的 id 是隨機 opaque）。 */
+/** 被換發出來的 token：同 user／client、不是呼叫端自己種的（種的 payload.jti 是 dse- 開頭；換發的沒有 jti）。id 存的是雜湊（#114）。 */
 async function mintedBesides(callerToken: string) {
   const { results } = await db
-    .prepare("SELECT id FROM oauth_models WHERE name = 'AccessToken' AND id != ? AND id NOT LIKE 'dse-%' AND (json_extract(payload, '$.user_id') IN (?, ?) OR json_extract(payload, '$.client_id') = ?)")
-    .bind(callerToken, ownerUserId, OUTSIDER_ID, SERVICE_CLIENT)
+    .prepare("SELECT id FROM oauth_models WHERE name = 'AccessToken' AND id != ? AND IFNULL(json_extract(payload, '$.jti'), '') NOT LIKE 'dse-%' AND (json_extract(payload, '$.user_id') IN (?, ?) OR json_extract(payload, '$.client_id') = ?)")
+    .bind(tokenId(callerToken), ownerUserId, OUTSIDER_ID, SERVICE_CLIENT)
     .all<{ id: string }>();
   return results;
 }
@@ -73,7 +74,7 @@ const auditRows = (who: { userId: string } | { clientId: string }) =>
   ).all<Audit>().then(r => r.results);
 
 async function cleanState() {
-  await db.prepare("DELETE FROM oauth_models WHERE name = 'AccessToken' AND (id LIKE 'dse-%' OR json_extract(payload, '$.user_id') IN (?, ?) OR json_extract(payload, '$.client_id') = ?)").bind(ownerUserId, OUTSIDER_ID, SERVICE_CLIENT).run();
+  await db.prepare("DELETE FROM oauth_models WHERE name = 'AccessToken' AND (json_extract(payload, '$.jti') LIKE 'dse-%' OR json_extract(payload, '$.user_id') IN (?, ?) OR json_extract(payload, '$.client_id') = ?)").bind(ownerUserId, OUTSIDER_ID, SERVICE_CLIENT).run();
   await db.prepare('DELETE FROM auth_audit_log WHERE user_id IN (?, ?) OR client_id = ?').bind(ownerUserId, OUTSIDER_ID, SERVICE_CLIENT).run();
 }
 
@@ -114,7 +115,7 @@ describe('POST /api/oauth/downscope', () => {
     // AccessToken row：帶 restrict_trip payload + 2h TTL，user／client／scopes 沿用 caller
     const row = await db
       .prepare("SELECT payload, expires_at FROM oauth_models WHERE name = 'AccessToken' AND id = ?")
-      .bind(body.access_token as string)
+      .bind(tokenId(body.access_token as string))
       .first<{ payload: string; expires_at: number }>();
     expect(row).toBeTruthy();
     const payload = JSON.parse(row!.payload) as Record<string, unknown>;

@@ -7,6 +7,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { createApp } from '../src/app';
 import type { Env } from '../src/env';
 import { createD1 } from './support/d1';
+import { tokenId } from './support/oauth-token';
 
 let d1: ReturnType<typeof createD1>;
 let env: Env;
@@ -25,7 +26,7 @@ beforeEach(() => {
   viewerRow = Number(p.run('viewer', 't1', 'viewer').lastInsertRowid);
   p.run('other-owner', 't2', 'owner');
   for (const [tok, user] of [['tok-owner', 'owner'], ['tok-member', 'member'], ['tok-stranger', 'stranger'], ['tok-other-owner', 'other-owner']]) {
-    d1.raw.prepare("INSERT INTO oauth_models (name, id, payload, expires_at) VALUES ('AccessToken', ?, ?, ?)").run(tok as string, JSON.stringify({ client_id: 'web', user_id: user, scopes: ['trips:read', 'trips:write'], grantId: `g-${tok}` }), Date.now() + 3600_000);
+    d1.raw.prepare("INSERT INTO oauth_models (name, id, payload, expires_at) VALUES ('AccessToken', ?, ?, ?)").run(tokenId(tok as string), JSON.stringify({ client_id: 'web', user_id: user, scopes: ['trips:read', 'trips:write'], grantId: `g-${tok}` }), Date.now() + 3600_000);
   }
 });
 afterEach(() => d1.close());

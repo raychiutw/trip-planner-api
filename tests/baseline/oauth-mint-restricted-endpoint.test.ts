@@ -23,6 +23,7 @@ import { createTestDb, disposeMiniflare } from './setup';
 import { mockEnv, seedTrip, seedAiConsent } from './helpers';
 import { createApi, type Api } from './http';
 import { D1Adapter } from '../../src/lib/oauth-d1-adapter';
+import { tokenId } from '../support/oauth-token';
 
 const TTL_SEC = 2 * 60 * 60;
 const SECRET = 'mrs-test-api-secret';
@@ -122,7 +123,7 @@ describe('POST /api/oauth/mint-restricted', () => {
     // 簽發 token：user_id=owner（非 caller）、client_id=tp-request、restrict_trip=trip、scopes 空
     const tokens = await mintedTokens();
     expect(tokens).toHaveLength(1);
-    expect(tokens[0]!.id).toBe(body.access_token);
+    expect(tokens[0]!.id).toBe(tokenId(body.access_token as string)); // D1 只存雜湊（#114）
     const payload = JSON.parse(tokens[0]!.payload) as Record<string, unknown>;
     expect(payload).toMatchObject({ user_id: ownerUserId, client_id: CLIENT, restrict_trip: TRIP, scopes: [] });
     expect(payload.grantId).toBeTruthy();

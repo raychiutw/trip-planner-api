@@ -18,7 +18,7 @@
  * 結束碼：0 無失敗（SKIP 不算失敗）；1 有項目失敗；2 安全閘拒絕或腳本自己跑不起來。
  */
 import { execFileSync } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 
 export const STAGING_ORIGIN = 'https://trip-planner-api.lean-lean.workers.dev';
@@ -66,6 +66,8 @@ async function cleanup(io: Io): Promise<void> {
 }
 
 const hex = () => randomBytes(8).toString('hex');
+/** AccessToken 的儲存 id：`h1:` ＋ SHA-256（base64url），與 src/lib/oauth-token-id.ts 同格式（#114；腳本不 import src）。 */
+const tokenId = (token: string) => `h1:${createHash('sha256').update(token).digest('base64url')}`;
 const FAR = 10 * 60 * 1000;
 
 interface Actor { uid: string; token: string }
@@ -75,7 +77,7 @@ async function mkUser(io: Io, run: string, name: string): Promise<Actor> {
   const token = `${uid}-tok-${hex()}${hex()}`;
   await io.sql(`INSERT INTO users (id, email, display_name) VALUES ('${uid}', '${uid}@smoke.invalid', 'smoke 1615')`);
   const payload = JSON.stringify({ client_id: CLIENT, user_id: uid, grantId: `${uid}-grant`, scopes: ['openid', 'trips:read', 'trips:write'] }).replace(/'/g, "''");
-  await io.sql(`INSERT INTO oauth_models (name, id, payload, expires_at) VALUES ('AccessToken', '${token}', '${payload}', ${Date.now() + FAR})`);
+  await io.sql(`INSERT INTO oauth_models (name, id, payload, expires_at) VALUES ('AccessToken', '${tokenId(token)}', '${payload}', ${Date.now() + FAR})`);
   return { uid, token };
 }
 

@@ -16,6 +16,7 @@ import { checkDpopProof, dpopJtiInsertForToken, type DpopChecked } from './lib/d
 import { classifyDpopFailure, recordSecurityEvent, type SecurityEvent } from './lib/security-events';
 import { isFirstPartyClientId } from './lib/first-party';
 import type { AdapterPayload } from './lib/oauth-d1-adapter';
+import { hashedTokenId } from './lib/oauth-token-id';
 import type { AuthData } from './types';
 
 /** 合法 opaque token 的長度上限；超過直接拒絕，不打 DB。 */
@@ -47,6 +48,9 @@ async function resolveToken(
   firstPartyOverride?: string,
   dpop?: { jkt: string; jti: string; expiresAt: number },
 ): Promise<{ auth: AuthData; boundJkt: string | null; jtiFresh: boolean } | null> {
+  // #114：表裡只有 h1: 雜湊；送進來的值本身若是儲存值形狀（h1:…），直接當無效 token。
+  const tokenId = await hashedTokenId(token);
+  if (tokenId === null) return null;
   const select = db
     .prepare(
       `SELECT m.payload, m.expires_at, u.email AS u_email, u.status AS u_status, ca.first_party AS ca_first_party
@@ -55,11 +59,11 @@ async function resolveToken(
          LEFT JOIN client_apps ca ON ca.client_id = json_extract(m.payload, '$.client_id')
         WHERE m.name = 'AccessToken' AND m.id = ?`,
     )
-    .bind(token);
+    .bind(tokenId);
   let jtiFresh = false;
   let rows: TokenRow[];
   if (dpop) {
-    const [ins, sel] = await db.batch([dpopJtiInsertForToken(db, dpop, token), select]);
+    const [ins, sel] = await db.batch([dpopJtiInsertForToken(db, dpop, tokenId), select]);
     jtiFresh = (ins?.meta?.changes ?? 0) === 1;
     rows = (sel?.results ?? []) as TokenRow[];
   } else {

@@ -9,6 +9,7 @@ import { mockEnv } from './helpers';
 import { createApi, type Api } from './http';
 import { hashPassword } from '../../src/lib/password';
 import { D1Adapter } from '../../src/lib/oauth-d1-adapter';
+import { tokenId } from '../support/oauth-token';
 
 // 專用 client id：共用 D1 下只動自己的資料列
 const CLIENT = 'revoke-http-client';
@@ -53,7 +54,7 @@ async function seedToken(model: 'AccessToken' | 'RefreshToken', id: string, clie
 }
 
 async function exists(model: 'AccessToken' | 'RefreshToken', id: string): Promise<boolean> {
-  const row = await db.prepare('SELECT id FROM oauth_models WHERE name = ? AND id = ?').bind(model, id).first();
+  const row = await db.prepare('SELECT id FROM oauth_models WHERE name = ? AND id = ?').bind(model, tokenId(id)).first();
   return row !== null;
 }
 

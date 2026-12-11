@@ -12,6 +12,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { createD1 } from './support/d1';
 import { MOBILE_PROD_REDIRECT, MOBILE_UAT_REDIRECT, MOBILE_DEV_REDIRECT } from '../src/lib/mobile-oauth';
+import { tokenId } from './support/oauth-token';
 
 let d1: ReturnType<typeof createD1>;
 const app = createApp();
@@ -92,7 +93,7 @@ describe('token 的 scope 決定能不能讀行程', () => {
     d1.raw.prepare("INSERT INTO trips (id, name, owner_user_id) VALUES ('t1', 'T1', 'm')").run();
     d1.raw.prepare("INSERT INTO trip_permissions (user_id, trip_id, role) VALUES ('m', 't1', 'member')").run();
     const ins = d1.raw.prepare("INSERT INTO oauth_models (name, id, payload, expires_at) VALUES ('AccessToken', ?, ?, ?)");
-    const mk = (id: string, scopes: string[]) => ins.run(id, JSON.stringify({ client_id: 'tripline-mobile', user_id: 'm', scopes, grantId: `g-${id}` }), Date.now() + 3600_000);
+    const mk = (id: string, scopes: string[]) => ins.run(tokenId(id), JSON.stringify({ client_id: 'tripline-mobile', user_id: 'm', scopes, grantId: `g-${id}` }), Date.now() + 3600_000);
     mk('with-scope', [...BASE_SCOPES, 'trips:read', 'trips:write']);
     mk('without-scope', BASE_SCOPES);
   });

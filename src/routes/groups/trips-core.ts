@@ -51,9 +51,10 @@ export function registerTripsCoreRoutes(app: OpenAPIHono<AppEnv>): void {
     method: 'post', path: '/api/trips', auth: 'required', handler: tripsPost, summary: '建立行程',
     docs: { body: S.Trips_CreateBody, responses: {
       201: { description: '建立成功；行程 ID 由伺服器產生，請讀回應的 tripId', schema: S.Trips_CreateResult },
-      400: E.badRequest,
+      400: { description: 'DATA_VALIDATION：缺必填欄位、日期不合法、超過天數或目的地上限，或行程數已達上限（每帳號 1000，與匯入相同）', schema: ApiError },
       401: E.unauthorized,
-      403: { description: '受限 token（tp-request downscope）不可建立行程', schema: ApiError },
+      403: { description: '受限 token（tp-request downscope）不可建立行程；委派憑證需 trips:write 且行程範圍為全部行程', schema: ApiError },
+      429: { description: 'SYS_RATE_LIMIT：per-IP（經 MCP 時為 per-credential）／per-user 額度用盡（附 Retry-After）', schema: ApiError },
     } },
   });
   legacyRoute(app, {

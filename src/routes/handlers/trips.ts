@@ -1,7 +1,8 @@
 import { logAudit, auditActor } from '../../lib/audit';
 import { requireAuth, hasOpsScope, assertCanCreateTrip } from '../../lib/permissions';
 import { AppError } from '../../errors';
-import { generateUniqueTripId } from '../../lib/trip-write';
+import { assertTripCap, generateUniqueTripId } from '../../lib/trip-write';
+import { consumeUserBucket, clientIp, RATE_LIMITS } from '../../lib/rate-limit';
 import { json, getAuth, parseJsonBody } from '../../lib/utils';
 import type { Env } from '../../env';
 
@@ -103,7 +104,17 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     );
   }
 
+  if (!auth.userId) throw new AppError('AUTH_REQUIRED', '需 V2 OAuth 登入才能建立行程');
   const db = context.env.DB;
+
+  // #119：比照 clone — per-IP 預檢＋per-user 限流，再檢查行程數上限（與匯入、clone 同一個 assertTripCap）。
+  // 先計入這一次嘗試，第 maxAttempts+1 次起回 429。經 MCP 時 clientIp＝cred:<id>，即 per-credential。
+  const ipLimited = await consumeUserBucket(db, `trip-create:ip:${clientIp(context.request)}`, RATE_LIMITS.TRIP_CREATE_PER_IP);
+  if (ipLimited) return ipLimited;
+  const userLimited = await consumeUserBucket(db, `trip-create:user:${auth.userId}`, RATE_LIMITS.TRIP_CREATE_PER_USER);
+  if (userLimited) return userLimited;
+  await assertTripCap(db, auth.userId);
+
   // ID 由後端產生並保證未被使用（撞號自動重生，不對呼叫端拋 DATA_CONFLICT ——
   // 呼叫端已無從選擇 id，怪它撞號沒有道理，也沒有自救方式）。
   const id = await generateUniqueTripId(db, name);
@@ -114,7 +125,6 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   // Added data_source/lang.
   // Migration 0068 (v2.31.36): DROP default_travel_mode + 5 self_drive_* — dead columns（UI 收集但 backend 沒讀）。
   // V2 cutover phase 2: trips.owner email column dropped, NOT NULL owner_user_id only。
-  if (!auth.userId) throw new AppError('AUTH_REQUIRED', '需 V2 OAuth 登入才能建立行程');
   stmts.push(
     db.prepare(
       'INSERT INTO trips (id, name, owner_user_id, title, description, countries, published, data_source, lang) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',

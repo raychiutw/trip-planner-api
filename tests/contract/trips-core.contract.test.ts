@@ -134,6 +134,15 @@ describe('POST /api/trips', () => {
   it('401：未登入', () => err('POST', '/api/trips', '/api/trips', 401, { json: { name: 'n', startDate: '2026-05-01', endDate: '2026-05-02' } }));
   it('403：受限 token 不可建立行程', () =>
     err('POST', '/api/trips', '/api/trips', 403, { as: OWNER, restrictTrip: PUB, json: { name: 'n', startDate: '2026-05-01', endDate: '2026-05-02' } }));
+  it('429：帳號建立行程超過頻率上限（#119）', async () => {
+    const key = `trip-create:user:${userIdFor(OWNER)}`;
+    await db.prepare('INSERT OR REPLACE INTO rate_limit_buckets (bucket_key, count, window_start, locked_until) VALUES (?, 30, ?, NULL)').bind(key, Date.now()).run();
+    try {
+      await err('POST', '/api/trips', '/api/trips', 429, { as: OWNER, json: { name: 'n', startDate: '2026-05-01', endDate: '2026-05-02' } });
+    } finally {
+      await db.prepare('DELETE FROM rate_limit_buckets WHERE bucket_key = ?').bind(key).run();
+    }
+  });
 });
 
 describe('POST /api/trips/import', () => {

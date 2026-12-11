@@ -10,7 +10,7 @@
  *
  * POI 不在此 entry → 404 POI_NOT_ALTERNATE。
  */
-import { logAudit } from '../../../../../../../lib/audit';
+import { logAudit, auditActor } from '../../../../../../../lib/audit';
 import { hasWritePermission, verifyEntryBelongsToTrip, requireAuth} from '../../../../../../../lib/permissions';
 import { AppError } from '../../../../../../../errors';
 import { removeAlternate } from '../../../../../../../lib/entry-pois';
@@ -50,7 +50,7 @@ export const onRequestDelete: PagesFunction<Env> = async (context) => {
     tableName: 'trip_entry_pois',
     recordId: eid,
     action: 'delete',
-    changedBy: auth.email,
+    changedBy: auditActor(auth),
     diffJson: JSON.stringify({ alt_removed: poiId }),
   });
 

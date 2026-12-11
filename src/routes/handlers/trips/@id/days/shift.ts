@@ -13,7 +13,7 @@
  * Returns: { ok: true, newStartDate, newEndDate, daysShifted }
  */
 import { requireAuth, requireTripWrite } from '../../../../../lib/permissions';
-import { logAudit } from '../../../../../lib/audit';
+import { logAudit, auditActor } from '../../../../../lib/audit';
 import { AppError } from '../../../../../errors';
 import { json } from '../../../../../lib/utils';
 import type { Env } from '../../../../../env';
@@ -89,7 +89,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     tableName: 'trip_days',
     recordId: null,
     action: 'update',
-    changedBy: auth.email,
+    changedBy: auditActor(auth),
     diffJson: JSON.stringify({
       op: 'shift',
       deltaDays,

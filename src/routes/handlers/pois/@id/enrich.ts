@@ -19,7 +19,7 @@
  */
 
 import { requireAuth, requirePoiWrite } from '../../../../lib/permissions';
-import { logAudit } from '../../../../lib/audit';
+import { logAudit, auditActor } from '../../../../lib/audit';
 import { AppError } from '../../../../errors';
 import { json, parseIntParam } from '../../../../lib/utils';
 import { assertGoogleAvailable } from '../../../../lib/maps-lock';
@@ -117,7 +117,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     tableName: 'pois',
     recordId: poiId,
     action: 'update',
-    changedBy: auth.email,
+    changedBy: auditActor(auth),
     diffJson: JSON.stringify({
       op: 'enrich',
       placeId: poi.place_id,

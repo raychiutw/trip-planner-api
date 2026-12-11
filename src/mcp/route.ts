@@ -7,7 +7,9 @@
  * - 只接受存取權杖（之後 #1770／#1773 再加 MCP OAuth token）。web／App 的 token、第三方 OAuth token、
  *   service token 一律 401：token 只給發給它的服務用（MCP 禁止 token passthrough）。
  * - Origin：全域 cors middleware 已處理（帶 Origin 但不在白名單 → 403；沒帶 Origin 的伺服器端請求放行）。
- * - `/mcp` 不在 `/api/*` 底下，沒有 legacyGates（api_logs 由 #1770 補）。
+ * - `/mcp` 不在 `/api/*` 底下，沒有 legacyGates：api_logs 在這裡另外掛（#109）；companion 白名單與 body 編碼檢查
+ *   由工具內部的 callHandler 以等效方式處理（見 call-handler.ts）。
+ * - 限流：每張委派憑證每分鐘 60 次 tool call（見 rate-limit.ts）。
  */
 import type { OpenAPIHono } from '@hono/zod-openapi';
 import { createMcpHandler } from '@modelcontextprotocol/server';
@@ -16,7 +18,10 @@ import { AppError, errorResponse } from '../errors';
 import type { AppEnv } from '../env';
 import { resolveAccessToken } from '../lib/access-token';
 import { recordSecurityEvent } from '../lib/security-events';
-import { createTriplineMcpServer, type McpCallerContext } from './server';
+import { apiLogs } from '../middleware/api-logs';
+import type { McpCallerContext } from './call-handler';
+import { mcpToolCallRateLimit } from './rate-limit';
+import { createTriplineMcpServer } from './server';
 
 export const MCP_PATH = '/mcp';
 const MAX_TOKEN_LENGTH = 512;
@@ -53,9 +58,17 @@ const mcpAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
 };
 
 export function registerMcpRoute(app: OpenAPIHono<AppEnv>): void {
-  app.all(MCP_PATH, mcpAuth, (c) => {
+  // api_logs 最外層（連 401／429 也記；匿名 4xx 依 apiLogs 規則不記）
+  app.all(MCP_PATH, apiLogs, mcpAuth, mcpToolCallRateLimit, (c) => {
     const auth = c.get('auth')!;
-    const caller: McpCallerContext = { auth, env: c.env, request: c.req.raw };
+    const waitUntil = (p: Promise<unknown>) => {
+      try {
+        c.executionCtx.waitUntil(p);
+      } catch {
+        // 沒有 executionCtx（測試）：fire-and-forget
+      }
+    };
+    const caller: McpCallerContext = { auth, env: c.env, request: c.req.raw, waitUntil };
     return handler.fetch(c.req.raw, {
       authInfo: { token: c.get('accessToken')!, clientId: auth.clientId!, scopes: auth.scopes ?? [], extra: { caller } },
     });

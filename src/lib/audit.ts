@@ -1,3 +1,4 @@
+import type { AuthData } from '../env';
 import { detectGarbledText } from './validate';
 
 export async function logAudit(db: D1Database, opts: {
@@ -87,4 +88,13 @@ export function computeDiff(oldRow: Record<string, unknown>, newFields: Record<s
     }
   }
   return JSON.stringify(diff);
+}
+
+/**
+ * audit_log.changed_by 的值：委派憑證（ADR-0014，第三方工具代使用者操作）記 `pat:<id>` 這類憑證識別（AuthData.clientId），
+ * 其餘維持 email。稽核要能分辨「本人在 web／App 改的」與「第三方工具改的」，撤銷憑證後也查得到是哪一張做的。
+ */
+export function auditActor(auth: Pick<AuthData, 'email' | 'clientId' | 'delegated'>): string {
+  if (auth.delegated && auth.clientId) return auth.clientId;
+  return auth.email;
 }

@@ -8,6 +8,7 @@
  * caller (data_source='cloned', published=0). POIs use fill-null. Per-user rate
  * limit + trips cap precede the shared new-trip creation and compensation flow.
  */
+import { auditActor } from '../../../../lib/audit';
 import { requireAuth, assertNotTripRestricted } from '../../../../lib/permissions';
 import { json } from '../../../../lib/utils';
 import { AppError } from '../../../../errors';
@@ -158,7 +159,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       mode: s.mode as string, submode: (s.submode as string | null) ?? null, min: s.min as number | null,
       distanceM: s.distance_m as number | null, source: s.source as string | null,
       noTravel: s.no_travel === 1 ? 1 : null })),
-    audit: { changedBy: auth.email || auth.userId, diff: { via: 'share-clone', sourceTripId: src } },
+    audit: { changedBy: auditActor(auth) || auth.userId, diff: { via: 'share-clone', sourceTripId: src } },
     failureDetail: '複製失敗，請稍後重試',
   };
   await createTripFromPlan(db, plan);

@@ -17,7 +17,7 @@
  *   - 任一 day_id 跨天 move 必須屬於同 tripId（防越權）
  *   - 全 atomic 透過 db.batch() — 一筆失敗整批 rollback
  */
-import { logAudit } from '../../../../../lib/audit';
+import { logAudit, auditActor } from '../../../../../lib/audit';
 import { requireAuth, requireTripWrite } from '../../../../../lib/permissions';
 import { TIME_RE } from '../../../../../lib/time';
 import { AppError } from '../../../../../errors';
@@ -145,7 +145,7 @@ export const onRequestPatch: PagesFunction<Env> = async (context) => {
       tableName: 'trip_entries',
       recordId: u.id,
       action: 'update',
-      changedBy: auth.email,
+      changedBy: auditActor(auth),
       diffJson: JSON.stringify(u.fields),
     }),
   ));

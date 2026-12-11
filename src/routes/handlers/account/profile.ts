@@ -13,7 +13,7 @@
 import { requireAuth, assertNotTripRestricted } from '../../../lib/permissions';
 import { AppError } from '../../../errors';
 import { json, parseJsonBody } from '../../../lib/utils';
-import { logAudit } from '../../../lib/audit';
+import { logAudit, auditActor } from '../../../lib/audit';
 import type { Env } from '../../../env';
 
 const MAX_DISPLAY_NAME_LEN = 50;
@@ -70,7 +70,7 @@ export const onRequestPatch: PagesFunction<Env> = async (context) => {
     tableName: 'user',
     recordId: null,
     action: 'update',
-    changedBy: auth.email,
+    changedBy: auditActor(auth),
     diffJson: JSON.stringify({ displayName: nextDisplayName }),
   });
 

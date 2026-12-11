@@ -1,4 +1,4 @@
-import { logAudit, computeDiff } from '../../../../../lib/audit';
+import { logAudit, computeDiff, auditActor } from '../../../../../lib/audit';
 import { hasWritePermission, verifyEntryBelongsToTrip, requireAuth, requireTripReadAccess } from '../../../../../lib/permissions';
 import { AppError } from '../../../../../errors';
 import { TIME_RE, parseTime } from '../../../../../lib/time';
@@ -84,7 +84,7 @@ export const onRequestPatch: PagesFunction<Env> = async (context) => {
   const eid = parseIntParam(eidStr);
   if (!eid) throw new AppError('DATA_VALIDATION', 'ID 格式錯誤');
   const db = context.env.DB;
-  const changedBy = auth.email;
+  const changedBy = auditActor(auth);
 
   const [hasPerm, belongsToTrip] = await Promise.all([
     hasWritePermission(db, auth, id),
@@ -239,7 +239,7 @@ export const onRequestDelete: PagesFunction<Env> = async (context) => {
   const eid = parseIntParam(eidStr);
   if (!eid) throw new AppError('DATA_VALIDATION', 'ID 格式錯誤');
   const db = context.env.DB;
-  const changedBy = auth.email;
+  const changedBy = auditActor(auth);
 
   const [hasPerm2, belongsToTrip2] = await Promise.all([
     hasWritePermission(db, auth, id),

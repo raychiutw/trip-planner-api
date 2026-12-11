@@ -14,7 +14,7 @@
  * Email 寄送 best-effort（失敗不 rollback）。
  */
 
-import { logAudit, recordEmailEvent } from '../../lib/audit';
+import { logAudit, recordEmailEvent, auditActor } from '../../lib/audit';
 import { requireAuth, assertNotTripRestricted } from '../../lib/permissions';
 import { alertAdminTelegram } from '../../lib/alert';
 import { maskEmail } from '../../lib/pii';
@@ -228,7 +228,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       tableName: 'trip_permissions',
       recordId: permRow.id,
       action: 'insert',
-      changedBy: auth.email,
+      changedBy: auditActor(auth),
       diffJson: JSON.stringify({ email: lowerEmail, role, source: 'direct_add' }),
     });
 
@@ -303,7 +303,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     tableName: 'trip_invitations',
     recordId: null,
     action: 'insert',
-    changedBy: auth.email,
+    changedBy: auditActor(auth),
     diffJson: JSON.stringify({ invited_email: lowerEmail, role, expires_at: expiresAt }),
   });
 

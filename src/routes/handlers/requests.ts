@@ -12,7 +12,7 @@
  *   - 不帶 limit/before/after 時向下相容（回傳全部，LIMIT 50）
  */
 
-import { logAudit, recordEmailEvent } from '../../lib/audit';
+import { logAudit, recordEmailEvent, auditActor } from '../../lib/audit';
 import { alertAdminTelegram } from '../../lib/alert';
 import { agentAuthHeaders } from '../../lib/signing';
 import { hasPermission, requireAuth, hasOpsScope, requireTripWrite } from '../../lib/permissions';
@@ -167,7 +167,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       tableName: 'trip_requests',
       recordId: newRow ? (newRow.id as number) : null,
       action: 'insert',
-      changedBy: auth.email,
+      changedBy: auditActor(auth),
       diffJson: JSON.stringify({ message: message.substring(0, 100) }),
     });
   } catch (auditErr) {

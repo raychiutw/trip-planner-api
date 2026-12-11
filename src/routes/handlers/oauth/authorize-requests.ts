@@ -14,7 +14,9 @@
  * - 意圖只綁定設定它的使用者；approve 時只有同一位使用者才會讓 server 在 redirect_to 加 biometric_intent 旗標（值只來自白名單）。
  * - 重新驗證模式已移除（ADR-0019）：prompt=login、expected_account 不影響批准，不要求剛用密碼登入、不比對帳號。
  * - CIMD client（MCP OAuth，#113）：GET 多回 client.kind、redirect_host、localhost_redirect、mcp；approve 發的 code 帶
- *   aud（resource）與 trip_range（預設全部），換出的 token 只能用在 /mcp（見 mcp-oauth-token.ts）。
+ *   aud（resource）與 trip_range，換出的 token 只能用在 /mcp（見 mcp-oauth-token.ts）。
+ * - MCP OAuth 的勾選（#116）：GET 的 scopes 是預設勾選；approve 可帶 body `{ scopes, trip_range }`，規則見 mcp-consent.ts。
+ *   勾選在消耗授權請求之前驗證，不合規則回 400、請求仍可重送。
  * - Consent 沿用舊 consent.ts：key = `${user}:${client}`、TTL 1 年、儲存驗過的 scopes。
  */
 import { AppError, oauthErrorResponse } from '../../../errors';
@@ -30,7 +32,8 @@ import { generateOpaqueToken, getAuth, getOidcIssuer } from '../../../lib/utils'
 import type { Env } from '../../../env';
 import { cimdEnabled } from '../../../lib/oauth-server/authorization-server-metadata';
 import { isLoopbackHost } from '../../../lib/oauth-server/cimd';
-import { MCP_DEFAULT_TRIP_RANGE } from '../../../lib/mcp-oauth-token';
+import { resolveMcpGrant, mcpConsentableScopes, type McpApproveInput, type McpGrant } from '../../../lib/oauth-server/mcp-consent';
+import { OauthMisc_AuthRequestApproveBody } from '../../../schemas/oauth-misc';
 import { mcpResourceUrl } from '../../../mcp/discovery';
 
 type Ctx = { env: Env; request: Request };
@@ -76,7 +79,8 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
       // CIMD client（MCP OAuth）：品牌資訊來自 client 自己架的 metadata document，未經本站審核
       kind: client!.kind === 'cimd' ? 'mcp_oauth' : 'registered',
     },
-    scopes: req.scopes,
+    // MCP OAuth：同意頁預設勾選（client 申請的存取範圍＋必勾的 trips:read，#116）；其餘 client：核發的範圍
+    scopes: validated.resource ? mcpConsentableScopes(validated.requestedScopes) : req.scopes,
     // MCP 規範要求同意頁清楚顯示回呼網址的主機；只有 localhost 回呼時應加警示（CIMD 無法防 localhost 冒名）
     redirect_host: new URL(validated.redirectUri).host,
     localhost_redirect: isLoopbackRedirect(validated.redirectUri),
@@ -101,11 +105,43 @@ export const onRequestPostIntent: PagesFunction<Env> = async (context) => {
   return new Response(null, { status: 204, headers: NO_STORE });
 };
 
+/** approve 的 body：空的（或沒有任何勾選欄位）→ undefined；不是合法 JSON 或形狀不對 → 400。 */
+async function readApproveBody(request: Request): Promise<McpApproveInput | undefined> {
+  const text = await request.text();
+  if (!text.trim()) return undefined;
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    throw new AppError('DATA_VALIDATION', 'JSON 格式無效');
+  }
+  const parsed = OauthMisc_AuthRequestApproveBody.safeParse(raw);
+  if (!parsed.success) {
+    const paths = [...new Set(parsed.error.issues.map((i) => i.path.join('.') || '(body)'))];
+    throw new AppError('DATA_VALIDATION', `欄位不正確：${paths.join(', ')}`);
+  }
+  const { scopes, trip_range } = parsed.data;
+  return scopes === undefined && trip_range === undefined ? undefined : { scopes, trip_range };
+}
+
 export const onRequestPost: PagesFunction<Env> = async (context) => {
   const userId = requireUserId(context);
   const params = context.params as Record<string, string>;
   const decision = new URL(context.request.url).pathname.endsWith('/deny') ? 'deny' : 'approve';
   const { DB } = context.env;
+
+  // MCP OAuth 的勾選（#116）：在消耗授權請求「之前」驗證，勾錯回 400 時使用者可改了再送
+  let mcpGrant: McpGrant | null = null;
+  if (decision === 'approve') {
+    const input = await readApproveBody(context.request);
+    const peeked = await peekAuthRequest(DB, params.id ?? '');
+    if (!peeked) throw invalidRequest();
+    if (peeked.payload.resource) {
+      mcpGrant = await resolveMcpGrant(DB, userId, peeked.payload.requested_scopes ?? peeked.payload.scopes, input);
+    } else if (input) {
+      throw new AppError('DATA_VALIDATION', '只有 MCP 授權可以勾選存取範圍與行程範圍');
+    }
+  }
 
   // 先搶佔刪除：贏家才繼續（單次使用）
   const req = await takeAuthRequest(DB, params.id ?? '');
@@ -131,18 +167,21 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     return reply(buildClientRedirect(validated.redirectUri, { iss: getOidcIssuer(context.env, context.request), error: 'access_denied', state: validated.state }));
   }
 
-  // approve：寫入同意（驗過的 scopes，同 key 覆寫）→ 發 authorization code
+  // approve：寫入同意（驗過的 scopes；MCP 為使用者勾選的範圍與行程範圍，同 key 覆寫）→ 發 authorization code
+  if (validated.resource && !mcpGrant) throw invalidRequest(); // peek 與 take 之間不可能變；防禦
+  const scopes: string[] = mcpGrant ? mcpGrant.scopes : validated.scopes;
+  const mcp = validated.resource && mcpGrant ? { resource: validated.resource, tripRange: mcpGrant.tripRange } : null;
   await new D1Adapter(DB, 'Consent').upsert(
     `${userId}:${validated.client.client_id}`,
     {
-      user_id: userId, client_id: validated.client.client_id, scopes: validated.scopes, grantedAt: Date.now(),
-      ...(validated.resource ? { resource: validated.resource, trip_range: MCP_DEFAULT_TRIP_RANGE } : {}),
+      user_id: userId, client_id: validated.client.client_id, scopes, grantedAt: Date.now(),
+      ...(mcp ? { resource: mcp.resource, trip_range: mcp.tripRange } : {}),
     },
     CONSENT_TTL_SEC,
   );
   await recordAuthEvent(DB, context.request, {
     eventType: 'oauth_consent', outcome: 'success', userId, clientId: validated.client.client_id,
-    metadata: { scopes: validated.scopes, decision: 'allow' },
+    metadata: { scopes, decision: 'allow', ...(mcp ? { trip_range: mcp.tripRange } : {}) },
   }, context.env);
 
   const code = generateOpaqueToken();
@@ -150,15 +189,15 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     client_id: validated.client.client_id,
     user_id: userId,
     redirect_uri: validated.redirectUri,
-    scopes: validated.scopes,
+    scopes,
     code_challenge: validated.codeChallenge,
     code_challenge_method: validated.codeChallengeMethod,
-    // MCP OAuth：token 的 audience 與行程範圍（#113：行程範圍預設全部；勾選在 raychiutw/trip-planner#1775）
-    ...(validated.resource ? { aud: validated.resource, trip_range: MCP_DEFAULT_TRIP_RANGE } : {}),
+    // MCP OAuth：token 的 audience 與使用者勾選的行程範圍（#116）
+    ...(mcp ? { aud: mcp.resource, trip_range: mcp.tripRange } : {}),
   }, CODE_TTL_SEC);
   await recordAuthEvent(DB, context.request, {
     eventType: 'oauth_authorize', outcome: 'success', userId, clientId: validated.client.client_id,
-    metadata: { scopes: validated.scopes, redirect_uri: validated.redirectUri },
+    metadata: { scopes, redirect_uri: validated.redirectUri },
   }, context.env);
 
   return reply(buildClientRedirect(validated.redirectUri, {

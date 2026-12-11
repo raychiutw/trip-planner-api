@@ -12,6 +12,7 @@ import {
   accessTokenClientId,
   createAccessToken,
   listAccessTokens,
+  tripsAllBelongToUser,
 } from '../../../lib/access-token';
 import { recordAuthEvent } from '../../../lib/auth-audit';
 import { parseJsonBody, rawJson } from '../../../lib/utils';
@@ -35,13 +36,8 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   const tripRange: TripRange = body.tripRange ?? { kind: 'all' };
 
   // 指定行程：建立當下必須都是自己所屬的行程（之後被移出就自動碰不到，由權限 chokepoint 即時判定）
-  if (tripRange.kind === 'selected') {
-    const ids = [...new Set(tripRange.tripIds)];
-    const row = await context.env.DB
-      .prepare('SELECT COUNT(DISTINCT trip_id) AS n FROM trip_permissions WHERE user_id = ? AND trip_id IN (SELECT value FROM json_each(?))')
-      .bind(uid, JSON.stringify(ids))
-      .first<{ n: number }>();
-    if ((row?.n ?? 0) !== ids.length) throw new AppError('DATA_VALIDATION', '欄位不正確：tripRange.tripIds');
+  if (tripRange.kind === 'selected' && !(await tripsAllBelongToUser(context.env.DB, uid, [...new Set(tripRange.tripIds)]))) {
+    throw new AppError('DATA_VALIDATION', '欄位不正確：tripRange.tripIds');
   }
 
   const created = await createAccessToken(context.env.DB, {

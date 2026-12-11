@@ -403,7 +403,7 @@ describe('OpenAPI 文件與實測一致', () => {
     ['get', '/api/oauth/.well-known/openid-configuration', 'none', false],
     ['get', '/api/oauth/authorize', 'none', false],
     ['get', '/api/oauth/authorize/requests/{id}', 'required', false],
-    ['post', '/api/oauth/authorize/requests/{id}/approve', 'required', false],
+    ['post', '/api/oauth/authorize/requests/{id}/approve', 'required', true],
     ['post', '/api/oauth/authorize/requests/{id}/deny', 'required', false],
     ['post', '/api/oauth/authorize/requests/{id}/intent', 'required', true],
     ['get', '/api/oauth/client-info', 'none', false],

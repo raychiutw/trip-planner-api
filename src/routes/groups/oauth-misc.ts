@@ -5,6 +5,7 @@ import { PARAM_BIOMETRIC_HINT, PARAM_BIOMETRIC_INTENT, PARAM_THEME } from '../..
 import { legacyRoute } from '../../legacy';
 import { ApiError } from '../../schemas/common';
 import {
+  OauthMisc_AuthRequestApproveBody,
   OauthMisc_AuthRequestInfo, OauthMisc_AuthRequestIntentBody, OauthMisc_AuthorizeQuery, OauthMisc_ClientInfo,
   OauthMisc_ClientInfoQuery, OauthMisc_DownscopeBody, OauthMisc_JwkSet,
   OauthMisc_MintRestrictedBody, OauthMisc_OAuthError, OauthMisc_OpenIdConfiguration, OauthMisc_RedirectTo,
@@ -58,7 +59,12 @@ export function registerOauthMiscRoutes(app: OpenAPIHono<AppEnv>): void {
     401: err('沒有有效 bearer'),
     403: err('service token 沒有使用者身份（PERM_DENIED）'),
   } });
-  legacyRoute(app, { method: 'post', path: '/api/oauth/authorize/requests/:id/approve', auth: 'required', handler: authRequestDecide, summary: '同意授權（回 redirect_to）', docs: decide('同意') });
+  const approveDocs = decide('同意');
+  legacyRoute(app, { method: 'post', path: '/api/oauth/authorize/requests/:id/approve', auth: 'required', handler: authRequestDecide, summary: '同意授權（回 redirect_to）',
+    docs: { body: OauthMisc_AuthRequestApproveBody, bodyRequired: false, responses: {
+      ...approveDocs.responses,
+      400: { description: '授權請求不存在、已過期、已使用，或 client 已停用（DATA_VALIDATION，ApiError 形狀）；body 不合規則（DATA_VALIDATION：JSON 無效、形狀不對、勾了 GET scopes 以外的範圍、沒勾 trips:read、指定了不屬於自己的行程，或對非 MCP 授權帶 scopes／trip_range；這些情況授權請求不會被消耗，可修正後重送）；mobile client 與環境不符（unauthorized_client，OAuth 扁平形狀，且該授權請求已被消耗）', schema: z.union([ApiError, OauthMisc_OAuthError]) },
+    } } });
   legacyRoute(app, { method: 'post', path: '/api/oauth/authorize/requests/:id/deny', auth: 'required', handler: authRequestDecide, summary: '拒絕授權（回 redirect_to）', docs: decide('拒絕') });
   legacyRoute(app, { method: 'post', path: '/api/oauth/authorize/requests/:id/intent', auth: 'required', handler: authRequestIntent, summary: `記下生物辨識意圖（批准時由 server 在 redirect_to 加 ${PARAM_BIOMETRIC_INTENT}）`,
     docs: { body: OauthMisc_AuthRequestIntentBody, responses: {

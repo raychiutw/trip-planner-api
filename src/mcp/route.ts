@@ -22,7 +22,8 @@ import type { AuthData } from '../types';
 import { recordSecurityEvent } from '../lib/security-events';
 import { apiLogs } from '../middleware/api-logs';
 import { hasTripScope } from '../lib/permissions';
-import { MCP_GRANTED_SCOPES } from '../lib/oauth-server/validate-authorize-request';
+import { CIMD_ALLOWED_SCOPES } from '../lib/oauth-server/cimd';
+import { mcpConsentableScopes } from '../lib/oauth-server/mcp-consent';
 import type { McpCallerContext } from './call-handler';
 import { bearerChallenge, MCP_PATH, mcpResourceUrl, registerMcpDiscoveryRoutes } from './discovery';
 import { mcpToolCallRateLimit } from './rate-limit';
@@ -62,12 +63,11 @@ export async function resolveMcpCredential(db: D1Database, token: string, resour
  * MCP OAuth client 重新走一次授權流程，「有可能」拿到 `scope` 嗎？是才對缺這個範圍的請求發 403 insufficient_scope
  * （MCP「Scope Challenge Handling」：client 收到後會帶著該範圍重新授權）。拿不到還發 challenge，client 會無限重新授權。
  *
- * 目前同意頁不能勾選範圍，授權流程一律只核發 MCP_GRANTED_SCOPES（trips:read），所以只有 trips:read 拿得到；
- * 其餘範圍改由工具回錯誤。同意頁開放勾選範圍（raychiutw/trip-planner#1775）上線後，改這個函式即可
- * （例如改成 CIMD_ALLOWED_SCOPES 內的範圍都算拿得到）。
+ * CIMD client 可申請 CIMD_ALLOWED_SCOPES；申請了的存取範圍會出現在同意頁、預設勾選（#116），所以其中的存取範圍都拿得到。
+ * 使用者若在同意頁取消勾選，下次呼叫會再收到 challenge，由使用者決定要不要給。
  */
 export function mcpOAuthStepUpObtainable(scope: string): boolean {
-  return MCP_GRANTED_SCOPES.includes(scope);
+  return mcpConsentableScopes(CIMD_ALLOWED_SCOPES).some((s) => s === scope);
 }
 
 /** 只認 `Authorization: Bearer <MCP 憑證>`；其餘（含沒帶、DPoP、web／App token）一律 401。 */

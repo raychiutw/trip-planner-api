@@ -68,8 +68,8 @@ export interface ValidatedRequest {
 }
 
 /**
- * CIMD client 實際核發的存取範圍（#113：沿用現有同意頁，一律只給 `trips:read`；
- * 勾選範圍的同意頁在 raychiutw/trip-planner#1775）。
+ * CIMD client 授權請求的預設核發範圍：沒帶 scope 時當作申請的範圍；approve 沒帶勾選（舊版 web）時核發的範圍。
+ * 使用者在同意頁勾選的範圍見 mcp-consent.ts（#116）。
  */
 export const MCP_GRANTED_SCOPES: readonly string[] = ['trips:read'];
 

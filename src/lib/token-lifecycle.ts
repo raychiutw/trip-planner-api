@@ -72,10 +72,11 @@ function requestedScopesFor(raw: string | undefined, grant: { aud?: unknown }): 
 
 /**
  * RFC 8707：token 請求的 `resource` 必須與 grant 綁定的一致。MCP grant 換 code 時必帶（MCP 規範 MUST）；
- * refresh 可省略（沿用 grant 的 audience）。一般 grant 不收 resource。
+ * refresh 可省略（沿用 grant 的 audience）。一般 grant（預先註冊的 client）帶了一律忽略：不擋既有 client，
+ * 核發的 token 也照樣不帶 audience（grantShape 只看 grant 本身的 aud），不會因此拿到 /mcp 的 token。
  */
 function resourceMismatch(grantAud: unknown, requested: string | undefined, required: boolean): boolean {
-  if (typeof grantAud !== 'string') return !!requested;
+  if (typeof grantAud !== 'string') return false;
   if (!requested) return required;
   return !matchesResource(requested, grantAud);
 }

@@ -59,7 +59,7 @@ export const OauthMisc_AuthorizeQuery = z.object({
   prompt: z.string().optional().openapi({ description: 'OIDC prompt（none／login／consent／select_account；其他值回 invalid_request）。consent 強制重新同意；login 不再觸發重新驗證（已移除），與沒帶相同' }),
   biometric_hint: z.enum(BIOMETRIC_HINTS).optional().openapi({ description: 'App 發起授權時帶；其他值當作沒帶' }),
   theme: z.enum(THEMES).optional().openapi({ description: 'App 目前顯示的明暗；light／dark 會原樣帶進 web 授權頁網址，其他值或重複參數當作沒帶' }),
-  resource: z.string().optional().openapi({ description: 'RFC 8707。CIMD client（client_id 是 metadata document 網址）必帶，值必須是公開 MCP 的網址（`${PUBLIC_ORIGIN}/mcp`），否則導回 error=invalid_target；預先註冊的 client 帶了一律 invalid_target' }),
+  resource: z.string().optional().openapi({ description: 'RFC 8707。CIMD client（client_id 是 metadata document 網址）必帶，值必須是公開 MCP 的網址（`${PUBLIC_ORIGIN}/mcp`），否則導回 error=invalid_target；預先註冊的 client 帶了一律忽略（核發的 token 不帶 audience，不能用在 /mcp）' }),
 });
 
 export const OauthMisc_AuthRequestInfo = z.object({

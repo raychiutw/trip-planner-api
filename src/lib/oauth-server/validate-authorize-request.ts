@@ -187,16 +187,15 @@ export function validateAuthorizeRequest(
     };
   }
 
-  // 4b. resource（RFC 8707）：CIMD client 必帶且必須是公開 MCP；預先註冊的 client 不支援（避免拿到 /mcp 的 token）
-  if ((req.resourceCount ?? (req.resource ? 1 : 0)) > 1) {
-    return { code: 'invalid_target', message: '只接受一個 resource', redirectableToClient: true };
-  }
+  // 4b. resource（RFC 8707）：CIMD client 必帶且必須是公開 MCP。預先註冊的 client 帶了一律忽略（不擋既有 client 登入）：
+  // 核發的 code／token 不帶 audience（下方 resource: null），所以絕不會因此拿到 /mcp 的 token。
   if (isCimd) {
+    if ((req.resourceCount ?? (req.resource ? 1 : 0)) > 1) {
+      return { code: 'invalid_target', message: '只接受一個 resource', redirectableToClient: true };
+    }
     if (!req.resource || !ctx.mcpResource || !matchesResource(req.resource, ctx.mcpResource)) {
       return { code: 'invalid_target', message: 'resource 必須是公開 MCP 的網址', redirectableToClient: true };
     }
-  } else if (req.resource) {
-    return { code: 'invalid_target', message: '此 client 不支援 resource 參數', redirectableToClient: true };
   }
 
   // 5. PKCE mandatory for all clients (v2.33.59 round 13: OAuth 2.1 baseline)

@@ -265,12 +265,24 @@ describe('/authorize：resource 與回呼網址', () => {
     }
   });
 
-  it('預先註冊的 client 帶 resource → invalid_target（拿不到 /mcp 的 token）', async () => {
+  it('預先註冊的 client 帶 resource=/mcp：忽略 resource 照常授權（不影響既有 client），token 不帶 audience，打 /mcp 仍是 401', async () => {
     await db.prepare(`INSERT OR REPLACE INTO client_apps (client_id, client_type, app_name, redirect_uris, allowed_scopes, status)
       VALUES ('cimd-reg-partner', 'public', 'Partner', ?, ?, 'active')`).bind(JSON.stringify(['https://partner.example/cb']), JSON.stringify(['openid'])).run();
-    const res = await api.fetch(new Request(authorizeUrl({ client_id: 'cimd-reg-partner', redirect_uri: 'https://partner.example/cb', scope: 'openid', code_challenge: 'c' })));
-    expect(res.status).toBe(302);
-    expect(errorOf(res)).toBe('invalid_target');
+    const { verifier, challenge } = await pkcePair();
+    // 兩個 resource 也一樣忽略
+    const redirect = await approveInBrowser(authorizeUrl({ client_id: 'cimd-reg-partner', redirect_uri: 'https://partner.example/cb', scope: 'openid', code_challenge: challenge }, `${ORIGIN}/other`));
+    const code = redirect.searchParams.get('code')!;
+    expect(code).toBeTruthy();
+    const partnerToken = (form: Record<string, string>) => api.request('POST', '/api/oauth/token', { form: { client_id: 'cimd-reg-partner', ...form } });
+    const res = await partnerToken({ grant_type: 'authorization_code', code, code_verifier: verifier, redirect_uri: 'https://partner.example/cb', resource: MCP_URL });
+    expect(res.status).toBe(200);
+    const t = await res.json() as { access_token: string; refresh_token: string };
+    expect((await api.fetch(mcpInit(t.access_token))).status).toBe(401);
+
+    const r = await partnerToken({ grant_type: 'refresh_token', refresh_token: t.refresh_token, resource: MCP_URL });
+    expect(r.status).toBe(200);
+    const t2 = await r.json() as { access_token: string };
+    expect((await api.fetch(mcpInit(t2.access_token))).status).toBe(401);
   });
 
   it('loopback 回呼忽略 port（localhost 與 127.0.0.1）；路徑不同、https 的 localhost、不在文件裡的網址 → 400', async () => {

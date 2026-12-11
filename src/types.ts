@@ -86,6 +86,8 @@ export const ErrorCode = {
   // 存取權杖（ADR-0014）
   ACCESS_TOKEN_LIMIT_REACHED: 'ACCESS_TOKEN_LIMIT_REACHED',
   ACCESS_TOKEN_NOT_FOUND: 'ACCESS_TOKEN_NOT_FOUND',
+  // 第三方授權：授權請求不存在、已過期、已使用或已失效（410；重送也沒用，要回 client 重新發起，#121）
+  OAUTH_REQUEST_GONE: 'OAUTH_REQUEST_GONE',
 } as const;
 
 export type ErrorCodeType = typeof ErrorCode[keyof typeof ErrorCode];
@@ -155,6 +157,7 @@ export const ERROR_MESSAGES: Record<ErrorCodeType, string> = {
   AI_CONSENT_NOT_READY: 'AI 資料處理說明尚未完成，暫時無法同意',
   ACCESS_TOKEN_LIMIT_REACHED: '存取權杖已達上限，請先撤銷不用的存取權杖',
   ACCESS_TOKEN_NOT_FOUND: '找不到此存取權杖',
+  OAUTH_REQUEST_GONE: '授權請求不存在、已過期或已使用',
 };
 
 // ---------------------------------------------------------------------------

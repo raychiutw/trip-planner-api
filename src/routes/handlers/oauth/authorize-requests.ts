@@ -16,7 +16,9 @@
  * - CIMD client（MCP OAuth，#113）：GET 多回 client.kind、redirect_host、localhost_redirect、mcp；approve 發的 code 帶
  *   aud（resource）與 trip_range，換出的 token 只能用在 /mcp（見 mcp-oauth-token.ts）。
  * - MCP OAuth 的勾選（#116）：GET 的 scopes 是預設勾選；approve 可帶 body `{ scopes, trip_range }`，規則見 mcp-consent.ts。
- *   勾選在消耗授權請求之前驗證，不合規則回 400、請求仍可重送。
+ *   勾選在消耗授權請求之前驗證，不合規則回 400 DATA_VALIDATION、請求仍可重送。
+ * - 授權請求不能再用（不存在、過期、已使用、client 停用或 redirect_uri 取消註冊）一律 410 OAUTH_REQUEST_GONE（#121），
+ *   web 依錯誤碼直接顯示過期，不必再 GET 一次判斷。
  * - Consent 沿用舊 consent.ts：key = `${user}:${client}`、TTL 1 年、儲存驗過的 scopes。
  * - needs_consent：MCP OAuth 一律 true（每次都走同意頁，可勾選範圍由使用者決定）；api 任何地方都不會因已有 Consent 而自動核發。
  */
@@ -52,7 +54,8 @@ const CODE_TTL_SEC = 10 * 60; // RFC 6749 §4.1.2 建議短效
 const CONSENT_TTL_SEC = 365 * 24 * 60 * 60; // 1 年；使用者在帳號設定手動撤銷
 const NO_STORE = { 'cache-control': 'no-store' };
 
-const invalidRequest = () => new AppError('DATA_VALIDATION', '授權請求不存在、已過期或已使用');
+/** 授權請求不能再用（不存在、過期、已使用，或 client／redirect_uri 已失效）：410 專用碼，與勾選錯誤的 DATA_VALIDATION 分開（#121）。 */
+const requestGone = () => new AppError('OAUTH_REQUEST_GONE');
 
 function requireUserId(context: { data: unknown }): string {
   const auth = getAuth(context);
@@ -71,11 +74,11 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
   const userId = requireUserId(context);
   const id = (context.params as Record<string, string>).id ?? '';
   const stored = await peekAuthRequest(context.env.DB, id);
-  if (!stored) throw invalidRequest();
+  if (!stored) throw requestGone();
   const req = stored.payload;
   const client = await loadClientApp(context.env.DB, req.client_id, clientOpts(context));
   const validated = revalidateStoredRequest(req, client, authorizeCtx(context));
-  if (!validated) throw invalidRequest();
+  if (!validated) throw requestGone();
 
   // MCP OAuth（CIMD）一律要同意：req.scopes 固定是基本範圍，拿它比對既有 Consent 會讓 step-up 申請的新範圍被當成已同意；
   // 核發範圍由使用者每次在同意頁勾選決定（#116）。其餘 client：既有 Consent 涵蓋全部 scope 才免同意。
@@ -109,7 +112,7 @@ export const onRequestPostIntent: PagesFunction<Env> = async (context) => {
   const body = (await context.request.json().catch(() => null)) as { intent?: unknown } | null;
   const result = await setAuthRequestIntent(context.env.DB, id, body?.intent, userId);
   if (result === 'invalid_intent') throw new AppError('DATA_VALIDATION', 'intent 必須是 enable 或 null');
-  if (result === 'gone') throw invalidRequest();
+  if (result === 'gone') throw requestGone();
   return new Response(null, { status: 204, headers: NO_STORE });
 };
 
@@ -143,7 +146,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   if (decision === 'approve') {
     const input = await readApproveBody(context.request);
     const peeked = await peekAuthRequest(DB, params.id ?? '');
-    if (!peeked) throw invalidRequest();
+    if (!peeked) throw requestGone();
     if (peeked.payload.resource) {
       mcpGrant = await resolveMcpGrant(DB, userId, peeked.payload.requested_scopes ?? peeked.payload.scopes, input);
     } else if (input) {
@@ -153,7 +156,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
 
   // 先搶佔刪除：贏家才繼續（單次使用）
   const req = await takeAuthRequest(DB, params.id ?? '');
-  if (!req) throw invalidRequest();
+  if (!req) throw requestGone();
 
   // mobile client 的環境閘門（取代舊 consent 的同一段）：在別的環境建立的 request 不能在這裡同意或拒絕
   if (!mobileClientAllowed(context.env, context.request, req.client_id, req.redirect_uri)) {
@@ -161,7 +164,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   }
 
   const validated = revalidateStoredRequest(req, await loadClientApp(DB, req.client_id, clientOpts(context)), authorizeCtx(context));
-  if (!validated) throw invalidRequest(); // client 已停用或 redirect_uri 不再已註冊：不導向任何地方
+  if (!validated) throw requestGone(); // client 已停用或 redirect_uri 不再已註冊：不導向任何地方
 
   const reply = (redirectTo: string) =>
     new Response(JSON.stringify({ redirect_to: redirectTo }), { headers: { 'content-type': 'application/json; charset=utf-8', ...NO_STORE } });
@@ -176,7 +179,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   }
 
   // approve：寫入同意（驗過的 scopes；MCP 為使用者勾選的範圍與行程範圍，同 key 覆寫）→ 發 authorization code
-  if (validated.resource && !mcpGrant) throw invalidRequest(); // peek 與 take 之間不可能變；防禦
+  if (validated.resource && !mcpGrant) throw requestGone(); // peek 與 take 之間不可能變；防禦
   const scopes: string[] = mcpGrant ? mcpGrant.scopes : validated.scopes;
   const mcp = validated.resource && mcpGrant ? { resource: validated.resource, tripRange: mcpGrant.tripRange } : null;
   await new D1Adapter(DB, 'Consent').upsert(

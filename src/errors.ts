@@ -71,6 +71,7 @@ export const STATUS_MAP: Partial<Record<ErrorCodeType, number>> = {
   AI_CONSENT_NOT_READY: 409,
   ACCESS_TOKEN_LIMIT_REACHED: 409,
   ACCESS_TOKEN_NOT_FOUND: 404,
+  OAUTH_REQUEST_GONE: 410,
 };
 
 export class AppError extends Error {

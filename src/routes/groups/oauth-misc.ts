@@ -33,6 +33,8 @@ import { onRequestGet as userinfoGet } from '../handlers/oauth/userinfo';
 export function registerOauthMiscRoutes(app: OpenAPIHono<AppEnv>): void {
   const err = (description: string) => ({ description, schema: ApiError });
   const oerr = (description: string) => ({ description, schema: OauthMisc_OAuthError });
+  // 授權請求不能再用（#121）：與勾選錯誤（400 DATA_VALIDATION，可修正重送）分開，web 依錯誤碼直接顯示過期
+  const gone = err('授權請求不存在、已過期、已使用，或 client 已停用／redirect_uri 已取消註冊（OAUTH_REQUEST_GONE）；重送也沒用，要回 client 重新發起授權');
 
   legacyRoute(app, { method: 'get', path: '/api/oauth/.well-known/jwks.json', auth: 'none', handler: jwksGet, summary: 'OIDC JWKS',
     docs: { responses: { 200: { description: 'JWK Set（未設定簽章金鑰時 keys 為空陣列）', schema: OauthMisc_JwkSet } } } });
@@ -49,29 +51,31 @@ export function registerOauthMiscRoutes(app: OpenAPIHono<AppEnv>): void {
   legacyRoute(app, { method: 'get', path: '/api/oauth/authorize/requests/:id', auth: 'required', handler: authRequestGet, summary: '授權請求的同意畫面資料',
     docs: { responses: {
       200: { description: '同意畫面用資料', schema: OauthMisc_AuthRequestInfo },
-      400: err('授權請求不存在、已過期或已使用（DATA_VALIDATION）'),
       401: err('沒有有效 bearer'),
       403: err('service token 沒有使用者身份（PERM_DENIED）'),
+      410: gone,
     } } });
   const decide = (verb: string) => ({ responses: {
     200: { description: `${verb}：回帶 code 或 error 的 redirect_to（由 server 端存的 redirect_uri 組成）`, schema: OauthMisc_RedirectTo },
-    400: { description: '授權請求不存在、已過期、已使用，或 client 已停用（DATA_VALIDATION，ApiError 形狀）；mobile client 與環境不符（unauthorized_client，OAuth 扁平形狀，且該授權請求已被消耗）', schema: z.union([ApiError, OauthMisc_OAuthError]) },
+    400: oerr('mobile client 與環境不符（unauthorized_client，OAuth 扁平形狀，且該授權請求已被消耗）'),
     401: err('沒有有效 bearer'),
     403: err('service token 沒有使用者身份（PERM_DENIED）'),
+    410: gone,
   } });
   const approveDocs = decide('同意');
   legacyRoute(app, { method: 'post', path: '/api/oauth/authorize/requests/:id/approve', auth: 'required', handler: authRequestDecide, summary: '同意授權（回 redirect_to）',
     docs: { body: OauthMisc_AuthRequestApproveBody, bodyRequired: false, responses: {
       ...approveDocs.responses,
-      400: { description: '授權請求不存在、已過期、已使用，或 client 已停用（DATA_VALIDATION，ApiError 形狀）；body 不合規則（DATA_VALIDATION：JSON 無效、形狀不對、勾了 GET scopes 以外的範圍、沒勾 trips:read、指定了不屬於自己的行程，或對非 MCP 授權帶 scopes／trip_range；這些情況授權請求不會被消耗，可修正後重送）；mobile client 與環境不符（unauthorized_client，OAuth 扁平形狀，且該授權請求已被消耗）', schema: z.union([ApiError, OauthMisc_OAuthError]) },
+      400: { description: 'body 不合規則（DATA_VALIDATION，ApiError 形狀：JSON 無效、形狀不對、勾了 GET scopes 以外的範圍、沒勾 trips:read、指定了不屬於自己的行程，或對非 MCP 授權帶 scopes／trip_range；這些情況授權請求不會被消耗，可修正後重送）；mobile client 與環境不符（unauthorized_client，OAuth 扁平形狀，且該授權請求已被消耗）', schema: z.union([ApiError, OauthMisc_OAuthError]) },
     } } });
   legacyRoute(app, { method: 'post', path: '/api/oauth/authorize/requests/:id/deny', auth: 'required', handler: authRequestDecide, summary: '拒絕授權（回 redirect_to）', docs: decide('拒絕') });
   legacyRoute(app, { method: 'post', path: '/api/oauth/authorize/requests/:id/intent', auth: 'required', handler: authRequestIntent, summary: `記下生物辨識意圖（批准時由 server 在 redirect_to 加 ${PARAM_BIOMETRIC_INTENT}）`,
     docs: { body: OauthMisc_AuthRequestIntentBody, responses: {
       204: { description: '已記下（綁定目前使用者；null 為清除）' },
-      400: err('授權請求不存在、已過期或已使用，或 intent 值不合法（只收 enable 或 null）（DATA_VALIDATION）'),
+      400: err('intent 值不合法（只收 enable 或 null）（DATA_VALIDATION）'),
       401: err('沒有有效 bearer'),
       403: err('service token 沒有使用者身份（PERM_DENIED）'),
+      410: gone,
     } } });
   legacyRoute(app, { method: 'get', path: '/api/oauth/client-info', auth: 'none', handler: clientInfoGet, summary: 'client 公開資訊',
     docs: { query: OauthMisc_ClientInfoQuery, responses: {

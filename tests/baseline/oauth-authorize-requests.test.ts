@@ -39,6 +39,13 @@ const approve = (id: string, as: string | null = EMAIL, extra: Record<string, un
 const deny = (id: string, as: string | null = EMAIL, extra: Record<string, unknown> = {}) =>
   api.request('POST', `${BASE}/${id}/deny`, { ...(as ? { as } : {}), json: extra });
 
+/** 授權請求不存在／過期／已使用：410 + 專用錯誤碼，web 據此直接顯示過期（不必再 GET 一次判斷，#121）。 */
+async function expectGone(pending: Promise<Response>): Promise<void> {
+  const res = await pending;
+  expect(res.status).toBe(410);
+  expect(((await res.json()) as { error: { code: string } }).error.code).toBe('OAUTH_REQUEST_GONE');
+}
+
 const CLEAN = "DELETE FROM oauth_models WHERE (name = 'AuthRequest' AND id LIKE 'h1-areq-%') OR (name IN ('Consent', 'AuthorizationCode') AND json_extract(payload, '$.client_id') = 'h1-areq-partner')";
 
 beforeAll(async () => {
@@ -104,10 +111,10 @@ describe('GET /api/oauth/authorize/requests/:id', () => {
     expect(((await (await api.get(`${BASE}/${id}`, { as: EMAIL })).json()) as { needs_consent: boolean }).needs_consent).toBe(true);
   });
 
-  it('不存在、過期的 id → 400', async () => {
-    expect((await api.get(`${BASE}/nope`, { as: EMAIL })).status).toBe(400);
+  it('不存在、過期的 id → 410 OAUTH_REQUEST_GONE', async () => {
+    await expectGone(api.get(`${BASE}/nope`, { as: EMAIL }));
     const expired = await putRequest({}, -1);
-    expect((await api.get(`${BASE}/${expired}`, { as: EMAIL })).status).toBe(400);
+    await expectGone(api.get(`${BASE}/${expired}`, { as: EMAIL }));
   });
 });
 
@@ -131,25 +138,23 @@ describe('POST approve', () => {
     expect(consent!.expiresAt - Date.now()).toBeLessThanOrEqual(year);
   });
 
-  it('單次使用：approve 後請求即刪，重放得 400、不再發第二個 code', async () => {
+  it('單次使用：approve 後請求即刪，重放得 410、不再發第二個 code', async () => {
     const id = await putRequest();
     expect((await approve(id)).status).toBe(200);
     expect(await requestExists(id)).toBe(false);
-    const replay = await approve(id);
-    expect(replay.status).toBe(400);
+    await expectGone(approve(id));
     expect(await codeRows()).toHaveLength(1);
   });
 
   it('approve 後也不能再 deny（反向重放）', async () => {
     const id = await putRequest();
     await approve(id);
-    expect((await deny(id)).status).toBe(400);
+    await expectGone(deny(id));
   });
 
-  it('過期的請求 → 400，不寫 Consent、不發 code', async () => {
+  it('過期的請求 → 410，不寫 Consent、不發 code', async () => {
     const id = await putRequest({}, -1);
-    const res = await approve(id);
-    expect(res.status).toBe(400);
+    await expectGone(approve(id));
     expect(await codeRows()).toHaveLength(0);
     expect(await consentRows()).toHaveLength(0);
   });
@@ -175,35 +180,34 @@ describe('POST approve', () => {
     expect(loc.searchParams.getAll('code')).toHaveLength(1);
   });
 
-  it('授權請求建立後 redirect_uri 被取消註冊 → 400，不導向、不發 code、不寫 Consent', async () => {
+  it('授權請求建立後 redirect_uri 被取消註冊 → 410，不導向、不發 code、不寫 Consent', async () => {
     const id = await putRequest({ redirect_uri: 'https://x.com/removed' });
-    const res = await approve(id);
-    expect(res.status).toBe(400);
+    await expectGone(approve(id));
     expect(await codeRows()).toHaveLength(0);
     expect(await consentRows()).toHaveLength(0);
   });
 
-  it('client 已停用 → 400，不發 code', async () => {
+  it('client 已停用 → 410，不發 code', async () => {
     await db.prepare("UPDATE client_apps SET status = 'suspended' WHERE client_id = ?").bind(CLIENT).run();
     try {
       const id = await putRequest();
-      expect((await approve(id)).status).toBe(400);
+      await expectGone(approve(id));
       expect(await codeRows()).toHaveLength(0);
     } finally {
       await db.prepare("UPDATE client_apps SET status = 'active' WHERE client_id = ?").bind(CLIENT).run();
     }
   });
 
-  it('存下的 scope 超出 client 允許範圍（資料被竄改）→ 400，不寫 Consent', async () => {
+  it('存下的 scope 超出 client 允許範圍（資料被竄改）→ 410，不寫 Consent', async () => {
     const id = await putRequest({ scopes: ['openid', 'admin'] });
-    expect((await approve(id)).status).toBe(400);
+    await expectGone(approve(id));
     expect(await consentRows()).toHaveLength(0);
     expect(await codeRows()).toHaveLength(0);
   });
 
-  it('存下的 PKCE 缺失（資料被竄改）→ 400，不發 code', async () => {
+  it('存下的 PKCE 缺失（資料被竄改）→ 410，不發 code', async () => {
     const id = await putRequest({ code_challenge: null, code_challenge_method: null });
-    expect((await approve(id)).status).toBe(400);
+    await expectGone(approve(id));
     expect(await codeRows()).toHaveLength(0);
   });
 
@@ -237,11 +241,11 @@ describe('POST deny', () => {
     expect(await requestExists(id)).toBe(false);
   });
 
-  it('單次使用：deny 後再 deny／approve 都是 400', async () => {
+  it('單次使用：deny 後再 deny／approve 都是 410', async () => {
     const id = await putRequest();
     expect((await deny(id)).status).toBe(200);
-    expect((await deny(id)).status).toBe(400);
-    expect((await approve(id)).status).toBe(400);
+    await expectGone(deny(id));
+    await expectGone(approve(id));
     expect(await codeRows()).toHaveLength(0);
   });
 
@@ -254,16 +258,16 @@ describe('POST deny', () => {
     expect(loc.searchParams.get('error')).toBe('access_denied');
   });
 
-  it('redirect_uri 已不在註冊清單 → 400（不導向未註冊網址）', async () => {
+  it('redirect_uri 已不在註冊清單 → 410（不導向未註冊網址）', async () => {
     const id = await putRequest({ redirect_uri: 'https://attacker.example/cb' });
     const res = await deny(id);
-    expect(res.status).toBe(400);
+    expect(res.status).toBe(410);
     expect(res.headers.get('Location')).toBeNull();
     expect(await res.text()).not.toContain('attacker.example');
   });
 
-  it('過期 → 400', async () => {
-    expect((await deny(await putRequest({}, -1))).status).toBe(400);
+  it('過期 → 410', async () => {
+    await expectGone(deny(await putRequest({}, -1)));
   });
 });
 

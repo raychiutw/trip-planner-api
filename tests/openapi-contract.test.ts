@@ -9,6 +9,7 @@ import type { Env } from '../src/env';
 import { hashPassword } from '../src/lib/password';
 import { LoginRequest, LoginResponse, NestedError, OAuthError, SseTicketResponse, TokenRequest, TokenResponse } from '../src/schemas/oauth';
 import { createD1 } from './support/d1';
+import { tokenId } from './support/oauth-token';
 
 let d1: ReturnType<typeof createD1>;
 let env: Env;
@@ -90,7 +91,7 @@ describe('實際回應符合文件用的 schema', () => {
   });
 
   it('sse-ticket 成功與未登入', async () => {
-    d1.raw.prepare("INSERT INTO oauth_models (name, id, payload, expires_at) VALUES ('AccessToken', 'tok', ?, ?)").run(JSON.stringify({ client_id: 'web', user_id: 'u1', scopes: ['trips:read'], grantId: 'g' }), Date.now() + 3600_000);
+    d1.raw.prepare("INSERT INTO oauth_models (name, id, payload, expires_at) VALUES ('AccessToken', ?, ?, ?)").run(tokenId('tok'), JSON.stringify({ client_id: 'web', user_id: 'u1', scopes: ['trips:read'], grantId: 'g' }), Date.now() + 3600_000);
     const ok = await app.request('/api/requests/1/sse-ticket', { method: 'POST', headers: { Authorization: 'Bearer tok' } }, env);
     expect(ok.status).toBe(200);
     expect(SseTicketResponse.safeParse(await ok.json()).success).toBe(true);

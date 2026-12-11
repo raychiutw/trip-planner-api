@@ -8,6 +8,7 @@ import { createApp } from '../src/app';
 import type { Env } from '../src/env';
 import { hashPassword, verifyPassword } from '../src/lib/password';
 import { createD1 } from './support/d1';
+import { tokenId } from './support/oauth-token';
 
 let d1: ReturnType<typeof createD1>;
 let env: Env;
@@ -120,8 +121,12 @@ describe('forgot-password：帳號列舉面', () => {
     addUser('u1', 'known@example.com');
     await post('/api/oauth/forgot-password', { email: 'known@example.com' }, '9.9.7.1');
     const sent = JSON.stringify(mailCalls()[0]![1]);
-    const token = models('PasswordReset')[0]!.id;
-    expect(sent).toContain(encodeURIComponent(token));
+    // D1 只存雜湊（#114）：信裡連結的 token 雜湊後要等於存的 id，且信裡不含雜湊值本身
+    const stored = models('PasswordReset')[0]!.id;
+    const linked = /\/auth\/password\/reset\?token=([A-Za-z0-9_%-]+)/.exec(sent)?.[1];
+    expect(linked).toBeTruthy();
+    expect(stored).toBe(tokenId(decodeURIComponent(linked!)));
+    expect(sent).not.toContain(stored);
     expect(sent).not.toContain(HASH);
     expect(sent).not.toContain('"u1"');
     expect(sent).toContain('/auth/password/reset?token=');
@@ -198,7 +203,7 @@ describe('signup：回應與限流', () => {
 describe('reset-password：token 與密碼規則', () => {
   function seedToken(id: string, userId: string, email: string, over: { expiresAt?: number; consumed?: number } = {}) {
     d1.raw.prepare("INSERT INTO oauth_models (name, id, payload, expires_at) VALUES ('PasswordReset', ?, ?, ?)").run(
-      id, JSON.stringify({ userId, email, createdAt: Date.now(), ...(over.consumed ? { consumed: over.consumed } : {}) }), over.expiresAt ?? Date.now() + 600_000);
+      tokenId(id), JSON.stringify({ userId, email, createdAt: Date.now(), ...(over.consumed ? { consumed: over.consumed } : {}) }), over.expiresAt ?? Date.now() + 600_000);
   }
   const hashOf = (id: string) => (d1.raw.prepare("SELECT password_hash h FROM auth_identities WHERE user_id = ? AND provider = 'local'").get(id) as { h: string }).h;
 
@@ -248,7 +253,7 @@ describe('reset-password：token 與密碼規則', () => {
 describe('verify：token 單次使用與過期', () => {
   function seedVerify(id: string, userId: string, over: { expiresAt?: number; consumed?: number } = {}) {
     d1.raw.prepare("INSERT INTO oauth_models (name, id, payload, expires_at) VALUES ('EmailVerification', ?, ?, ?)").run(
-      id, JSON.stringify({ userId, email: 'x', createdAt: Date.now(), ...(over.consumed ? { consumed: over.consumed } : {}) }), over.expiresAt ?? Date.now() + 600_000);
+      tokenId(id), JSON.stringify({ userId, email: 'x', createdAt: Date.now(), ...(over.consumed ? { consumed: over.consumed } : {}) }), over.expiresAt ?? Date.now() + 600_000);
   }
   const verifiedAt = (id: string) => (d1.raw.prepare('SELECT email_verified_at v FROM users WHERE id = ?').get(id) as { v: string | null }).v;
   it('過期 → expired 且不標記驗證；成功後再用 → used；驗證不發 cookie', async () => {

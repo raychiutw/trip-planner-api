@@ -9,6 +9,7 @@ import { mockEnv } from './helpers';
 import { sessionFor } from './account-session-helper';
 import { createApi, type Api } from './http';
 import { D1Adapter } from '../../src/lib/oauth-d1-adapter';
+import { storedId } from '../support/oauth-token';
 
 const SESSION_SECRET = 'test-secret-32-chars-long-enough';
 // 共用 D1：專用 id／email，結束時清掉自己的資料
@@ -40,7 +41,7 @@ async function cleanOauthRows() {
 }
 
 async function countModels(name: string, id: string): Promise<number> {
-  const row = await db.prepare('SELECT count(*) AS n FROM oauth_models WHERE name = ? AND id = ?').bind(name, id).first<{ n: number }>();
+  const row = await db.prepare('SELECT count(*) AS n FROM oauth_models WHERE name = ? AND id = ?').bind(name, storedId(name, id)).first<{ n: number }>();
   return row!.n;
 }
 

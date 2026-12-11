@@ -11,11 +11,15 @@
  *   - destroy(id): DELETE
  *   - 過期 row cleanup 由 cron job 跑 `DELETE WHERE expires_at < now()`（V2-P6）
  *
+ * #114：秘密型 model（見 HASHED_ID_MODELS）的 id 一律存 `h1:` ＋ SHA-256，呼叫端照舊傳明文；
+ * 傳進來的值若是 `h<數字>:` 開頭（儲存值的形狀）視為查無，upsert 則直接 throw（呼叫端錯誤）。
+ *
  * 不做（留 next sprint）：
  *   - findByUserCode：device flow（V2-P5 排程）
  *   - 加密 payload at rest（敏感 token 已 short-lived，明文 acceptable）
  */
 
+import { HASHED_ID_MODELS, hashedTokenId } from './oauth-token-id';
 
 /** Panva oidc-provider 的 AdapterPayload contract（subset，含常用欄位）。 */
 export interface AdapterPayload {
@@ -36,19 +40,26 @@ export class D1Adapter {
     // name = 'Session' | 'AuthorizationCode' | 'AccessToken' | 'RefreshToken' | ...
   }
 
+  /** 呼叫端給的 id → 實際存在 oauth_models.id 的值；null = 不可能存在（秘密型 model 收到儲存值形狀）。 */
+  private storageId(id: string): Promise<string | null> {
+    return HASHED_ID_MODELS.has(this.name) ? hashedTokenId(id) : Promise.resolve(id);
+  }
+
   async upsert(id: string, payload: AdapterPayload, expiresIn: number): Promise<void> {
     // v2.33.63 round 14d: 16KB payload size cap — 避免任 caller 把超大 payload
     // 寫入塞 D1 row (free tier ~1MB 上限 quota burn)。OAuth model 正常 payload
     // 含 scopes / grantId / user_id 等小欄位，遠低於 16KB；超出代表 logic bug。
     const serialised = JSON.stringify(payload);
     if (serialised.length > 16 * 1024) {
-      throw new Error(`oauth_models payload too large: ${serialised.length}B for ${this.name}/${id}`);
+      throw new Error(`oauth_models payload too large: ${serialised.length}B for ${this.name}`);
     }
+    const key = await this.storageId(id);
+    if (key === null) throw new Error(`oauth_models: ${this.name} id must not look like a stored hash`);
     await this.db
       .prepare(
         'INSERT OR REPLACE INTO oauth_models (name, id, payload, expires_at) VALUES (?, ?, ?, ?)',
       )
-      .bind(this.name, id, serialised, Date.now() + expiresIn * 1000)
+      .bind(this.name, key, serialised, Date.now() + expiresIn * 1000)
       .run();
   }
 
@@ -58,9 +69,11 @@ export class D1Adapter {
 
   /** 同 find，另回傳到期時間（unix ms）；過期的 row 視為不存在。 */
   async findWithExpiry(id: string): Promise<{ payload: AdapterPayload; expiresAt: number } | undefined> {
+    const key = await this.storageId(id);
+    if (key === null) return undefined;
     const row = await this.db
       .prepare('SELECT payload, expires_at FROM oauth_models WHERE name = ? AND id = ?')
-      .bind(this.name, id)
+      .bind(this.name, key)
       .first<{ payload: string; expires_at: number }>();
     if (!row) return undefined;
     if (row.expires_at < Date.now()) return undefined; // lazy delete
@@ -96,12 +109,14 @@ export class D1Adapter {
    * Caller 必須檢 return value，false 表示已被 consume，要 abort + revokeByGrantId。
    */
   async consume(id: string): Promise<boolean> {
+    const key = await this.storageId(id);
+    if (key === null) return false;
     const result = await this.db
       .prepare(
         `UPDATE oauth_models SET payload = json_set(payload, ?, ?)
          WHERE name = ? AND id = ? AND json_extract(payload, '$.consumed') IS NULL`,
       )
-      .bind('$.consumed', Date.now(), this.name, id)
+      .bind('$.consumed', Date.now(), this.name, key)
       .run();
     return (result.meta?.changes ?? 0) === 1;
   }
@@ -118,29 +133,36 @@ export class D1Adapter {
   ): Promise<boolean> {
     const serialized = JSON.stringify(payload);
     if (serialized.length > 16 * 1024) throw new Error('oauth_models payload too large');
+    const source = await this.storageId(sourceId);
+    if (source === null) return false;
+    const accessId = await hashedTokenId(access.id);
+    const refreshId = await hashedTokenId(refresh.id);
+    if (accessId === null || refreshId === null) throw new Error('oauth_models: issued token must not look like a stored hash');
     const now = Date.now();
     const statements = [
-      ['AccessToken', access] as const,
-      ['RefreshToken', refresh] as const,
-    ].map(([name, token]) => this.db.prepare(
+      ['AccessToken', accessId, access.expiresIn] as const,
+      ['RefreshToken', refreshId, refresh.expiresIn] as const,
+    ].map(([name, key, expiresIn]) => this.db.prepare(
       `INSERT INTO oauth_models (name, id, payload, expires_at)
        SELECT ?, ?, ?, ? FROM oauth_models
        WHERE name = ? AND id = ? AND expires_at >= ?
          AND json_extract(payload, '$.consumed') IS NOT NULL`,
-    ).bind(name, token.id, serialized, now + token.expiresIn * 1000, this.name, sourceId, now));
+    ).bind(name, key, serialized, now + expiresIn * 1000, this.name, source, now));
     statements.push(this.db.prepare(
       `UPDATE oauth_models SET payload = json_set(payload, ?, ?)
        WHERE name = ? AND id = ? AND expires_at >= ?
          AND json_extract(payload, '$.consumed') IS NOT NULL`,
-    ).bind('$.grantId', payload.grantId, this.name, sourceId, now));
+    ).bind('$.grantId', payload.grantId, this.name, source, now));
     const result = await this.db.batch(statements);
     return result.every((item) => (item.meta?.changes ?? 0) === 1);
   }
 
   async destroy(id: string): Promise<void> {
+    const key = await this.storageId(id);
+    if (key === null) return;
     await this.db
       .prepare('DELETE FROM oauth_models WHERE name = ? AND id = ?')
-      .bind(this.name, id)
+      .bind(this.name, key)
       .run();
   }
 

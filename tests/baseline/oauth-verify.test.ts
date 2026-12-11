@@ -8,6 +8,7 @@ import { describe, it, expect, vi, beforeAll, afterAll, afterEach } from 'vitest
 import { createTestDb, disposeMiniflare } from './setup';
 import { mockEnv } from './helpers';
 import { createApi } from './http';
+import { tokenId } from '../support/oauth-token';
 
 const PREFIX = 'oauth-verify-test';
 const emailOf = (name: string) => `${PREFIX}-${name}@x.com`;
@@ -28,7 +29,7 @@ afterEach(() => {
 });
 
 afterAll(async () => {
-  for (const id of tokenIds) await db.prepare("DELETE FROM oauth_models WHERE name = 'EmailVerification' AND id = ?").bind(id).run();
+  for (const id of tokenIds) await db.prepare("DELETE FROM oauth_models WHERE name = 'EmailVerification' AND id = ?").bind(tokenId(id)).run();
   for (const id of userIds) {
     await db.prepare("DELETE FROM oauth_models WHERE name = 'EmailVerification' AND json_extract(payload, '$.userId') = ?").bind(id).run();
     await db.prepare('DELETE FROM users WHERE id = ?').bind(id).run();
@@ -56,7 +57,7 @@ async function seedToken(userId: string, email: string, opts: { expiresAt?: numb
   const payload = { userId, email, createdAt: Date.now() - 1000, ...(opts.consumed ? { consumed: opts.consumed } : {}) };
   await db
     .prepare("INSERT INTO oauth_models (name, id, payload, expires_at) VALUES ('EmailVerification', ?, ?, ?)")
-    .bind(id, JSON.stringify(payload), opts.expiresAt ?? Date.now() + 60_000)
+    .bind(tokenId(id), JSON.stringify(payload), opts.expiresAt ?? Date.now() + 60_000)
     .run();
   tokenIds.push(id);
   return id;
@@ -66,7 +67,7 @@ const verifiedAt = async (userId: string) =>
   (await db.prepare('SELECT email_verified_at FROM users WHERE id = ?').bind(userId).first<{ email_verified_at: string | null }>())!.email_verified_at;
 
 const tokenRow = (id: string) =>
-  db.prepare("SELECT payload, expires_at FROM oauth_models WHERE name = 'EmailVerification' AND id = ?").bind(id)
+  db.prepare("SELECT payload, expires_at FROM oauth_models WHERE name = 'EmailVerification' AND id = ?").bind(tokenId(id))
     .first<{ payload: string; expires_at: number }>();
 
 describe('GET /api/oauth/verify', () => {
@@ -271,9 +272,12 @@ describe('POST /api/oauth/send-verification', () => {
     const body = JSON.parse(init.body as string) as Record<string, unknown>;
     expect(body.to).toBe(u.email);
     expect(body.subject).toContain('驗證');
-    // v2.33.59 round 13 H2: email link 改指 SPA landing /auth/verify-email，帶的是剛寫入 D1 的 token
+    // v2.33.59 round 13 H2: email link 改指 SPA landing /auth/verify-email；連結裡的 token 雜湊後就是剛寫入 D1 的那一列（#114：不存明文）
     const [stored] = await tokensFor(u.id);
-    expect(body.html).toContain(`/auth/verify-email?token=${encodeURIComponent(stored!.id)}`);
+    const linked = /\/auth\/verify-email\?token=([^"&\s<]+)/.exec(body.html as string)?.[1];
+    expect(linked).toBeTruthy();
+    expect(stored!.id).toBe(tokenId(decodeURIComponent(linked!)));
+    expect(body.html).not.toContain(stored!.id);
     expect(body.template).toBe('verification');
 
     // 寄出成功要留 audit

@@ -12,6 +12,7 @@ import { createTestDb, disposeMiniflare } from './setup';
 import { mockEnv, seedTrip } from './helpers';
 import { createApi } from './http';
 import { D1Adapter } from '../../src/lib/oauth-d1-adapter';
+import { tokenId } from '../support/oauth-token';
 
 let db: D1Database;
 let api: ReturnType<typeof createApi>;
@@ -30,7 +31,7 @@ beforeAll(async () => {
   ownerUserId = a.ownerUserId;
 });
 
-const CLEAN_TOKENS = "DELETE FROM oauth_models WHERE name = 'AccessToken' AND (id LIKE 'ds-%' OR json_extract(payload, '$.user_id') IN (?, 'test-user-outsider'))";
+const CLEAN_TOKENS = "DELETE FROM oauth_models WHERE name = 'AccessToken' AND (json_extract(payload, '$.jti') LIKE 'ds-%' OR json_extract(payload, '$.user_id') IN (?, 'test-user-outsider'))";
 
 afterAll(async () => {
   await db.prepare(CLEAN_TOKENS).bind(ownerUserId).run();
@@ -115,7 +116,7 @@ describe('POST /api/oauth/downscope through real middleware', () => {
     expect(res.status).toBe(403);
     const minted = await db
       .prepare("SELECT COUNT(*) AS n FROM oauth_models WHERE name = 'AccessToken' AND id != ? AND json_extract(payload, '$.user_id') = ?")
-      .bind(token, ownerUserId).first<{ n: number }>();
+      .bind(tokenId(token), ownerUserId).first<{ n: number }>();
     expect(minted?.n).toBe(0);
   });
 

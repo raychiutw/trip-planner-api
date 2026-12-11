@@ -11,6 +11,7 @@ import { createApp } from '../src/app';
 import { bearerAuth, requireAuth } from '../src/auth';
 import type { Env } from '../src/env';
 import { createD1 } from './support/d1';
+import { tokenId } from './support/oauth-token';
 
 let d1: ReturnType<typeof createD1>;
 let env: Env;
@@ -21,7 +22,7 @@ beforeEach(() => {
   d1.raw.prepare("INSERT INTO trips (id, name, owner_user_id, published) VALUES ('t1', 'T', 'u1', 0)").run();
   d1.raw.prepare("INSERT INTO trip_permissions (user_id, trip_id, role) VALUES ('u1', 't1', 'owner')").run();
   d1.raw.prepare('INSERT INTO oauth_models (name, id, payload, expires_at) VALUES (?, ?, ?, ?)').run(
-    'AccessToken', 'tok', JSON.stringify({ client_id: 'web', user_id: 'u1', scopes: ['trips:read'], grantId: 'g1' }), Date.now() + 3600_000,
+    'AccessToken', tokenId('tok'), JSON.stringify({ client_id: 'web', user_id: 'u1', scopes: ['trips:read'], grantId: 'g1' }), Date.now() + 3600_000,
   );
 });
 afterEach(() => d1.close());

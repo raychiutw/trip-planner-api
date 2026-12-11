@@ -9,6 +9,7 @@ import { createHash } from 'node:crypto';
 import { createApp } from '../src/app';
 import type { Env } from '../src/env';
 import { createD1 } from './support/d1';
+import { tokenId } from './support/oauth-token';
 
 let d1: ReturnType<typeof createD1>;
 let env: Env;
@@ -30,7 +31,7 @@ beforeEach(() => {
 afterEach(() => { d1.close(); vi.restoreAllMocks(); });
 
 function token(id: string, payload: Record<string, unknown>, expiresAt = NOW() + 3600_000) {
-  d1.raw.prepare("INSERT INTO oauth_models (name, id, payload, expires_at) VALUES ('AccessToken', ?, ?, ?)").run(id, JSON.stringify(payload), expiresAt);
+  d1.raw.prepare("INSERT INTO oauth_models (name, id, payload, expires_at) VALUES ('AccessToken', ?, ?, ?)").run(tokenId(id), JSON.stringify(payload), expiresAt);
 }
 const sha = (s: string) => createHash('sha256').update(s).digest('base64url');
 const ticketRows = () => d1.raw.prepare("SELECT id, payload, expires_at FROM oauth_models WHERE name = 'SseTicket'").all() as { id: string; payload: string; expires_at: number }[];

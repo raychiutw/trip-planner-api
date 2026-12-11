@@ -9,6 +9,7 @@ import { bearerAuth, requireAuth } from '../src/auth';
 import type { Env } from '../src/env';
 import { hashPassword } from '../src/lib/password';
 import { createD1 } from './support/d1';
+import { tokenId } from './support/oauth-token';
 import { athOf, newKey, proof, type DpopKey, type ProofOpts } from './support/dpop';
 
 let d1: ReturnType<typeof createD1>;
@@ -32,7 +33,7 @@ const CHALLENGE = createHash('sha256').update(VERIFIER).digest('base64url');
 const NOW = Date.now();
 function seedCode(code: string, over: Record<string, unknown> = {}) {
   const payload = { client_id: 'web', user_id: 'u1', redirect_uri: 'https://app.example/cb', scopes: ['openid', 'profile'], code_challenge: CHALLENGE, code_challenge_method: 'S256', ...over };
-  d1.raw.prepare("INSERT INTO oauth_models (name, id, payload, expires_at) VALUES ('AuthorizationCode', ?, ?, ?)").run(code, JSON.stringify(payload), NOW + 60_000);
+  d1.raw.prepare("INSERT INTO oauth_models (name, id, payload, expires_at) VALUES ('AuthorizationCode', ?, ?, ?)").run(tokenId(code), JSON.stringify(payload), NOW + 60_000);
 }
 const rows = (name: string) => d1.raw.prepare('SELECT id, payload FROM oauth_models WHERE name = ?').all(name) as { id: string; payload: string }[];
 type J = Record<string, unknown>;
@@ -195,7 +196,7 @@ describe('資源端點', () => {
   function seedBound(id: string, jkt: string | null) {
     const payload: J = { client_id: 'web', user_id: 'u1', scopes: ['openid'], grantId: 'g' };
     if (jkt) payload.cnf = { jkt };
-    d1.raw.prepare("INSERT INTO oauth_models (name, id, payload, expires_at) VALUES ('AccessToken', ?, ?, ?)").run(id, JSON.stringify(payload), NOW + 3600_000);
+    d1.raw.prepare("INSERT INTO oauth_models (name, id, payload, expires_at) VALUES ('AccessToken', ?, ?, ?)").run(tokenId(id), JSON.stringify(payload), NOW + 3600_000);
   }
   async function call(scheme: string, tok: string, p?: string | ProofOpts & { key?: DpopKey }, k: DpopKey = key) {
     const headers = new Headers({ Authorization: `${scheme} ${tok}` });

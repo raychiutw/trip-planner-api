@@ -8,6 +8,10 @@
  *
  * 順序刻意：per-IP rate limit 最先（便宜地擋掉 PBKDF2 放大攻擊與垃圾請求）→ 解析 → grant／client 檢查 →
  * 確認 client 存在後才計 per-client 配額（未知 client 不寫 DB）→ confidential 驗 secret。
+ *
+ * per-client 配額的 bucket（tokenClientBucketKey）：預先註冊的 client 以 client_id 計；CIMD client 的 client_id 是
+ * 所有使用者共用的公開網址，以它計的話任何人送 100 次垃圾請求就能鎖住所有使用者的 refresh，正常流量也會撞到，
+ * 所以改以這次請求帶的 code／refresh token（雜湊）計：每個使用者的授權各自一個 bucket。
  */
 import type { Hono } from 'hono';
 import type { AppEnv } from '../env';
@@ -24,6 +28,7 @@ import { verifyPassword } from '../lib/password';
 import { bucketSelect, bumpRateLimit, clientIp, evaluateBucket, RATE_LIMITS } from '../lib/rate-limit';
 import { SERVICE_ACCESS_TOKEN_TTL_SEC, exchangeAuthorizationCode, rotateRefreshToken } from '../lib/token-lifecycle';
 import { CIMD_ALLOWED_SCOPES, isCimdClientId, loadCimdClient } from '../lib/oauth-server/cimd';
+import { sha256Base64Url } from '../lib/crypto';
 import { cimdEnabled } from '../lib/oauth-server/authorization-server-metadata';
 
 interface ClientAppRow {
@@ -76,6 +81,17 @@ function tokenJson(body: Record<string, unknown>): Response {
   return new Response(JSON.stringify(body), { headers: NO_STORE });
 }
 
+/**
+ * per-client 配額的 bucket key（空字串＝不計）。預先註冊的 client：`oauth-token:<client_id>`（維持原行為）。
+ * CIMD client：`oauth-token:cimd:<sha256(code 或 refresh token)>`。bucket key 會存進 rate_limit_buckets，只放雜湊、不放明文。
+ * 沒帶 code／refresh token 的 CIMD 請求必定 invalid_request，不計（垃圾請求由 per-IP 配額擋）。
+ */
+async function tokenClientBucketKey(clientId: string, cimd: boolean, body: Record<string, string>): Promise<string> {
+  if (!cimd) return `oauth-token:${clientId}`;
+  const grant = body.grant_type === 'refresh_token' ? body.refresh_token : body.grant_type === 'authorization_code' ? body.code : undefined;
+  return grant ? `oauth-token:cimd:${await sha256Base64Url(`${body.grant_type}:${grant}`)}` : '';
+}
+
 function parseScopes(raw: string | undefined): string[] {
   return (raw ?? '').split(/\s+/).filter(Boolean);
 }
@@ -125,7 +141,8 @@ async function handleToken(c: Ctx, track: <T>(p: Promise<T>) => Promise<T>, defe
     const gateOk = !!body && grantOk && !!clientId
       && mobileClientAllowed(c.env, request, clientId, grantType === 'authorization_code' ? (body.redirect_uri ?? undefined) : undefined);
 
-    const clientKey = clientId ? `oauth-token:${clientId}` : '';
+    const isCimd = !!clientId && isCimdClientId(clientId) && cimdEnabled(c.env);
+    const clientKey = gateOk ? await tokenClientBucketKey(clientId!, isCimd, body!) : '';
     const reads = [bucketSelect(DB, ipKey)];
     if (gateOk) {
       reads.push(
@@ -150,17 +167,19 @@ async function handleToken(c: Ctx, track: <T>(p: Promise<T>) => Promise<T>, defe
 
     // CIMD client（client_id 是 metadata document 網址，#113）：不在 client_apps，取文件（快取或抓取）；一律 public client
     let client = clientRows![0] as ClientAppRow | undefined;
-    if (!client && isCimdClientId(clientId) && cimdEnabled(c.env)) {
+    if (!client && isCimd) {
       const cimd = await loadCimdClient(DB, clientId, { request });
       if (cimd) client = { client_id: clientId, client_type: 'public', client_secret_hash: null, status: 'active', allowed_scopes: JSON.stringify(CIMD_ALLOWED_SCOPES) };
     }
     if (!client || client.status !== 'active') return oauthError('invalid_client', 'Unknown or inactive client_id', 401);
 
-    const clientCheck = evaluateBucket(clientBucketRows![0], RATE_LIMITS.OAUTH_TOKEN);
-    if (!clientCheck.ok) {
-      return buildRateLimitResponse(clientCheck.retryAfter ?? 60, { error: 'rate_limited', error_description: 'Too many token requests for this client' });
+    if (clientKey) {
+      const clientCheck = evaluateBucket(clientBucketRows![0], RATE_LIMITS.OAUTH_TOKEN);
+      if (!clientCheck.ok) {
+        return buildRateLimitResponse(clientCheck.retryAfter ?? 60, { error: 'rate_limited', error_description: 'Too many token requests for this client' });
+      }
+      track(bumpRateLimit(DB, clientKey, RATE_LIMITS.OAUTH_TOKEN));
     }
-    track(bumpRateLimit(DB, clientKey, RATE_LIMITS.OAUTH_TOKEN));
 
     if (client.client_type === 'confidential') {
       if (!clientSecret || !client.client_secret_hash) return oauthError('invalid_client', 'client_secret required for confidential client', 401);

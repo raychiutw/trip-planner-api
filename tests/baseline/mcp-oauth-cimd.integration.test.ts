@@ -67,6 +67,7 @@ beforeEach(async () => {
     return new Response(JSON.stringify(doc.body), { status: doc.status ?? 200, headers: { 'content-type': 'application/json', ...doc.headers } });
   });
   await db.prepare('DELETE FROM oauth_cimd_clients').run();
+  await db.prepare('DELETE FROM rate_limit_buckets').run();
   await db.prepare("DELETE FROM oauth_models WHERE json_extract(payload, '$.client_id') LIKE 'https://%'").run();
 });
 
@@ -226,6 +227,29 @@ describe('audience：MCP OAuth token 只能用在 /mcp', () => {
     const a = await codeFor({ resource: 'HTTPS://TEST.COM/mcp' });
     const res = await tokenRequest({ grant_type: 'authorization_code', code: a.code, code_verifier: a.verifier, redirect_uri: CALLBACK, resource: MCP_URL });
     expect(res.status).toBe(200);
+  });
+});
+
+describe('token endpoint 限流：CIMD client_id 是所有使用者共用的公開字串，不能拿來當 bucket', () => {
+  it('有人用同一個 CIMD client_id 送 120 次垃圾 refresh（分散 IP）→ 其他使用者的 refresh 仍然成功', async () => {
+    const t = await tokensFor();
+    for (let i = 0; i < 120; i++) {
+      const res = await tokenRequest({ grant_type: 'refresh_token', refresh_token: `garbage-${i}` }, { 'CF-Connecting-IP': `198.51.100.${i}` });
+      expect(res.status).toBe(400);
+    }
+    const res = await tokenRequest({ grant_type: 'refresh_token', refresh_token: t.refresh_token }, { 'CF-Connecting-IP': '203.0.113.9' });
+    expect(res.status).toBe(200);
+  });
+
+  it('同一張 refresh token 被狂送 → 那一張被限流（429），bucket key 不含 token 明文', async () => {
+    const t = await tokensFor();
+    let last = 0;
+    for (let i = 0; i < 110; i++) {
+      last = (await tokenRequest({ grant_type: 'refresh_token', refresh_token: t.refresh_token }, { 'CF-Connecting-IP': `198.51.100.${i}` })).status;
+    }
+    expect(last).toBe(429);
+    const leaked = await db.prepare('SELECT COUNT(*) AS n FROM rate_limit_buckets WHERE instr(bucket_key, ?) > 0').bind(t.refresh_token).first<{ n: number }>();
+    expect(leaked!.n).toBe(0);
   });
 });
 

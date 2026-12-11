@@ -20,6 +20,11 @@ export interface Env {
   PUBLIC_ORIGIN?: string;
   /** web 的 origin：授權流程把使用者導向 `${WEB_ORIGIN}/oauth/authorize`；缺省用 PUBLIC_ORIGIN。 */
   WEB_ORIGIN?: string;
+  /**
+   * `'true'` 才在授權伺服器探索文件宣告 `client_id_metadata_document_supported`（#112）。
+   * CIMD 實際註冊（#113）完成前保持未設：一宣告，Claude 等 client 就會改走 CIMD。
+   */
+  MCP_CIMD_ENABLED?: string;
   DEV_MOCK_EMAIL?: string;
   /** auth_audit_log／session 的 IP 雜湊用 HMAC key。 */
   OAUTH_SIGNING_PRIVATE_KEY?: string;

@@ -106,11 +106,11 @@ describe('approve 的導回網址', () => {
 
   it('沒有意圖 → 與現在完全相同（只有 code 與 state）；設了又清掉也一樣', async () => {
     const plain = await approve(await start());
-    expect([...plain.searchParams.keys()].sort()).toEqual(['code', 'state']);
+    expect([...plain.searchParams.keys()].sort()).toEqual(['code', 'iss', 'state']);
     const id = await start({ biometric_hint: 'faceid' });
     await setIntent(id, 'enable');
     expect((await setIntent(id, null)).status).toBe(204);
-    expect([...(await approve(id)).searchParams.keys()].sort()).toEqual(['code', 'state']);
+    expect([...(await approve(id)).searchParams.keys()].sort()).toEqual(['code', 'iss', 'state']);
   });
 
   it('舊版 App（不帶 biometric_hint）也能設意圖與批准，流程不變', async () => {
@@ -128,7 +128,7 @@ describe('approve 的導回網址', () => {
     expect(res.status).toBe(200);
     const loc = new URL(((await res.json()) as { redirect_to: string }).redirect_to);
     expect(loc.origin + loc.pathname).toBe(CB);
-    expect([...loc.searchParams.keys()].sort()).toEqual(['code', 'state']);
+    expect([...loc.searchParams.keys()].sort()).toEqual(['code', 'iss', 'state']);
     expect(loc.searchParams.get('state')).toBe('st-1');
   });
 
@@ -139,7 +139,7 @@ describe('approve 的導回網址', () => {
     const loc = await approve(id);
     expect(loc.searchParams.has('biometric_intent')).toBe(false);
     expect(loc.href).not.toContain('evil');
-    expect([...loc.searchParams.keys()].sort()).toEqual(['code', 'state']);
+    expect([...loc.searchParams.keys()].sort()).toEqual(['code', 'iss', 'state']);
   });
 
   it('已註冊的 redirect_uri 自帶同名參數 → 沒有意圖時被清掉，有意圖時以 server 為準', async () => {

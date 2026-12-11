@@ -39,7 +39,11 @@ export const OauthMisc_OpenIdConfiguration = z.object({
   subject_types_supported: z.array(z.string()),
   id_token_signing_alg_values_supported: z.array(z.string()),
   token_endpoint_auth_methods_supported: z.array(z.string()),
+  revocation_endpoint_auth_methods_supported: z.array(z.string()),
   code_challenge_methods_supported: z.array(z.string()),
+  authorization_response_iss_parameter_supported: z.boolean().openapi({ description: 'RFC 9207：導回 client 的授權回應（含錯誤）都帶 iss' }),
+  dpop_signing_alg_values_supported: z.array(z.string()),
+  client_id_metadata_document_supported: z.literal(true).optional().openapi({ description: 'CIMD；只在 MCP_CIMD_ENABLED=true 時出現' }),
   claims_supported: z.array(z.string()),
 }).openapi('OauthMisc_OpenIdConfiguration');
 

@@ -13,12 +13,12 @@ import type { OpenAPIHono } from '@hono/zod-openapi';
 import { createMcpHandler } from '@modelcontextprotocol/server';
 import type { MiddlewareHandler } from 'hono';
 import { AppError, errorResponse } from '../errors';
-import type { AppEnv } from '../env';
+import type { AppEnv, Env } from '../env';
 import { resolveAccessToken } from '../lib/access-token';
 import { recordSecurityEvent } from '../lib/security-events';
+import { bearerChallenge, MCP_PATH, registerMcpDiscoveryRoutes } from './discovery';
 import { createTriplineMcpServer, type McpCallerContext } from './server';
 
-export const MCP_PATH = '/mcp';
 const MAX_TOKEN_LENGTH = 512;
 
 const handler = createMcpHandler(createTriplineMcpServer, {
@@ -26,16 +26,17 @@ const handler = createMcpHandler(createTriplineMcpServer, {
   onerror: (err) => console.error('[mcp]', err.message),
 });
 
-function unauthorized(): Response {
+/** 401 帶 `resource_metadata`，標準 MCP client 依此找到授權伺服器（#112）；帶了 token 但無效時加 `error="invalid_token"`。 */
+function unauthorized(env: Env, request: Request, tokenPresented: boolean): Response {
   const res = errorResponse(new AppError('AUTH_REQUIRED'));
-  res.headers.set('WWW-Authenticate', 'Bearer');
+  res.headers.set('WWW-Authenticate', bearerChallenge(env, request, tokenPresented ? 'invalid_token' : undefined));
   return res;
 }
 
 /** 只認 `Authorization: Bearer <存取權杖>`；其餘（含沒帶、DPoP、web／App token）一律 401。 */
 const mcpAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
   const header = c.req.header('Authorization');
-  if (header === undefined) return unauthorized();
+  if (header === undefined) return unauthorized(c.env, c.req.raw, false);
   const token = /^Bearer[ \t]+(.+)$/i.exec(header)?.[1]?.trim();
   let auth = null;
   try {
@@ -45,7 +46,7 @@ const mcpAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
   }
   if (!auth) {
     await recordSecurityEvent(c.env, c.req.raw, { kind: 'auth_failure', reason: token ? 'invalid_token' : 'malformed_authorization' });
-    return unauthorized();
+    return unauthorized(c.env, c.req.raw, !!token);
   }
   c.set('auth', auth);
   c.set('accessToken', token);
@@ -53,6 +54,7 @@ const mcpAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
 };
 
 export function registerMcpRoute(app: OpenAPIHono<AppEnv>): void {
+  registerMcpDiscoveryRoutes(app);
   app.all(MCP_PATH, mcpAuth, (c) => {
     const auth = c.get('auth')!;
     const caller: McpCallerContext = { auth, env: c.env, request: c.req.raw };

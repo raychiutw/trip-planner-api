@@ -12,6 +12,7 @@ import {
 } from '../../schemas/oauth-misc';
 import { onRequestGet as jwksGet } from '../handlers/oauth/.well-known/jwks.json';
 import { onRequestGet as openidConfigGet } from '../handlers/oauth/.well-known/openid-configuration';
+import { RFC8414_METADATA_PATH } from '../../lib/oauth-server/authorization-server-metadata';
 import { onRequestGet as authorizeGet } from '../handlers/oauth/authorize';
 import { onRequestGet as authRequestGet, onRequestPost as authRequestDecide, onRequestPostIntent as authRequestIntent } from '../handlers/oauth/authorize-requests';
 import { onRequestGet as clientInfoGet } from '../handlers/oauth/client-info';
@@ -36,6 +37,9 @@ export function registerOauthMiscRoutes(app: OpenAPIHono<AppEnv>): void {
     docs: { responses: { 200: { description: 'JWK Set（未設定簽章金鑰時 keys 為空陣列）', schema: OauthMisc_JwkSet } } } });
   legacyRoute(app, { method: 'get', path: '/api/oauth/.well-known/openid-configuration', auth: 'none', handler: openidConfigGet, summary: 'OIDC discovery',
     docs: { responses: { 200: { description: 'OIDC Discovery metadata', schema: OauthMisc_OpenIdConfiguration } } } });
+  // RFC 8414 §3.1 path insertion（issuer = <origin>/api/oauth）；內容與 OIDC Discovery 相同（#112）
+  legacyRoute(app, { method: 'get', path: RFC8414_METADATA_PATH, auth: 'none', handler: openidConfigGet, summary: 'OAuth 授權伺服器探索文件（RFC 8414）',
+    docs: { responses: { 200: { description: 'RFC 8414 Authorization Server Metadata（與 OIDC Discovery 相同）', schema: OauthMisc_OpenIdConfiguration } } } });
   legacyRoute(app, { method: 'get', path: '/api/oauth/authorize', auth: 'none', handler: authorizeGet, summary: '第三方授權入口（存 AuthRequest 並導向 web）',
     docs: { query: OauthMisc_AuthorizeQuery, responses: {
       302: { description: `通過驗證：Location 為 \`\${WEB_ORIGIN}/oauth/authorize?request_id=<id>\`（${PARAM_BIOMETRIC_HINT} 為白名單值時多帶 \`&${PARAM_BIOMETRIC_HINT}=<值>\`；${PARAM_THEME} 為 light／dark 時多帶 \`&${PARAM_THEME}=<值>\`；皆僅顯示用）；可導回 client 的驗證錯誤：Location 為 redirect_uri?error=...&error_description=...&state=...（無 JSON 內容）。舊版 App 帶的 prompt=login、biometric_intent、expected_account 一律忽略（重新驗證模式已移除），不報錯也不帶進 Location` },

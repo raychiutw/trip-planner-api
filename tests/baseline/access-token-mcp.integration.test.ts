@@ -99,10 +99,10 @@ function initRequest(headers: Record<string, string> = {}): Request {
 }
 
 describe('token 只給發給它的服務用', () => {
-  it('沒帶 token 打 /mcp → 401（帶 WWW-Authenticate: Bearer）', async () => {
+  it('沒帶 token 打 /mcp → 401（WWW-Authenticate 指向 PRM，詳見 mcp-discovery.integration.test.ts）', async () => {
     const res = await api.fetch(initRequest());
     expect(res.status).toBe(401);
-    expect(res.headers.get('WWW-Authenticate')).toBe('Bearer');
+    expect(res.headers.get('WWW-Authenticate')).toBe('Bearer resource_metadata="https://test.com/.well-known/oauth-protected-resource/mcp", scope="trips:read"');
   });
 
   it('web 的 token（第一方 session）打 /mcp → 401', async () => {

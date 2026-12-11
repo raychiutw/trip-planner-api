@@ -101,6 +101,14 @@ describe('jwks／openid-configuration', () => {
     expect(res.status).toBe(200);
     expectContract(OauthMisc_OpenIdConfiguration, await json(res));
   });
+
+  it('GET RFC 8414 探索文件（含 CIMD 旗標開啟時）', async () => {
+    const res = track('GET rfc8414', await api.get('/.well-known/oauth-authorization-server/api/oauth'));
+    expect(res.status).toBe(200);
+    expectContract(OauthMisc_OpenIdConfiguration, await json(res));
+    const cimd = await createApi({ env: mockEnv(db, { MCP_CIMD_ENABLED: 'true' }) }).get('/.well-known/oauth-authorization-server/api/oauth');
+    expectContract(OauthMisc_OpenIdConfiguration, await json(cimd));
+  });
 });
 
 describe('authorize／authorize requests', () => {
@@ -186,7 +194,7 @@ describe('authorize／authorize requests', () => {
     const ok = track('POST approve', await api.request('POST', `${BASE}/${loc.searchParams.get('request_id')}/approve`, { bearer: await api.tokenFor(USER) }));
     expect(ok.status).toBe(200);
     const okLoc = new URL(((await json(ok)) as { redirect_to: string }).redirect_to);
-    expect([...okLoc.searchParams.keys()].sort()).toEqual(['code', 'state']);
+    expect([...okLoc.searchParams.keys()].sort()).toEqual(['code', 'iss', 'state']);
   });
 
   it('GET requests/:id：from_app／biometric_hint 欄位（faceid／generic／沒帶）', async () => {

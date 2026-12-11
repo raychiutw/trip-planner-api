@@ -266,3 +266,30 @@ describe('POST deny', () => {
     expect((await deny(await putRequest({}, -1))).status).toBe(400);
   });
 });
+
+describe('RFC 9207：導回 client 的授權回應都帶 iss（#112）', () => {
+  const ISS = 'https://test.com/api/oauth'; // mockEnv 沒設 PUBLIC_ORIGIN、非 production → 用請求 origin
+
+  it('approve 的 redirect_to 帶 code 與 iss', async () => {
+    const res = await approve(await putRequest());
+    const loc = new URL(((await res.json()) as { redirect_to: string }).redirect_to);
+    expect(loc.searchParams.get('code')).toBeTruthy();
+    expect(loc.searchParams.get('iss')).toBe(ISS);
+  });
+
+  it('deny 的錯誤回應也帶 iss', async () => {
+    const res = await deny(await putRequest());
+    const loc = new URL(((await res.json()) as { redirect_to: string }).redirect_to);
+    expect(loc.searchParams.get('error')).toBe('access_denied');
+    expect(loc.searchParams.get('iss')).toBe(ISS);
+  });
+
+  it('/authorize 可導回 client 的錯誤也帶（唯一一個）iss', async () => {
+    const q = new URLSearchParams({ client_id: CLIENT, redirect_uri: CB, response_type: 'code', scope: 'not-allowed', state: 's', ...PKCE });
+    const res = await api.get(`/api/oauth/authorize?${q}`);
+    expect(res.status).toBe(302);
+    const loc = new URL(res.headers.get('Location')!);
+    expect(loc.searchParams.get('error')).toBe('invalid_scope');
+    expect(loc.searchParams.getAll('iss')).toEqual([ISS]);
+  });
+});

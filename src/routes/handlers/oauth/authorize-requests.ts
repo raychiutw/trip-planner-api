@@ -24,7 +24,7 @@ import { decideApproval } from '../../../lib/oauth-server/approve-decision';
 import { peekAuthRequest, setAuthRequestIntent, takeAuthRequest } from '../../../lib/auth-request';
 import { isBiometricButtonHint } from '../../../lib/oauth-contract';
 import { buildClientRedirect } from '../../../lib/oauth-redirect';
-import { generateOpaqueToken, getAuth } from '../../../lib/utils';
+import { generateOpaqueToken, getAuth, getOidcIssuer } from '../../../lib/utils';
 import type { Env } from '../../../env';
 
 const CODE_TTL_SEC = 10 * 60; // RFC 6749 §4.1.2 建議短效
@@ -99,7 +99,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     await recordAuthEvent(DB, context.request, {
       eventType: 'oauth_consent', outcome: 'failure', userId, clientId: validated.client.client_id, failureReason: 'access_denied',
     }, context.env);
-    return reply(buildClientRedirect(validated.redirectUri, { error: 'access_denied', state: validated.state }));
+    return reply(buildClientRedirect(validated.redirectUri, { iss: getOidcIssuer(context.env, context.request), error: 'access_denied', state: validated.state }));
   }
 
   // approve：寫入同意（驗過的 scopes，同 key 覆寫）→ 發 authorization code
@@ -128,6 +128,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   }, context.env);
 
   return reply(buildClientRedirect(validated.redirectUri, {
+    iss: getOidcIssuer(context.env, context.request),
     code, state: validated.state,
     biometricIntent: outcome.biometricIntent, // 旗標只由 server 依存下的意圖決定（見 approve-decision）
   }));

@@ -19,6 +19,7 @@ import { PARAM_BIOMETRIC_HINT, PARAM_THEME, isBiometricHint, isTheme } from '../
 import { buildClientRedirect } from '../../../lib/oauth-redirect';
 import { oauthErrorResponse } from '../../../errors';
 import { MOBILE_GATE_MESSAGE, isMobileClientId, mobileClientAllowed } from '../../../lib/mobile-oauth';
+import { getOidcIssuer } from '../../../lib/utils';
 import type { Env } from '../../../env';
 
 /** 網頁端 origin：WEB_ORIGIN 優先，缺省用 PUBLIC_ORIGIN；都沒有則 null。 */
@@ -59,7 +60,7 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
       // validate 通過 redirect_uri 精確比對後才會是 redirectable，所以這裡不會導向未註冊的網址
       return new Response(null, {
         status: 302,
-        headers: { Location: buildClientRedirect(req.redirect_uri, { error: result.code, errorDescription: result.message, state: req.state ?? null }) },
+        headers: { Location: buildClientRedirect(req.redirect_uri, { iss: getOidcIssuer(context.env, context.request), error: result.code, errorDescription: result.message, state: req.state ?? null }) },
       });
     }
     return oauthErrorResponse(result.code, result.message, 400);

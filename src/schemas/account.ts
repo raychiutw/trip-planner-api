@@ -370,3 +370,40 @@ export const AiConsentGated403 = {
     '沒有此行程的寫入權限（PERM_DENIED）；或 AI 資料同意未滿足：行程擁有者自己送出但未同意 AI_CONSENT_REQUIRED（error 帶 requiredVersion 與送出者的 status）、旅伴送出但行程擁有者未同意 AI_CONSENT_OWNER_REQUIRED（只帶 requiredVersion，不帶 status；旅伴自己不需同意），且不建立請求',
   schema: z.union([ApiError, AiConsentGateError]),
 };
+
+// ───────── 存取權杖（ADR-0014，camelCase） ─────────
+
+const AccessScopeSchema = z.enum(['trips:read', 'trips:write', 'trips:delete', 'trips:manage', 'favorites:read', 'favorites:write'])
+  .openapi({ description: '存取範圍（只是上限，實際能做的事再與成員角色取交集）' });
+
+export const Account_TripRange = z.union([
+  z.object({ kind: z.literal('all') }),
+  z.object({ kind: z.literal('selected'), tripIds: z.array(z.string().min(1).max(100)).min(1).max(50) }),
+]).openapi('Account_TripRange', { description: '行程範圍：全部行程（每次請求即時判定），或指定行程（建立時必須是自己目前所屬的行程）' });
+
+export const Account_AccessTokenCreateBody = z.object({
+  name: z.string().trim().min(1).max(50).openapi({ description: '名稱（讓使用者辨認用途，例如 MuseBot），1–50 字' }),
+  scopes: z.array(AccessScopeSchema).min(1).optional().openapi({ description: '存取範圍；沒帶預設只有 trips:read' }),
+  tripRange: Account_TripRange.optional().openapi({ description: '行程範圍；沒帶預設全部行程' }),
+  expiresInDays: z.number().int().min(1).max(90).optional().openapi({ description: '幾天後到期，1–90，預設 30' }),
+}).openapi('Account_AccessTokenCreateBody');
+
+export const Account_AccessToken = z.object({
+  id: z.string(),
+  name: z.string(),
+  tokenHint: z.string().openapi({ description: '明文末 4 碼（辨認用）' }),
+  scopes: z.array(AccessScopeSchema),
+  tripRange: Account_TripRange,
+  expiresAt: z.string().openapi({ description: '到期時間（ISO 8601）' }),
+  lastUsedAt: z.string().nullable().openapi({ description: '最後使用時間（ISO 8601）；沒用過為 null' }),
+  createdAt: z.string().openapi({ description: '建立時間（ISO 8601）' }),
+}).openapi('Account_AccessToken');
+
+export const Account_AccessTokenCreated = z.object({
+  token: z.string().openapi({ description: '存取權杖明文（`tripline_pat_` 開頭）。只在這裡出現一次，伺服器只存雜湊' }),
+  accessToken: Account_AccessToken,
+}).openapi('Account_AccessTokenCreated');
+
+export const Account_AccessTokenList = z.object({ accessTokens: z.array(Account_AccessToken) }).openapi('Account_AccessTokenList');
+
+export const Account_AccessTokenRevoked = z.object({ ok: z.literal(true), revokedId: z.string() }).openapi('Account_AccessTokenRevoked');

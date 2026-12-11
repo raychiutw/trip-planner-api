@@ -6,6 +6,8 @@ import { ApiError } from '../../schemas/common';
 import * as S from '../../schemas/account';
 import { onRequestGet as accountAiAuthorizationGet, onRequestPost as accountAiAuthorizationPost } from '../handlers/account/ai-authorization';
 import { onRequestGet as accountAiDataConsentGet, onRequestPost as accountAiDataConsentPost, onRequestDelete as accountAiDataConsentDelete } from '../handlers/account/ai-data-consent';
+import { onRequestGet as accountAccessTokensGet, onRequestPost as accountAccessTokensPost } from '../handlers/account/access-tokens';
+import { onRequestDelete as accountAccessTokensIdDelete } from '../handlers/account/access-tokens/@id';
 import { onRequestGet as accountConnectedAppsGet } from '../handlers/account/connected-apps';
 import { onRequestDelete as accountConnectedAppsClientIdDelete } from '../handlers/account/connected-apps/@client_id';
 import { onRequestGet as accountIndexGet, onRequestDelete as accountIndexDelete } from '../handlers/account/index';
@@ -69,6 +71,28 @@ export function registerAccountRoutes(app: OpenAPIHono<AppEnv>): void {
   legacyRoute(app, {
     method: 'delete', path: '/api/account/ai-data-consent', auth: 'required', handler: accountAiDataConsentDelete, summary: 'AI 資料同意：撤回',
     docs: { responses: { 200: { description: '已撤回（冪等；從未同意者回 none、不寫事件）。排隊中尚未開始的請求被終結；已開始的工作不保證能停，已送出的資料收不回來', schema: S.Account_AiDataConsentState }, 401: E401, 403: E403_ACCOUNT } },
+  });
+  // 存取權杖（ADR-0014）：只收第一方 session；存取權杖本身打 /api/* 一律 401，所以不能管理存取權杖
+  legacyRoute(app, {
+    method: 'get', path: '/api/account/access-tokens', auth: 'required', handler: accountAccessTokensGet, summary: '存取權杖列表',
+    docs: { responses: { 200: { description: '有效（未撤銷、未過期）的存取權杖，新到舊；不含明文與雜湊', schema: S.Account_AccessTokenList }, 401: E401, 403: E403_ACCOUNT } },
+  });
+  legacyRoute(app, {
+    method: 'post', path: '/api/account/access-tokens', auth: 'required', handler: accountAccessTokensPost, summary: '建立存取權杖',
+    docs: { body: S.Account_AccessTokenCreateBody, responses: {
+      201: { description: '已建立；明文 token 只在這裡出現一次', schema: S.Account_AccessTokenCreated },
+      400: E400('name 長度、scopes、tripRange（指定行程必須是自己目前所屬的行程）或 expiresInDays 不符規則，或 body 不是合法 JSON'),
+      401: E401, 403: E403_ACCOUNT,
+      409: err('有效的存取權杖已達上限 10 張（code: ACCESS_TOKEN_LIMIT_REACHED）'),
+    } },
+  });
+  legacyRoute(app, {
+    method: 'delete', path: '/api/account/access-tokens/:id', auth: 'required', handler: accountAccessTokensIdDelete, summary: '撤銷存取權杖',
+    docs: { responses: {
+      200: { description: '已撤銷，立即生效', schema: S.Account_AccessTokenRevoked },
+      401: E401, 403: E403_ACCOUNT,
+      404: err('不存在、不是自己的或已撤銷，一律同一個回應（code: ACCESS_TOKEN_NOT_FOUND）'),
+    } },
   });
   legacyRoute(app, {
     method: 'get', path: '/api/account/connected-apps', auth: 'required', handler: accountConnectedAppsGet, summary: '已連線的應用程式',

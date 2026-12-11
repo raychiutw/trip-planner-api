@@ -15,6 +15,7 @@ import type { AppEnv } from './env';
 import { checkDpopProof, dpopJtiInsertForToken, type DpopChecked } from './lib/dpop';
 import { classifyDpopFailure, recordSecurityEvent, type SecurityEvent } from './lib/security-events';
 import { isFirstPartyClientId } from './lib/first-party';
+import { looksLikeAccessToken } from './lib/access-token-format';
 import type { AdapterPayload } from './lib/oauth-d1-adapter';
 import type { AuthData } from './types';
 
@@ -104,6 +105,9 @@ export const bearerAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
   const parsed = parseAuthorization(header);
   if (!parsed) return fail({ kind: 'auth_failure', reason: 'malformed_authorization' });
   const { scheme, token } = parsed;
+  // 存取權杖只能用在公開 MCP（/mcp），不能打 REST（ADR-0014：token 只給發給它的服務用）。
+  // 它本來就不在 oauth_models 查得到，這裡明確擋下並記下原因，也省一次 D1 查詢。
+  if (looksLikeAccessToken(token)) return fail({ kind: 'auth_failure', reason: 'access_token_not_allowed' }, scheme);
   let resolved: Awaited<ReturnType<typeof resolveToken>> = null;
   try {
     // proof 的純運算驗證（簽章、ath、時間窗）先做；要不要「採信」它的結果等 token 解出來再決定，

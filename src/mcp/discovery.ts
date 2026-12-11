@@ -42,9 +42,17 @@ export function buildProtectedResourceMetadata(env: OriginEnv, request: Request)
   };
 }
 
-/** RFC 6750 §3 的 challenge：帶 `resource_metadata`（RFC 9728 §5.1）與基本功能需要的 `scope`。 */
-export function bearerChallenge(env: OriginEnv, request: Request, error?: 'invalid_token'): string {
-  const params = [`resource_metadata="${protectedResourceMetadataUrl(env, request)}"`, `scope="${MCP_BASELINE_SCOPES.join(' ')}"`];
+/**
+ * RFC 6750 §3 的 challenge：帶 `resource_metadata`（RFC 9728 §5.1）與 `scope`。
+ * 401 用基本功能需要的範圍；403 `insufficient_scope` 帶這次操作需要的範圍（MCP「Runtime Insufficient Scope Errors」）。
+ */
+export function bearerChallenge(
+  env: OriginEnv,
+  request: Request,
+  error?: 'invalid_token' | 'insufficient_scope',
+  scopes: readonly string[] = MCP_BASELINE_SCOPES,
+): string {
+  const params = [`resource_metadata="${protectedResourceMetadataUrl(env, request)}"`, `scope="${scopes.join(' ')}"`];
   if (error) params.unshift(`error="${error}"`);
   return `Bearer ${params.join(', ')}`;
 }

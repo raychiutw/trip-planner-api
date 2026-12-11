@@ -13,6 +13,8 @@
  *   approve 時再驗一次 client（仍啟用、redirect_uri 仍已註冊），避免授權請求建立後 client 被停用或改註冊。
  * - 意圖只綁定設定它的使用者；approve 時只有同一位使用者才會讓 server 在 redirect_to 加 biometric_intent 旗標（值只來自白名單）。
  * - 重新驗證模式已移除（ADR-0019）：prompt=login、expected_account 不影響批准，不要求剛用密碼登入、不比對帳號。
+ * - CIMD client（MCP OAuth，#113）：GET 多回 client.kind、redirect_host、localhost_redirect、mcp；approve 發的 code 帶
+ *   aud（resource）與 trip_range（預設全部），換出的 token 只能用在 /mcp（見 mcp-oauth-token.ts）。
  * - Consent 沿用舊 consent.ts：key = `${user}:${client}`、TTL 1 年、儲存驗過的 scopes。
  */
 import { AppError, oauthErrorResponse } from '../../../errors';
@@ -26,6 +28,21 @@ import { isBiometricButtonHint } from '../../../lib/oauth-contract';
 import { buildClientRedirect } from '../../../lib/oauth-redirect';
 import { generateOpaqueToken, getAuth, getOidcIssuer } from '../../../lib/utils';
 import type { Env } from '../../../env';
+import { cimdEnabled } from '../../../lib/oauth-server/authorization-server-metadata';
+import { isLoopbackHost } from '../../../lib/oauth-server/cimd';
+import { MCP_DEFAULT_TRIP_RANGE } from '../../../lib/mcp-oauth-token';
+import { mcpResourceUrl } from '../../../mcp/discovery';
+
+type Ctx = { env: Env; request: Request };
+const clientOpts = (c: Ctx) => ({ cimd: cimdEnabled(c.env), request: c.request });
+const authorizeCtx = (c: Ctx) => ({ mcpResource: mcpResourceUrl(c.env, c.request) });
+function isLoopbackRedirect(uri: string): boolean {
+  try {
+    return isLoopbackHost(new URL(uri).hostname);
+  } catch {
+    return false;
+  }
+}
 
 const CODE_TTL_SEC = 10 * 60; // RFC 6749 §4.1.2 建議短效
 const CONSENT_TTL_SEC = 365 * 24 * 60 * 60; // 1 年；使用者在帳號設定手動撤銷
@@ -46,14 +63,26 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
   const stored = await peekAuthRequest(context.env.DB, id);
   if (!stored) throw invalidRequest();
   const req = stored.payload;
-  const client = await loadClientApp(context.env.DB, req.client_id);
-  if (!revalidateStoredRequest(req, client)) throw invalidRequest();
+  const client = await loadClientApp(context.env.DB, req.client_id, clientOpts(context));
+  const validated = revalidateStoredRequest(req, client, authorizeCtx(context));
+  if (!validated) throw invalidRequest();
 
   const consent = (await new D1Adapter(context.env.DB, 'Consent').find(`${userId}:${req.client_id}`)) as { scopes?: string[] } | undefined;
   const needsConsent = req.prompt === 'consent' || !consent || !req.scopes.every((s) => consent.scopes?.includes(s));
   return new Response(JSON.stringify({
-    client: { client_id: client!.client_id, app_name: client!.app_name },
+    client: {
+      client_id: client!.client_id,
+      app_name: client!.app_name,
+      // CIMD client（MCP OAuth）：品牌資訊來自 client 自己架的 metadata document，未經本站審核
+      kind: client!.kind === 'cimd' ? 'mcp_oauth' : 'registered',
+    },
     scopes: req.scopes,
+    // MCP 規範要求同意頁清楚顯示回呼網址的主機；只有 localhost 回呼時應加警示（CIMD 無法防 localhost 冒名）
+    redirect_host: new URL(validated.redirectUri).host,
+    localhost_redirect: isLoopbackRedirect(validated.redirectUri),
+    ...(validated.resource ? {
+      mcp: { resource: validated.resource, requested_scopes: validated.requestedScopes.filter((s) => s !== 'offline_access'), trip_range: { kind: 'all' } },
+    } : {}),
     needs_consent: needsConsent,
     from_app: !!req.biometric_hint,
     biometric_hint: isBiometricButtonHint(req.biometric_hint) ? req.biometric_hint : null,
@@ -87,7 +116,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     return oauthErrorResponse('unauthorized_client', MOBILE_GATE_MESSAGE, 400);
   }
 
-  const validated = revalidateStoredRequest(req, await loadClientApp(DB, req.client_id));
+  const validated = revalidateStoredRequest(req, await loadClientApp(DB, req.client_id, clientOpts(context)), authorizeCtx(context));
   if (!validated) throw invalidRequest(); // client 已停用或 redirect_uri 不再已註冊：不導向任何地方
 
   const reply = (redirectTo: string) =>
@@ -105,7 +134,10 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   // approve：寫入同意（驗過的 scopes，同 key 覆寫）→ 發 authorization code
   await new D1Adapter(DB, 'Consent').upsert(
     `${userId}:${validated.client.client_id}`,
-    { user_id: userId, client_id: validated.client.client_id, scopes: validated.scopes, grantedAt: Date.now() },
+    {
+      user_id: userId, client_id: validated.client.client_id, scopes: validated.scopes, grantedAt: Date.now(),
+      ...(validated.resource ? { resource: validated.resource, trip_range: MCP_DEFAULT_TRIP_RANGE } : {}),
+    },
     CONSENT_TTL_SEC,
   );
   await recordAuthEvent(DB, context.request, {
@@ -121,6 +153,8 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     scopes: validated.scopes,
     code_challenge: validated.codeChallenge,
     code_challenge_method: validated.codeChallengeMethod,
+    // MCP OAuth：token 的 audience 與行程範圍（#113：行程範圍預設全部；勾選在 raychiutw/trip-planner#1775）
+    ...(validated.resource ? { aud: validated.resource, trip_range: MCP_DEFAULT_TRIP_RANGE } : {}),
   }, CODE_TTL_SEC);
   await recordAuthEvent(DB, context.request, {
     eventType: 'oauth_authorize', outcome: 'success', userId, clientId: validated.client.client_id,

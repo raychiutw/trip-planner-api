@@ -1,7 +1,9 @@
 name = "trip-planner-api"
 main = "src/index.ts"
 compatibility_date = "2024-12-01"
-compatibility_flags = ["nodejs_compat"]
+# global_fetch_strictly_public：fetch() 一律走公開網路（連同網域的 Worker 也不走內部路由）。
+# CIMD 抓 client 的 metadata document 時的 SSRF 防護之一（#113，src/lib/oauth-server/cimd.ts）。
+compatibility_flags = ["nodejs_compat", "global_fetch_strictly_public"]
 
 # staging（頂層）的非機密設定。機密（SESSION_SECRET、OAUTH_SIGNING_PRIVATE_KEY…）不放這裡，由 secrets 管理。
 # ENVIRONMENT=preview 是 src/lib/mobile-oauth.ts 的 UAT 契約：只認 tripline-mobile-uat、請求 origin 必須等於 PUBLIC_ORIGIN、
@@ -10,6 +12,10 @@ compatibility_flags = ["nodejs_compat"]
 [vars]
 ENVIRONMENT = "preview"
 PUBLIC_ORIGIN = "https://trip-planner-api.lean-lean.workers.dev"
+# MCP OAuth 的 CIMD 註冊（#113）：開啟後探索文件宣告 client_id_metadata_document_supported，
+# /authorize、/token、/revoke 接受以 metadata document 網址當 client_id 的 client（Claude 等）。
+# 關掉（拿掉或設成其他值）＝不宣告、CIMD client 一律視為未知 client；已簽發的 MCP OAuth token 不受影響（要撤銷請走已連結的應用）。
+MCP_CIMD_ENABLED = "true"
 
 # 骨架階段（T7）先綁 staging D1，只給 /api/health 做 SELECT 1。
 # 正式資料庫與 migration 的歸屬由 T15 處理，切換前不綁 production。
@@ -31,6 +37,8 @@ ENVIRONMENT = "production"
 PUBLIC_ORIGIN = "https://trip-planner-api-production.lean-lean.workers.dev"
 WEB_ORIGIN = "https://trip-planner-dby.pages.dev"
 ALLOWED_ORIGINS = "https://trip-planner-dby.pages.dev"
+# 同頂層 MCP_CIMD_ENABLED 的說明（#113）。integration PR 合併後隨 production 部署上線。
+MCP_CIMD_ENABLED = "true"
 
 [[env.production.d1_databases]]
 binding = "DB"

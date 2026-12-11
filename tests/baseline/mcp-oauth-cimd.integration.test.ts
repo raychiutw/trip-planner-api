@@ -1,0 +1,520 @@
+/**
+ * MCP OAuth：CIMD 註冊與 audience 綁定（#113、ADR-0014）。
+ *
+ * 走 HTTP 邊界，用官方 `@modelcontextprotocol/client` 的 OAuth 流程（Claude Code 走的同一套）：
+ * 401 → PRM → 授權伺服器探索 → CIMD（client_id 是 metadata document 的網址）→ 授權碼＋PKCE＋resource
+ * → 同意頁（web 用的 JSON 端點）→ 換 token → 呼叫 `listMyTrips`。
+ *
+ * 授權伺服器抓 metadata document 用全域 fetch，這裡以 vi.stubGlobal 換成假的 Claude Code 文件
+ * （內容與 https://claude.ai/oauth/claude-code-client-metadata 實際回應相同）。
+ */
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
+import {
+  Client,
+  StreamableHTTPClientTransport,
+  UnauthorizedError,
+  type OAuthClientProvider,
+  type StoredOAuthClientInformation,
+  type StoredOAuthTokens,
+} from '@modelcontextprotocol/client';
+import { createTestDb, disposeMiniflare } from './setup';
+import { mockEnv, seedTrip, userIdFor } from './helpers';
+import { sessionFor } from './account-session-helper';
+import { createApi, type Api } from './http';
+import { hashPassword } from '../../src/lib/password';
+
+const ORIGIN = 'https://test.com';
+const MCP_URL = `${ORIGIN}/mcp`;
+const CLAUDE_CODE_CIMD = 'https://claude.ai/oauth/claude-code-client-metadata';
+const CLAUDE_CODE_DOC = {
+  client_id: CLAUDE_CODE_CIMD,
+  client_name: 'Claude Code',
+  client_uri: 'https://claude.ai',
+  redirect_uris: ['http://localhost/callback', 'http://127.0.0.1/callback'],
+  grant_types: ['authorization_code', 'refresh_token'],
+  response_types: ['code'],
+  token_endpoint_auth_method: 'none',
+};
+const OWNER = 'cimd-owner@test.com';
+const OTHER = 'cimd-other@test.com';
+const TRIP_MINE = 'cimd-trip-mine';
+const TRIP_OTHER = 'cimd-trip-other';
+
+let db: D1Database;
+let api: Api;
+let session: string;
+/** 授權伺服器抓 metadata document 的紀錄（驗證快取與 SSRF 用）。 */
+let cimdFetches: string[];
+let cimdDocs: Map<string, { body: unknown; headers?: Record<string, string>; status?: number }>;
+
+beforeAll(async () => {
+  db = await createTestDb();
+  api = createApi({ env: mockEnv(db, { PUBLIC_ORIGIN: ORIGIN, MCP_CIMD_ENABLED: 'true' }) });
+  await seedTrip(db, { id: TRIP_MINE, owner: OWNER, published: 0 });
+  await seedTrip(db, { id: TRIP_OTHER, owner: OTHER, published: 0 });
+  session = (await sessionFor(db, OWNER, userIdFor(OWNER))).bearer;
+});
+
+beforeEach(async () => {
+  cimdFetches = [];
+  cimdDocs = new Map([[CLAUDE_CODE_CIMD, { body: CLAUDE_CODE_DOC, headers: { 'cache-control': 'public, max-age=300' } }]]);
+  vi.stubGlobal('fetch', async (input: string | URL | Request) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    cimdFetches.push(url);
+    const doc = cimdDocs.get(url);
+    if (!doc) return new Response('not found', { status: 404 });
+    return new Response(JSON.stringify(doc.body), { status: doc.status ?? 200, headers: { 'content-type': 'application/json', ...doc.headers } });
+  });
+  await db.prepare('DELETE FROM oauth_cimd_clients').run();
+  await db.prepare("DELETE FROM oauth_models WHERE json_extract(payload, '$.client_id') LIKE 'https://%'").run();
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+afterAll(async () => {
+  await disposeMiniflare();
+});
+
+/** 官方 client 的 fetch：一律打進程內的 app。 */
+const viaApi = (input: string | URL | Request, init?: RequestInit) => api.fetch(new Request(input, init));
+
+/** Claude Code 形狀的 OAuthClientProvider：CIMD client_id、loopback 回呼（帶 port）。 */
+class ClaudeCodeLikeProvider implements OAuthClientProvider {
+  clientMetadataUrl = CLAUDE_CODE_CIMD;
+  authorizationUrl?: URL;
+  private info?: StoredOAuthClientInformation;
+  private saved?: StoredOAuthTokens;
+  private verifier = '';
+  constructor(private readonly redirect = 'http://localhost:53682/callback') {}
+  get redirectUrl() { return this.redirect; }
+  get clientMetadata() {
+    return {
+      client_name: 'Claude Code',
+      redirect_uris: [this.redirect],
+      grant_types: ['authorization_code', 'refresh_token'],
+      response_types: ['code'],
+      token_endpoint_auth_method: 'none',
+    };
+  }
+  clientInformation() { return this.info; }
+  saveClientInformation(info: StoredOAuthClientInformation) { this.info = info; }
+  tokens() { return this.saved; }
+  saveTokens(tokens: StoredOAuthTokens) { this.saved = tokens; }
+  redirectToAuthorization(url: URL) { this.authorizationUrl = url; }
+  saveCodeVerifier(v: string) { this.verifier = v; }
+  codeVerifier() { return this.verifier; }
+}
+
+function transportFor(provider: OAuthClientProvider): StreamableHTTPClientTransport {
+  return new StreamableHTTPClientTransport(new URL(MCP_URL), { authProvider: provider, fetch: viaApi });
+}
+
+/** 使用者在瀏覽器裡做的事：打開授權網址 → web 同意頁 → 按「允許」，回傳導回 client 的網址。 */
+async function approveInBrowser(authorizationUrl: URL, bearer = session): Promise<URL> {
+  const res = await api.fetch(new Request(authorizationUrl));
+  expect(res.status).toBe(302);
+  const consentPage = new URL(res.headers.get('Location')!);
+  const requestId = consentPage.searchParams.get('request_id')!;
+  expect(requestId).toBeTruthy();
+  const approve = await api.request('POST', `/api/oauth/authorize/requests/${requestId}/approve`, { bearer });
+  expect(approve.status).toBe(200);
+  return new URL(((await approve.json()) as { redirect_to: string }).redirect_to);
+}
+
+/** 完整跑一次授權，回傳拿到 token 的 provider。 */
+async function authorize(provider = new ClaudeCodeLikeProvider()): Promise<ClaudeCodeLikeProvider> {
+  const client = new Client({ name: 'claude-code-like', version: '1.0.0' });
+  const transport = transportFor(provider);
+  await expect(client.connect(transport)).rejects.toBeInstanceOf(UnauthorizedError);
+  const callback = await approveInBrowser(provider.authorizationUrl!);
+  await transport.finishAuth(callback.searchParams);
+  return provider;
+}
+
+describe('CIMD＋授權碼＋PKCE → listMyTrips（官方 client 的 OAuth 流程）', () => {
+  it('Claude Code 形狀的 client 完成授權，拿 token 呼叫 listMyTrips 只看到自己的行程', async () => {
+    const provider = await authorize();
+
+    const authUrl = provider.authorizationUrl!;
+    expect(authUrl.searchParams.get('client_id')).toBe(CLAUDE_CODE_CIMD);
+    expect(authUrl.searchParams.get('resource')).toBe(MCP_URL);
+    expect(authUrl.searchParams.get('code_challenge_method')).toBe('S256');
+
+    const tokens = provider.tokens()!;
+    expect(tokens.scope).toBe('trips:read');
+    expect(tokens.expires_in).toBe(3600);
+    expect(tokens.refresh_token).toBeTruthy();
+
+    const client = new Client({ name: 'claude-code-like', version: '1.0.0' });
+    await client.connect(transportFor(provider));
+    const result = await client.callTool({ name: 'listMyTrips', arguments: {} });
+    expect(result.isError).toBeFalsy();
+    expect((result.structuredContent as { trips: Array<{ tripId: string }> }).trips.map((t) => t.tripId)).toEqual([TRIP_MINE]);
+    await client.close();
+  });
+});
+
+// ───────── 以下用原始 HTTP 驗證邊界條件 ─────────
+
+const CALLBACK = 'http://127.0.0.1:41234/callback';
+
+async function pkcePair(): Promise<{ verifier: string; challenge: string }> {
+  const verifier = `v-${crypto.randomUUID()}-${crypto.randomUUID()}`;
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)));
+  const challenge = btoa(String.fromCharCode(...digest)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  return { verifier, challenge };
+}
+
+function authorizeUrl(params: Record<string, string | undefined>, extraResource?: string): URL {
+  const url = new URL(`${ORIGIN}/api/oauth/authorize`);
+  const defaults: Record<string, string> = {
+    response_type: 'code', client_id: CLAUDE_CODE_CIMD, redirect_uri: CALLBACK, scope: 'trips:read offline_access',
+    state: 'st-1', code_challenge_method: 'S256', resource: MCP_URL,
+  };
+  for (const [k, v] of Object.entries({ ...defaults, ...params })) if (v !== undefined) url.searchParams.set(k, v);
+  if (extraResource) url.searchParams.append('resource', extraResource);
+  return url;
+}
+
+/** 走到發 code 為止（不經 SDK），回傳 code 與 verifier。 */
+async function codeFor(params: Record<string, string | undefined> = {}): Promise<{ code: string; verifier: string; redirect: URL }> {
+  const { verifier, challenge } = await pkcePair();
+  const redirect = await approveInBrowser(authorizeUrl({ code_challenge: challenge, ...params }));
+  return { code: redirect.searchParams.get('code')!, verifier, redirect };
+}
+
+async function tokenRequest(form: Record<string, string>): Promise<Response> {
+  return api.request('POST', '/api/oauth/token', { form: { client_id: CLAUDE_CODE_CIMD, ...form } });
+}
+
+async function tokensFor(params: Record<string, string | undefined> = {}): Promise<{ access_token: string; refresh_token: string; expires_in: number; scope: string }> {
+  const { code, verifier } = await codeFor(params);
+  const res = await tokenRequest({ grant_type: 'authorization_code', code, code_verifier: verifier, redirect_uri: params.redirect_uri ?? CALLBACK, resource: MCP_URL });
+  expect(res.status).toBe(200);
+  return res.json() as never;
+}
+
+function mcpInit(token: string): Request {
+  return new Request(MCP_URL, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } } }),
+  });
+}
+
+describe('audience：MCP OAuth token 只能用在 /mcp', () => {
+  it('MCP OAuth token 打 /mcp 成功、打 /api/* → 401', async () => {
+    const { access_token } = await tokensFor();
+    expect((await api.fetch(mcpInit(access_token))).status).toBe(200);
+    expect((await api.get('/api/my-trips', { bearer: access_token })).status).toBe(401);
+    expect((await api.get('/api/account/connected-apps', { bearer: access_token })).status).toBe(401);
+  });
+
+  it('換 token 時 resource 不符 → invalid_target；沒帶 resource → invalid_target', async () => {
+    const a = await codeFor();
+    const wrong = await tokenRequest({ grant_type: 'authorization_code', code: a.code, code_verifier: a.verifier, redirect_uri: CALLBACK, resource: `${ORIGIN}/api` });
+    expect(wrong.status).toBe(400);
+    expect(((await wrong.json()) as { error: string }).error).toBe('invalid_target');
+    const missing = await tokenRequest({ grant_type: 'authorization_code', code: a.code, code_verifier: a.verifier, redirect_uri: CALLBACK });
+    expect(((await missing.json()) as { error: string }).error).toBe('invalid_target');
+  });
+
+  it('resource 的 scheme／host 大小寫不同仍視為同一個', async () => {
+    const a = await codeFor({ resource: 'HTTPS://TEST.COM/mcp' });
+    const res = await tokenRequest({ grant_type: 'authorization_code', code: a.code, code_verifier: a.verifier, redirect_uri: CALLBACK, resource: MCP_URL });
+    expect(res.status).toBe(200);
+  });
+});
+
+describe('/authorize：resource 與回呼網址', () => {
+  const errorOf = (res: Response) => new URL(res.headers.get('Location')!).searchParams.get('error');
+
+  it('沒帶 resource、resource 不是 /mcp、帶兩個 resource → 導回 client，error=invalid_target', async () => {
+    for (const url of [authorizeUrl({ resource: undefined, code_challenge: 'c' }), authorizeUrl({ resource: `${ORIGIN}/api`, code_challenge: 'c' }), authorizeUrl({ code_challenge: 'c' }, `${ORIGIN}/other`)]) {
+      const res = await api.fetch(new Request(url));
+      expect(res.status).toBe(302);
+      expect(errorOf(res)).toBe('invalid_target');
+    }
+  });
+
+  it('預先註冊的 client 帶 resource → invalid_target（拿不到 /mcp 的 token）', async () => {
+    await db.prepare(`INSERT OR REPLACE INTO client_apps (client_id, client_type, app_name, redirect_uris, allowed_scopes, status)
+      VALUES ('cimd-reg-partner', 'public', 'Partner', ?, ?, 'active')`).bind(JSON.stringify(['https://partner.example/cb']), JSON.stringify(['openid'])).run();
+    const res = await api.fetch(new Request(authorizeUrl({ client_id: 'cimd-reg-partner', redirect_uri: 'https://partner.example/cb', scope: 'openid', code_challenge: 'c' })));
+    expect(res.status).toBe(302);
+    expect(errorOf(res)).toBe('invalid_target');
+  });
+
+  it('loopback 回呼忽略 port（localhost 與 127.0.0.1）；路徑不同、https 的 localhost、不在文件裡的網址 → 400', async () => {
+    for (const ok of ['http://localhost:1/callback', 'http://127.0.0.1:65000/callback', 'http://localhost/callback']) {
+      const res = await api.fetch(new Request(authorizeUrl({ redirect_uri: ok, code_challenge: 'c' })));
+      expect(new URL(res.headers.get('Location')!).pathname).toBe('/oauth/authorize');
+    }
+    for (const bad of ['http://localhost:1/other', 'https://localhost/callback', 'https://evil.example/callback', 'http://127.0.0.1.evil.example/callback']) {
+      const res = await api.fetch(new Request(authorizeUrl({ redirect_uri: bad, code_challenge: 'c' })));
+      expect(res.status).toBe(400);
+    }
+  });
+
+  it('claude.ai 網頁版：文件列的 https 回呼精確比對', async () => {
+    const WEB_CIMD = 'https://claude.ai/oauth/mcp-oauth-client-metadata';
+    cimdDocs.set(WEB_CIMD, { body: { client_id: WEB_CIMD, client_name: 'Claude', redirect_uris: ['https://claude.ai/api/mcp/auth_callback'], token_endpoint_auth_method: 'none' } });
+    const ok = await api.fetch(new Request(authorizeUrl({ client_id: WEB_CIMD, redirect_uri: 'https://claude.ai/api/mcp/auth_callback', code_challenge: 'c' })));
+    expect(ok.status).toBe(302);
+    expect(new URL(ok.headers.get('Location')!).pathname).toBe('/oauth/authorize');
+    const bad = await api.fetch(new Request(authorizeUrl({ client_id: WEB_CIMD, redirect_uri: 'https://claude.ai/api/mcp/auth_callback2', code_challenge: 'c' })));
+    expect(bad.status).toBe(400);
+  });
+
+  it('核發只給 trips:read（即使申請更多範圍）', async () => {
+    const t = await tokensFor({ scope: 'trips:read trips:write favorites:read offline_access' });
+    expect(t.scope).toBe('trips:read');
+  });
+
+  it('申請不存在的範圍 → invalid_scope', async () => {
+    const res = await api.fetch(new Request(authorizeUrl({ scope: 'trips:read admin', code_challenge: 'c' })));
+    expect(errorOf(res)).toBe('invalid_scope');
+  });
+});
+
+describe('CIMD metadata document 的驗證與 SSRF 防護', () => {
+  const BAD = 'https://bad-client.example/meta.json';
+  const status = async (clientId: string) => (await api.fetch(new Request(authorizeUrl({ client_id: clientId, code_challenge: 'c' })))).status;
+
+  it('文件的 client_id 與網址不同 → 400，不寫快取', async () => {
+    cimdDocs.set(BAD, { body: { ...CLAUDE_CODE_DOC, client_id: 'https://bad-client.example/other.json' } });
+    expect(await status(BAD)).toBe(400);
+    expect(await db.prepare('SELECT COUNT(*) AS n FROM oauth_cimd_clients').first<{ n: number }>()).toEqual({ n: 0 });
+  });
+
+  it.each([
+    ['缺 client_name', { client_name: undefined }],
+    ['缺 redirect_uris', { redirect_uris: undefined }],
+    ['含 client_secret', { client_secret: 's' }],
+    ['token_endpoint_auth_method 不是 none', { token_endpoint_auth_method: 'client_secret_post' }],
+    ['回呼網址是非 loopback 的 http', { redirect_uris: ['http://evil.example/cb'] }],
+  ])('文件無效（%s）→ 400', async (_label, patch) => {
+    cimdDocs.set(BAD, { body: { ...CLAUDE_CODE_DOC, client_id: BAD, ...patch } });
+    expect(await status(BAD)).toBe(400);
+  });
+
+  it('文件超過 5 KiB、回 3xx 轉址、回 404 → 400', async () => {
+    cimdDocs.set(BAD, { body: { ...CLAUDE_CODE_DOC, client_id: BAD, padding: 'x'.repeat(6000) } });
+    expect(await status(BAD)).toBe(400);
+    cimdDocs.set(BAD, { body: {}, status: 302, headers: { location: 'http://169.254.169.254/' } });
+    expect(await status(BAD)).toBe(400);
+    expect(cimdFetches.filter((u) => u.includes('169.254'))).toEqual([]);
+    cimdDocs.delete(BAD);
+    expect(await status(BAD)).toBe(400);
+  });
+
+  it.each([
+    'http://claude.ai/oauth/claude-code-client-metadata',
+    'https://127.0.0.1/meta.json',
+    'https://[::1]/meta.json',
+    'https://localhost/meta.json',
+    'https://metadata.internal/meta.json',
+    'https://intranet/meta.json',
+    'https://claude.ai:8443/meta.json',
+    'https://claude.ai/',
+    'https://claude.ai/a/../meta.json',
+    'https://user:pw@claude.ai/meta.json',
+    'https://claude.ai/meta.json?x=1',
+  ])('不合格或指向內網的 client_id（%s）不對外連線，回 400', async (clientId) => {
+    expect(await status(clientId)).toBe(400);
+    expect(cimdFetches).toEqual([]);
+  });
+
+  it('依 Cache-Control 快取：快取期間第二次授權不重抓', async () => {
+    expect(await status(CLAUDE_CODE_CIMD)).toBe(302);
+    expect(await status(CLAUDE_CODE_CIMD)).toBe(302);
+    expect(cimdFetches.filter((u) => u === CLAUDE_CODE_CIMD)).toHaveLength(1);
+  });
+
+  it('MCP_CIMD_ENABLED 未開 → CIMD client 視為未知 client（400），不連線', async () => {
+    const off = createApi({ env: mockEnv(db, { PUBLIC_ORIGIN: ORIGIN }) });
+    const res = await off.fetch(new Request(authorizeUrl({ code_challenge: 'c' })));
+    expect(res.status).toBe(400);
+    expect(cimdFetches).toEqual([]);
+  });
+});
+
+describe('同意頁資料（沿用現有同意頁）', () => {
+  it('GET requests/:id 回 client 名稱、回呼主機、localhost 警示與 MCP 資訊', async () => {
+    const res = await api.fetch(new Request(authorizeUrl({ code_challenge: 'c', scope: 'trips:read trips:write offline_access' })));
+    const id = new URL(res.headers.get('Location')!).searchParams.get('request_id')!;
+    const info = await (await api.get(`/api/oauth/authorize/requests/${id}`, { bearer: session })).json() as Record<string, unknown>;
+    expect(info.client).toEqual({ client_id: CLAUDE_CODE_CIMD, app_name: 'Claude Code', kind: 'mcp_oauth' });
+    expect(info.scopes).toEqual(['trips:read']);
+    expect(info.redirect_host).toBe('127.0.0.1:41234');
+    expect(info.localhost_redirect).toBe(true);
+    expect(info.mcp).toEqual({ resource: MCP_URL, requested_scopes: ['trips:read', 'trips:write'], trip_range: { kind: 'all' } });
+  });
+
+  it('client-info 對 CIMD client 只讀快取（不對外連線）', async () => {
+    const before = await api.get(`/api/oauth/client-info?client_id=${encodeURIComponent(CLAUDE_CODE_CIMD)}`);
+    expect(before.status).toBe(404);
+    expect(cimdFetches).toEqual([]);
+    await api.fetch(new Request(authorizeUrl({ code_challenge: 'c' })));
+    const after = await api.get(`/api/oauth/client-info?client_id=${encodeURIComponent(CLAUDE_CODE_CIMD)}`);
+    expect(await after.json()).toEqual({ app_name: 'Claude Code', app_description: null, app_logo_url: null, homepage_url: 'https://claude.ai' });
+  });
+});
+
+describe('access token 1 小時；refresh token 每次換新、閒置 90 天失效', () => {
+  const DAY = 24 * 60 * 60 * 1000;
+  afterEach(() => { vi.useRealTimers(); });
+
+  const refresh = (refresh_token: string, extra: Record<string, string> = {}) => tokenRequest({ grant_type: 'refresh_token', refresh_token, ...extra });
+
+  it('換 code 與 refresh 的 expires_in 都是 3600；refresh 換新的一張，新 access token 仍只能用在 /mcp', async () => {
+    const first = await tokensFor();
+    expect(first.expires_in).toBe(3600);
+    const res = await refresh(first.refresh_token, { resource: MCP_URL, scope: 'trips:read offline_access' });
+    expect(res.status).toBe(200);
+    const second = await res.json() as typeof first;
+    expect(second.expires_in).toBe(3600);
+    expect(second.refresh_token).not.toBe(first.refresh_token);
+    expect(second.scope).toBe('trips:read');
+    expect((await api.fetch(mcpInit(second.access_token))).status).toBe(200);
+    expect((await api.get('/api/my-trips', { bearer: second.access_token })).status).toBe(401);
+  });
+
+  it('access token 1 小時後失效', async () => {
+    const t = await tokensFor();
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(Date.now() + 61 * 60 * 1000);
+    expect((await api.fetch(mcpInit(t.access_token))).status).toBe(401);
+  });
+
+  it('舊 refresh token 再用一次 → 整個 grant 撤銷（reuse 偵測）', async () => {
+    const first = await tokensFor();
+    const second = await (await refresh(first.refresh_token)).json() as { access_token: string; refresh_token: string };
+    const reuse = await refresh(first.refresh_token);
+    expect(reuse.status).toBe(400);
+    expect((await api.fetch(mcpInit(second.access_token))).status).toBe(401);
+    expect((await refresh(second.refresh_token)).status).toBe(400);
+  });
+
+  it('refresh 帶不同的 resource → invalid_target', async () => {
+    const t = await tokensFor();
+    const res = await refresh(t.refresh_token, { resource: `${ORIGIN}/api` });
+    expect(((await res.json()) as { error: string }).error).toBe('invalid_target');
+  });
+
+  it('閒置 89 天仍可 refresh（並重新起算）；閒置超過 90 天失效', async () => {
+    const t = await tokensFor();
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const start = Date.now();
+    vi.setSystemTime(start + 89 * DAY);
+    const r1 = await refresh(t.refresh_token);
+    expect(r1.status).toBe(200);
+    const next = await r1.json() as { refresh_token: string };
+    vi.setSystemTime(start + 89 * DAY + 89 * DAY);
+    const r2 = await refresh(next.refresh_token);
+    expect(r2.status).toBe(200);
+    const last = await r2.json() as { refresh_token: string };
+    vi.setSystemTime(start + 178 * DAY + 91 * DAY);
+    expect((await refresh(last.refresh_token)).status).toBe(400);
+  });
+});
+
+describe('即時失效：停權、撤銷（已連結的應用、RFC 7009）', () => {
+  it('使用者停權 → MCP OAuth token 立即 401', async () => {
+    const SUSP = 'cimd-susp@test.com';
+    const s = (await sessionFor(db, SUSP, userIdFor(SUSP))).bearer;
+    const { verifier, challenge } = await pkcePair();
+    const redirect = await approveInBrowser(authorizeUrl({ code_challenge: challenge }), s);
+    const t = await (await tokenRequest({ grant_type: 'authorization_code', code: redirect.searchParams.get('code')!, code_verifier: verifier, redirect_uri: CALLBACK, resource: MCP_URL })).json() as { access_token: string };
+    expect((await api.fetch(mcpInit(t.access_token))).status).toBe(200);
+    await db.prepare("UPDATE users SET status = 'suspended' WHERE id = ?").bind(userIdFor(SUSP)).run();
+    expect((await api.fetch(mcpInit(t.access_token))).status).toBe(401);
+  });
+
+  it('刪除帳號 → MCP OAuth token 與 refresh token 立即失效', async () => {
+    const DELETED = 'cimd-deleted@test.com';
+    const uid = userIdFor(DELETED);
+    const password = 'correct-horse-battery';
+    const s = (await sessionFor(db, DELETED, uid)).bearer;
+    await db.prepare(`INSERT INTO auth_identities (user_id, provider, provider_user_id, password_hash, password_algo) VALUES (?, 'local', ?, ?, 'pbkdf2')`)
+      .bind(uid, DELETED, await hashPassword(password)).run();
+    const { verifier, challenge } = await pkcePair();
+    const redirect = await approveInBrowser(authorizeUrl({ code_challenge: challenge }), s);
+    const t = await (await tokenRequest({ grant_type: 'authorization_code', code: redirect.searchParams.get('code')!, code_verifier: verifier, redirect_uri: CALLBACK, resource: MCP_URL })).json() as { access_token: string; refresh_token: string };
+    expect((await api.fetch(mcpInit(t.access_token))).status).toBe(200);
+    expect((await api.request('DELETE', '/api/account', { bearer: s, json: { password } })).status).toBe(200);
+    expect((await api.fetch(mcpInit(t.access_token))).status).toBe(401);
+    expect((await tokenRequest({ grant_type: 'refresh_token', refresh_token: t.refresh_token })).status).toBe(400);
+  });
+
+  it('「已連結的應用」列出 MCP client（名稱、存取範圍、行程範圍），撤銷後 token 立即 401', async () => {
+    const t = await tokensFor();
+    const list = await (await api.get('/api/account/connected-apps', { bearer: session })).json() as { apps: Array<Record<string, unknown>> };
+    const app = list.apps.find((a) => a.client_id === CLAUDE_CODE_CIMD);
+    expect(app).toMatchObject({
+      client_id: CLAUDE_CODE_CIMD, app_name: 'Claude Code', homepage_url: 'https://claude.ai', status: 'active',
+      scopes: ['trips:read'], kind: 'mcp_oauth', trip_range: { kind: 'all' },
+    });
+
+    const del = await api.request('DELETE', `/api/account/connected-apps/${encodeURIComponent(CLAUDE_CODE_CIMD)}`, { bearer: session });
+    expect(del.status).toBe(200);
+    expect(await del.json()).toEqual({ ok: true, revoked_client_id: CLAUDE_CODE_CIMD });
+    expect((await api.fetch(mcpInit(t.access_token))).status).toBe(401);
+    expect((await tokenRequest({ grant_type: 'refresh_token', refresh_token: t.refresh_token })).status).toBe(400);
+  });
+
+  it('RFC 7009 revoke：CIMD client 撤銷自己的 refresh token → 該 grant 的 access token 一併失效', async () => {
+    const t = await tokensFor();
+    const res = await api.request('POST', '/api/oauth/revoke', { form: { client_id: CLAUDE_CODE_CIMD, token: t.refresh_token, token_type_hint: 'refresh_token' } });
+    expect(res.status).toBe(200);
+    expect((await api.fetch(mcpInit(t.access_token))).status).toBe(401);
+  });
+
+  it('MCP 授權不出現在「登入裝置」列表', async () => {
+    await tokensFor();
+    const res = await api.get('/api/account/sessions', { bearer: session });
+    const body = await res.json() as { sessions: Array<{ client_id: string }> };
+    expect(body.sessions.map((x) => x.client_id)).not.toContain(CLAUDE_CODE_CIMD);
+  });
+});
+
+describe('403 insufficient_scope（step-up）', () => {
+  /** 直接造一張缺 trips:read 的 MCP OAuth token（#113 的流程一律核發 trips:read，造不出這種 token）。 */
+  async function narrowToken(): Promise<string> {
+    const token = `cimd-narrow-${crypto.randomUUID()}`;
+    await db.prepare('INSERT INTO oauth_models (name, id, payload, expires_at) VALUES (?, ?, ?, ?)').bind(
+      'AccessToken', token,
+      JSON.stringify({ client_id: CLAUDE_CODE_CIMD, user_id: userIdFor(OWNER), scopes: ['favorites:read'], grantId: `g-${token}`, aud: MCP_URL, trip_range: { kind: 'all' } }),
+      Date.now() + 3600_000,
+    ).run();
+    return token;
+  }
+
+  const callTool = (token: string, headers: Record<string, string>) => api.fetch(new Request(MCP_URL, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', Authorization: `Bearer ${token}`, ...headers },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'listMyTrips', arguments: {} } }),
+  }));
+
+  const EXPECTED = 'Bearer error="insufficient_scope", resource_metadata="https://test.com/.well-known/oauth-protected-resource/mcp", scope="trips:read"';
+
+  it('MCP OAuth token 缺工具需要的範圍 → 403，WWW-Authenticate 帶 resource_metadata 與需要的 scope', async () => {
+    const res = await callTool(await narrowToken(), { 'MCP-Protocol-Version': '2026-07-28', 'Mcp-Method': 'tools/call', 'Mcp-Name': 'listMyTrips' });
+    expect(res.status).toBe(403);
+    expect(res.headers.get('WWW-Authenticate')).toBe(EXPECTED);
+  });
+
+  it('沒帶 Mcp-Method header 的舊版 client：從 body 判斷工具，一樣 403', async () => {
+    const res = await callTool(await narrowToken(), {});
+    expect(res.status).toBe(403);
+    expect(res.headers.get('WWW-Authenticate')).toBe(EXPECTED);
+  });
+
+  it('範圍足夠時照常執行', async () => {
+    const { access_token } = await tokensFor();
+    const res = await callTool(access_token, {});
+    expect(res.status).toBe(200);
+  });
+});

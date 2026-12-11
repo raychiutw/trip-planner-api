@@ -4,7 +4,7 @@
  * - 官方 TypeScript SDK v2 的 createMcpHandler，stateless：每個請求建一個新的 McpServer，沒有 session。
  *   同時服務 2026-07-28（server/discover、per-request envelope）與 2025 年版（stateless initialize）；
  *   不支援舊的 HTTP+SSE（GET／DELETE 回 405）。
- * - 只接受存取權杖（之後 #1770／#1773 再加 MCP OAuth token）。web／App 的 token、第三方 OAuth token、
+ * - 只接受存取權杖與 audience 是本服務的 MCP OAuth token（#113）。web／App 的 token、其他第三方 OAuth token、
  *   service token 一律 401：token 只給發給它的服務用（MCP 禁止 token passthrough）。
  * - Origin：全域 cors middleware 已處理（帶 Origin 但不在白名單 → 403；沒帶 Origin 的伺服器端請求放行）。
  * - `/mcp` 不在 `/api/*` 底下，沒有 legacyGates（api_logs 由 #1770 補）。
@@ -14,11 +14,13 @@ import { createMcpHandler } from '@modelcontextprotocol/server';
 import type { MiddlewareHandler } from 'hono';
 import { AppError, errorResponse } from '../errors';
 import type { AppEnv, Env } from '../env';
-import { resolveAccessToken } from '../lib/access-token';
+import { looksLikeAccessToken, resolveAccessToken } from '../lib/access-token';
+import { resolveMcpOAuthToken } from '../lib/mcp-oauth-token';
 import type { AuthData } from '../types';
 import { recordSecurityEvent } from '../lib/security-events';
-import { bearerChallenge, MCP_PATH, registerMcpDiscoveryRoutes } from './discovery';
-import { createTriplineMcpServer, type McpCallerContext } from './server';
+import { bearerChallenge, MCP_PATH, mcpResourceUrl, registerMcpDiscoveryRoutes } from './discovery';
+import { createTriplineMcpServer, MCP_TOOL_SCOPES, type McpCallerContext } from './server';
+import { hasTripScope } from '../lib/permissions';
 
 const MAX_TOKEN_LENGTH = 512;
 
@@ -35,18 +37,19 @@ function unauthorized(env: Env, request: Request, tokenPresented: boolean): Resp
 }
 
 /**
- * `/mcp` 憑證的唯一解析入口：明文 → AuthData，無效回 null（呼叫端回 401）。
+ * `/mcp` 憑證的唯一解析入口：明文 → AuthData，無效回 null（呼叫端回 401）。`resource`＝本服務的 canonical resource。
  *
- * 目前只有存取權杖。MCP OAuth token（#1770／#1773）要接在這裡，並且必須與 resolveAccessToken 一樣
- * 在「每個請求」即時判定憑證狀態，才能滿足 #111「帳號停權或刪除時立即失效」：
- * - 停權：JOIN users，`status !== 'active'` 或使用者不存在 → null（同 resolveAccessToken、bearerAuth 的 lookupToken）。
- * - 刪帳號：MCP OAuth token 若存在 oauth_models，erasure 的 OAUTH_MODELS_ERASE_SQL 已依 user_id 清除；
- *   若另建資料表，user_id 要 `REFERENCES users(id) ON DELETE CASCADE`（同 access_tokens），並在
- *   tests/baseline/access-token-mcp.integration.test.ts「帳號停權或刪除」補同樣的案例。
+ * - 存取權杖（`tripline_pat_` 前綴）：resolveAccessToken。
+ * - 其餘：MCP OAuth token（#113），resolveMcpOAuthToken 要求 token 的 audience（`aud`）等於 `resource`；
+ *   web／App 的 token 沒有 `aud`，一律 null。
+ * 兩者都在「每個請求」即時查表判定憑證狀態（#111「帳號停權或刪除時立即失效」）：
+ * - 停權：JOIN users，`status !== 'active'` 或使用者不存在 → null。
+ * - 刪帳號：存取權杖以外鍵 ON DELETE CASCADE 刪除；MCP OAuth token 在 oauth_models，erasure 的 OAUTH_MODELS_ERASE_SQL 依 user_id 清除。
  * 不可只靠簽發時的檢查或快取（例如 JWT 自驗而不查表），否則停權後仍可用到 token 到期。
  */
-export async function resolveMcpCredential(db: D1Database, token: string): Promise<AuthData | null> {
-  return resolveAccessToken(db, token);
+export async function resolveMcpCredential(db: D1Database, token: string, resource: string): Promise<AuthData | null> {
+  if (looksLikeAccessToken(token)) return resolveAccessToken(db, token);
+  return resolveMcpOAuthToken(db, token, resource);
 }
 
 /** 只認 `Authorization: Bearer <MCP 憑證>`；其餘（含沒帶、DPoP、web／App token）一律 401。 */
@@ -56,7 +59,7 @@ const mcpAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
   const token = /^Bearer[ \t]+(.+)$/i.exec(header)?.[1]?.trim();
   let auth = null;
   try {
-    if (token && token.length <= MAX_TOKEN_LENGTH) auth = await resolveMcpCredential(c.env.DB, token);
+    if (token && token.length <= MAX_TOKEN_LENGTH) auth = await resolveMcpCredential(c.env.DB, token, mcpResourceUrl(c.env, c.req.raw));
   } catch {
     auth = null; // fail closed
   }
@@ -64,10 +67,40 @@ const mcpAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
     await recordSecurityEvent(c.env, c.req.raw, { kind: 'auth_failure', reason: token ? 'invalid_token' : 'malformed_authorization' });
     return unauthorized(c.env, c.req.raw, !!token);
   }
+  // MCP OAuth token 缺工具需要的範圍 → 403 insufficient_scope，讓 client 走 step-up 重新授權。
+  // 存取權杖不能 step-up（使用者要自己重建），維持由工具回錯誤。
+  if (auth.delegated?.kind === 'mcp_oauth') {
+    const required = MCP_TOOL_SCOPES[(await calledToolName(c.req.raw)) ?? ''];
+    if (required && !hasTripScope(auth, required)) {
+      const res = errorResponse(new AppError('PERM_DENIED', `存取範圍不足：需要 ${required}`));
+      res.headers.set('WWW-Authenticate', bearerChallenge(c.env, c.req.raw, 'insufficient_scope', [required]));
+      return res;
+    }
+  }
   c.set('auth', auth);
   c.set('accessToken', token);
   return next();
 };
+
+const MAX_INSPECT_BYTES = 64 * 1024;
+
+/**
+ * 這個請求要呼叫的工具名稱（不是 tools/call 回 null）。2026-07-28 的 client 帶 `Mcp-Method`／`Mcp-Name` header；
+ * 舊版 client 沒有，從 body（clone，不消耗原本的串流）判斷。
+ */
+async function calledToolName(request: Request): Promise<string | null> {
+  if (request.method !== 'POST') return null;
+  const method = request.headers.get('Mcp-Method');
+  if (method !== null) return method === 'tools/call' ? request.headers.get('Mcp-Name') : null;
+  try {
+    const text = await request.clone().text();
+    if (text.length > MAX_INSPECT_BYTES) return null;
+    const msg = JSON.parse(text) as { method?: unknown; params?: { name?: unknown } };
+    return msg?.method === 'tools/call' && typeof msg.params?.name === 'string' ? msg.params.name : null;
+  } catch {
+    return null;
+  }
+}
 
 export function registerMcpRoute(app: OpenAPIHono<AppEnv>): void {
   registerMcpDiscoveryRoutes(app);

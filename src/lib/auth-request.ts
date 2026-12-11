@@ -25,6 +25,10 @@ export interface AuthRequestPayload {
   code_challenge: string | null;
   code_challenge_method: 'S256' | null;
   prompt: string | null;
+  /** RFC 8707 resource（CIMD client＝公開 MCP 的 canonical resource；其餘 null）。 */
+  resource?: string | null;
+  /** client 原本申請的範圍（CIMD client 核發的 scopes 可能較窄）。 */
+  requested_scopes?: string[];
   /** App 發起授權時帶的生物辨識提示（白名單；沒帶或未知值＝null，代表不是新版 App 發起）。 */
   biometric_hint?: BiometricHint | null;
   /** 登入後記下的意圖與設定者；批准時只有同一位使用者才生效。 */
@@ -49,6 +53,7 @@ export function buildAuthRequestPayload(
     code_challenge: v.codeChallenge,
     code_challenge_method: v.codeChallengeMethod,
     prompt: v.prompt,
+    ...(v.resource ? { resource: v.resource, requested_scopes: v.requestedScopes } : {}),
     biometric_hint: opts.biometricHint,
   };
 }

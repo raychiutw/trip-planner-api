@@ -32,6 +32,8 @@ interface GrantInfo {
   grantId: string;
   clientId: string;
   issuedAt: number;
+  /** MCP OAuth 的 grant（token 帶 aud，#113）：列在「已連結的應用」，不列在登入裝置。 */
+  mcp: boolean;
 }
 
 /** 目前請求所用 access token 的 grantId（Authorization: Bearer／DPoP）。查不到回 null。 */
@@ -58,7 +60,7 @@ export async function listUserGrants(env: Env, userId: string): Promise<GrantInf
 
   const grants = new Map<string, GrantInfo>();
   for (const row of results ?? []) {
-    let p: { grantId?: unknown; client_id?: unknown };
+    let p: { grantId?: unknown; client_id?: unknown; aud?: unknown };
     try { p = JSON.parse(row.payload); } catch { continue; }
     if (typeof p.grantId !== 'string' || !p.grantId) continue;
     const issuedAt = row.expires_at - (row.name === 'RefreshToken' ? REFRESH_TTL_MS : ACCESS_TTL_MS);
@@ -68,6 +70,7 @@ export async function listUserGrants(env: Env, userId: string): Promise<GrantInf
         grantId: p.grantId,
         clientId: typeof p.client_id === 'string' ? p.client_id : '',
         issuedAt,
+        mcp: typeof p.aud === 'string',
       });
     }
   }
@@ -80,7 +83,7 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
     listUserGrants(context.env, user.uid),
     currentGrantId(context.request, context.env),
   ]);
-  const top = grants.slice(0, SESSIONS_LIST_LIMIT);
+  const top = grants.filter((g) => !g.mcp).slice(0, SESSIONS_LIST_LIMIT);
 
   const names = new Map<string, string>();
   const clientIds = [...new Set(top.map((g) => g.clientId).filter(Boolean))];
@@ -114,7 +117,8 @@ export const onRequestDelete: PagesFunction<Env> = async (context) => {
   const adapter = new D1Adapter(context.env.DB, 'AccessToken');
   let revoked = 0;
   for (const g of grants) {
-    if (g.grantId === currentSid) continue;
+    // MCP OAuth 授權在「已連結的應用」管理，不算登入裝置（改密碼仍會一併撤銷，見 password.ts）
+    if (g.grantId === currentSid || g.mcp) continue;
     await adapter.revokeByGrantId(g.grantId);
     revoked++;
   }

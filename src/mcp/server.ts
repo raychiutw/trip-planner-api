@@ -8,7 +8,7 @@ import { McpServer, type McpRequestContext } from '@modelcontextprotocol/server'
 import { z } from 'zod';
 import type { AuthData, Env } from '../env';
 import type { LegacyContext } from '../legacy';
-import { hasTripScope, TRIP_READ_SCOPE } from '../lib/permissions';
+import { hasTripScope, TRIP_READ_SCOPE, type AccessScope } from '../lib/permissions';
 import { onRequestGet as myTripsGet } from '../routes/handlers/my-trips';
 
 /** 由 /mcp 路由放進 authInfo.extra，factory 與工具用它拿到呼叫者與 bindings。 */
@@ -17,6 +17,11 @@ export interface McpCallerContext {
   env: Env;
   request: Request;
 }
+
+/** 每個工具需要的存取範圍（/mcp 對 MCP OAuth token 回 403 insufficient_scope 時用；工具內仍各自檢查）。 */
+export const MCP_TOOL_SCOPES: Record<string, AccessScope> = {
+  listMyTrips: TRIP_READ_SCOPE,
+};
 
 export const MCP_SERVER_INFO = { name: 'tripline', version: '0.1.0' } as const;
 

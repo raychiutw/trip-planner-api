@@ -92,6 +92,11 @@ export const Account_ConnectedApp = z.object({
   status: z.string().openapi({ description: 'client_apps.status，例如 active／pending_review／suspended' }),
   scopes: z.array(z.string()),
   granted_at: z.number().openapi({ description: '授權時間（epoch 毫秒）' }),
+  kind: z.enum(['oauth', 'mcp_oauth']).openapi({ description: 'oauth＝預先註冊的 client；mcp_oauth＝以 CIMD 註冊、只能用在公開 MCP 的 client（client_id 是網址，撤銷時要 encodeURIComponent）' }),
+  trip_range: z.union([
+    z.object({ kind: z.literal('all') }),
+    z.object({ kind: z.literal('selected'), tripIds: z.array(z.string()) }),
+  ]).optional().openapi({ description: '行程範圍（只有 mcp_oauth 有）' }),
 }).openapi('Account_ConnectedApp');
 
 export const Account_ConnectedAppsList = z.object({ apps: z.array(Account_ConnectedApp) }).openapi('Account_ConnectedAppsList');

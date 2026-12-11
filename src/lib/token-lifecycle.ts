@@ -6,6 +6,8 @@ import { generateOpaqueToken } from './crypto';
 import { recordAuthEvent } from './auth-audit';
 import { alertSecurityEvent } from './security-events';
 import type { Env } from '../env';
+import { MCP_ACCESS_TOKEN_TTL_SEC, MCP_REFRESH_TOKEN_IDLE_SEC } from './mcp-oauth-token';
+import { matchesResource } from './oauth-server/validate-authorize-request';
 
 /** 使用者授權（web／行動端）的 access token：15 分鐘（T9）。外洩的窗口短，靠 refresh 輪替續期。 */
 export const USER_ACCESS_TOKEN_TTL_SEC = 15 * 60;
@@ -19,11 +21,13 @@ const REFRESH_TOKEN_TTL_SEC = 30 * 24 * 60 * 60;
  */
 export type Defer = (work: () => Promise<unknown>) => void;
 
-export type TokenLifecycleResult =
-  | { ok: true; tokens: { access_token: string; refresh_token: string }; userId: string; scopes: string[] }
-  | { ok: false; error: 'invalid_request' | 'invalid_grant' | 'invalid_scope'; description: string };
+type LifecycleError = 'invalid_request' | 'invalid_grant' | 'invalid_scope' | 'invalid_target';
 
-function failure(error: 'invalid_request' | 'invalid_grant' | 'invalid_scope', description: string): TokenLifecycleResult {
+export type TokenLifecycleResult =
+  | { ok: true; tokens: { access_token: string; refresh_token: string }; userId: string; scopes: string[]; expiresIn: number }
+  | { ok: false; error: LifecycleError; description: string };
+
+function failure(error: LifecycleError, description: string): TokenLifecycleResult {
   return { ok: false, error, description };
 }
 
@@ -39,6 +43,33 @@ interface AuthorizationCodePayload extends AdapterPayload {
   grantId?: string;
   /** 授權請求時綁定的 DPoP 金鑰指紋（選填）。 */
   dpop_jkt?: string;
+  /** MCP OAuth：綁定的 resource（token 的 audience）與行程範圍，見 mcp-oauth-token.ts。 */
+  aud?: string;
+  trip_range?: unknown;
+}
+
+/** MCP OAuth 的 grant（帶 aud）沿用到新 token 的欄位與效期；一般 grant 照舊。 */
+function grantShape(row: { aud?: unknown; trip_range?: unknown }): { extra: AdapterPayload; accessTtl: number; refreshTtl: number } {
+  if (typeof row.aud === 'string') {
+    return { extra: { aud: row.aud, trip_range: row.trip_range }, accessTtl: MCP_ACCESS_TOKEN_TTL_SEC, refreshTtl: MCP_REFRESH_TOKEN_IDLE_SEC };
+  }
+  return { extra: {}, accessTtl: USER_ACCESS_TOKEN_TTL_SEC, refreshTtl: REFRESH_TOKEN_TTL_SEC };
+}
+
+/** token 請求帶的 scope。MCP grant 一律發 refresh token，`offline_access`（官方 SDK 會自動帶）不算範圍，略過。 */
+function requestedScopesFor(raw: string | undefined, grant: { aud?: unknown }): string[] {
+  const scopes = (raw ?? '').split(/\s+/).filter(Boolean);
+  return typeof grant.aud === 'string' ? scopes.filter((s) => s !== 'offline_access') : scopes;
+}
+
+/**
+ * RFC 8707：token 請求的 `resource` 必須與 grant 綁定的一致。MCP grant 換 code 時必帶（MCP 規範 MUST）；
+ * refresh 可省略（沿用 grant 的 audience）。一般 grant 不收 resource。
+ */
+function resourceMismatch(grantAud: unknown, requested: string | undefined, required: boolean): boolean {
+  if (typeof grantAud !== 'string') return !!requested;
+  if (!requested) return required;
+  return !matchesResource(requested, grantAud);
 }
 
 /** Compute SHA-256 hash of code_verifier and base64url encode (per RFC 7636 §4.6). */
@@ -61,7 +92,8 @@ async function issueTokenPair(
   userId: string,
   scopes: string[],
   source: { model: 'AuthorizationCode' | 'RefreshToken'; id: string; grantId?: string },
-  dpopJkt?: string,
+  dpopJkt: string | undefined,
+  shape: ReturnType<typeof grantShape>,
 ): Promise<{ access_token: string; refresh_token: string; grantId: string } | null> {
   const grantId = source.grantId ?? crypto.randomUUID();
   // 48 bytes (~64 char base64url) — RFC 6749 doesn't fix length but 32 bytes
@@ -71,9 +103,9 @@ async function issueTokenPair(
 
   const stored = await new D1Adapter(db, source.model).storeIssuedPair(
     source.id,
-    { client_id: clientId, user_id: userId, scopes, grantId, ...(dpopJkt ? { cnf: { jkt: dpopJkt } } : {}) },
-    { id: accessToken, expiresIn: USER_ACCESS_TOKEN_TTL_SEC },
-    { id: refreshToken, expiresIn: REFRESH_TOKEN_TTL_SEC },
+    { client_id: clientId, user_id: userId, scopes, grantId, ...shape.extra, ...(dpopJkt ? { cnf: { jkt: dpopJkt } } : {}) },
+    { id: accessToken, expiresIn: shape.accessTtl },
+    { id: refreshToken, expiresIn: shape.refreshTtl },
   );
   if (!stored) return null;
 
@@ -82,7 +114,7 @@ async function issueTokenPair(
 
 export async function exchangeAuthorizationCode(
   env: Env, request: Request, clientId: string,
-  body: { code?: string; redirect_uri?: string; code_verifier?: string; scope?: string },
+  body: { code?: string; redirect_uri?: string; code_verifier?: string; scope?: string; resource?: string },
   /** public client 一律強制 PKCE（OAuth 2.1）；confidential 沿用「code 有 challenge 才驗」。 */
   opts: { requirePkce: boolean; dpopJkt?: string; defer?: Defer } = { requirePkce: true },
 ): Promise<TokenLifecycleResult> {
@@ -105,6 +137,10 @@ export async function exchangeAuthorizationCode(
     return failure('invalid_grant', 'redirect_uri mismatch');
   }
 
+  if (resourceMismatch(codeRow.aud, body.resource, true)) {
+    return failure('invalid_target', 'resource does not match the authorization request');
+  }
+
   // 授權時已綁定金鑰（dpop_jkt）：兌換必須由同一把金鑰簽 proof
   if (typeof codeRow.dpop_jkt === 'string' && codeRow.dpop_jkt !== opts.dpopJkt) {
     return failure('invalid_grant', 'DPoP key does not match the authorization request');
@@ -123,7 +159,7 @@ export async function exchangeAuthorizationCode(
     }
   }
 
-  const requestedScopes = (body.scope ?? '').split(/\s+/).filter(Boolean);
+  const requestedScopes = requestedScopesFor(body.scope, codeRow);
   if (requestedScopes.some((scope) => !codeRow.scopes.includes(scope))) {
     return failure('invalid_scope', 'Cannot widen scope');
   }
@@ -166,15 +202,16 @@ export async function exchangeAuthorizationCode(
     return failure('invalid_grant', 'Authorization code concurrent exchange detected');
   }
   // Won the race — issue tokens + bind grantId for replay-revoke。
+  const shape = grantShape(codeRow);
   const tokens = await issueTokenPair(env.DB, clientId, codeRow.user_id, finalScopes,
-    { model: 'AuthorizationCode', id: code }, opts.dpopJkt);
+    { model: 'AuthorizationCode', id: code }, opts.dpopJkt, shape);
   if (!tokens) return failure('invalid_grant', 'Authorization code no longer available');
   const successAudit = () => recordAuthEvent(env.DB, request, {
     eventType: 'token_issue', outcome: 'success', userId: codeRow.user_id, clientId,
     metadata: { grant_type: 'authorization_code', scopes: finalScopes },
   }, env);
   if (opts.defer) opts.defer(successAudit); else await successAudit();
-  return { ok: true, tokens, userId: codeRow.user_id, scopes: finalScopes };
+  return { ok: true, tokens, userId: codeRow.user_id, scopes: finalScopes, expiresIn: shape.accessTtl };
 }
 
 interface RefreshTokenPayload extends AdapterPayload {
@@ -185,11 +222,13 @@ interface RefreshTokenPayload extends AdapterPayload {
   grantId: string;
   /** Set on rotation (consume) — re-use attempts after this is set trigger family revoke */
   consumed?: number;
+  aud?: string;
+  trip_range?: unknown;
 }
 
 export async function rotateRefreshToken(
   env: Env, request: Request, clientId: string,
-  body: { refresh_token?: string; scope?: string },
+  body: { refresh_token?: string; scope?: string; resource?: string },
   opts: { dpopJkt?: string; defer?: Defer; refreshRow?: AdapterPayload } = {},
 ): Promise<TokenLifecycleResult> {
   const refreshTokenInput = body.refresh_token;
@@ -218,8 +257,12 @@ export async function rotateRefreshToken(
     return failure('invalid_grant', 'DPoP proof required for this refresh_token');
   }
 
+  if (resourceMismatch(refreshRow.aud, body.resource, false)) {
+    return failure('invalid_target', 'resource does not match the grant');
+  }
+
   // Optional scope downgrade: caller can request narrower scope
-  const requestedScopes = (body.scope ?? '').split(/\s+/).filter(Boolean);
+  const requestedScopes = requestedScopesFor(body.scope, refreshRow);
   let finalScopes = refreshRow.scopes;
   if (requestedScopes.length > 0) {
     const invalid = requestedScopes.filter((s) => !refreshRow.scopes.includes(s));
@@ -265,6 +308,7 @@ export async function rotateRefreshToken(
     await alertSecurityEvent(env, request, { kind: 'token_replay', reason: 'refresh_token_concurrent_rotation', clientId });
     return failure('invalid_grant', 'refresh_token concurrent rotation detected — token family revoked');
   }
+  const shape = grantShape(refreshRow);
   const tokens = await issueTokenPair(
     env.DB,
     clientId,
@@ -272,6 +316,7 @@ export async function rotateRefreshToken(
     finalScopes,
     { model: 'RefreshToken', id: refreshTokenInput, grantId: refreshRow.grantId },
     opts.dpopJkt,
+    shape,
   );
   if (!tokens) return failure('invalid_grant', 'refresh_token no longer available');
   const successAudit = () => recordAuthEvent(env.DB, request, {
@@ -282,5 +327,5 @@ export async function rotateRefreshToken(
     metadata: { grant_type: 'refresh_token', scopes: finalScopes },
   }, env);
   if (opts.defer) opts.defer(successAudit); else await successAudit();
-  return { ok: true, tokens, userId: refreshRow.user_id, scopes: finalScopes };
+  return { ok: true, tokens, userId: refreshRow.user_id, scopes: finalScopes, expiresIn: shape.accessTtl };
 }

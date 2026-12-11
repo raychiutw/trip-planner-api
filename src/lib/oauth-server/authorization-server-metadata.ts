@@ -12,8 +12,8 @@
  * - token_endpoint_auth_methods：confidential client 用 basic／post，public client 用 none（PKCE）。
  * - authorization_response_iss_parameter_supported：所有導回 client 的授權回應（含錯誤）都帶 `iss`（RFC 9207，見 oauth-redirect.ts）。
  * - dpop_signing_alg_values_supported：token endpoint 的 DPoP proof 只接受 ES256（src/lib/dpop.ts）。
- * - client_id_metadata_document_supported：CIMD 實際註冊在 #113；完成前由 `MCP_CIMD_ENABLED` 控制是否宣告，
- *   避免 Claude 等 client 看到旗標就走 CIMD，卻在 /authorize 被當成未知 client 擋下。
+ * - client_id_metadata_document_supported：由 `MCP_CIMD_ENABLED` 控制（#113 起 staging／production 都開，見 wrangler.toml）。
+ *   同一個旗標也決定 /authorize、/token、/revoke 是否接受 CIMD client（cimd.ts），宣告與實際能力不會不一致。
  */
 import type { Env } from '../../env';
 import { ACCESS_SCOPES } from '../permissions';
@@ -26,7 +26,7 @@ const OIDC_SCOPES = ['openid', 'profile', 'email', 'offline_access'] as const;
 
 export type AuthorizationServerMetadataEnv = Pick<Env, 'PUBLIC_ORIGIN' | 'ENVIRONMENT' | 'MCP_CIMD_ENABLED'>;
 
-/** CIMD 是否已啟用（#113 完成前預設關閉）。只認字串 `true`。 */
+/** CIMD 是否已啟用（未設定＝關閉；wrangler.toml 設 `true`）。只認字串 `true`。 */
 export function cimdEnabled(env: Pick<Env, 'MCP_CIMD_ENABLED'>): boolean {
   return env.MCP_CIMD_ENABLED === 'true';
 }

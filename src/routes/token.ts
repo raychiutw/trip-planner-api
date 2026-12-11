@@ -1,6 +1,9 @@
 /**
  * POST /api/oauth/token — RFC 6749 token endpoint（拆分 T9）。
  * grant：authorization_code(+PKCE)、refresh_token（輪替＋reuse 偵測）、client_credentials。
+ * CIMD client（#113）：client_id 是 metadata document 網址，視為 public client；MCP grant 的 token 綁 `resource`
+ * （RFC 8707，不符回 invalid_target），access token 1 小時、refresh token 閒置 90 天（見 token-lifecycle.ts）。
+ * 不開 CORS：Claude 等 MCP client 從伺服器端或原生程式呼叫，不經瀏覽器。
  * 錯誤用 RFC 6749 §5.2 扁平形狀。沒有 password grant。
  *
  * 順序刻意：per-IP rate limit 最先（便宜地擋掉 PBKDF2 放大攻擊與垃圾請求）→ 解析 → grant／client 檢查 →
@@ -19,7 +22,9 @@ import { D1Adapter } from '../lib/oauth-d1-adapter';
 import { parseAllowedScopes, readBodyText } from '../lib/oauth-request';
 import { verifyPassword } from '../lib/password';
 import { bucketSelect, bumpRateLimit, clientIp, evaluateBucket, RATE_LIMITS } from '../lib/rate-limit';
-import { SERVICE_ACCESS_TOKEN_TTL_SEC, USER_ACCESS_TOKEN_TTL_SEC, exchangeAuthorizationCode, rotateRefreshToken } from '../lib/token-lifecycle';
+import { SERVICE_ACCESS_TOKEN_TTL_SEC, exchangeAuthorizationCode, rotateRefreshToken } from '../lib/token-lifecycle';
+import { CIMD_ALLOWED_SCOPES, isCimdClientId, loadCimdClient } from '../lib/oauth-server/cimd';
+import { cimdEnabled } from '../lib/oauth-server/authorization-server-metadata';
 
 interface ClientAppRow {
   client_id: string;
@@ -143,7 +148,12 @@ async function handleToken(c: Ctx, track: <T>(p: Promise<T>) => Promise<T>, defe
     if (!clientId) return oauthError('invalid_client', 'Missing client_id');
     if (!gateOk) return oauthError('invalid_client', MOBILE_GATE_MESSAGE);
 
-    const client = clientRows![0] as ClientAppRow | undefined;
+    // CIMD client（client_id 是 metadata document 網址，#113）：不在 client_apps，取文件（快取或抓取）；一律 public client
+    let client = clientRows![0] as ClientAppRow | undefined;
+    if (!client && isCimdClientId(clientId) && cimdEnabled(c.env)) {
+      const cimd = await loadCimdClient(DB, clientId, { request });
+      if (cimd) client = { client_id: clientId, client_type: 'public', client_secret_hash: null, status: 'active', allowed_scopes: JSON.stringify(CIMD_ALLOWED_SCOPES) };
+    }
     if (!client || client.status !== 'active') return oauthError('invalid_client', 'Unknown or inactive client_id', 401);
 
     const clientCheck = evaluateBucket(clientBucketRows![0], RATE_LIMITS.OAUTH_TOKEN);
@@ -226,7 +236,7 @@ async function handleToken(c: Ctx, track: <T>(p: Promise<T>) => Promise<T>, defe
       access_token: result.tokens.access_token,
       refresh_token: result.tokens.refresh_token,
       token_type: dpopJkt ? 'DPoP' : 'Bearer',
-      expires_in: USER_ACCESS_TOKEN_TTL_SEC,
+      expires_in: result.expiresIn,
       scope: result.scopes.join(' '),
       ...(idToken ? { id_token: idToken } : {}),
     });

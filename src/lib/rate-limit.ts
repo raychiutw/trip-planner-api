@@ -250,6 +250,10 @@ export const RATE_LIMITS = {
   // 用同 client_id 反覆送 wrong secret，per-client_id bucket 擋在 100/min 但
   // 前 100 個 request 已經燒 ~5s CPU。加 per-IP 50/min cap 提前擋掉。
   OAUTH_TOKEN_PER_IP: { maxAttempts: 50, windowMs: 60 * 1000, lockoutMs: 5 * 60 * 1000 },
+  // #115：已快取（oauth_cimd_clients 未過期）的 CIMD client 改計 (client_id, IP)，取代上面的每 IP 額度。
+  // 平台型 MCP client（claude.ai）的 refresh 都從少數出口 IP 送出，50／分鎖 5 分鐘會誤鎖整個平台。
+  // 只放寬「不會放大成本」的這一類：CIMD 一律 public client（沒有 PBKDF2）、已快取就不對外抓取。
+  OAUTH_TOKEN_CIMD_CLIENT_IP: { maxAttempts: 300, windowMs: 60 * 1000, lockoutMs: 60 * 1000 },
   // Saved POI write per-user: 10/min window, locked until window end.
   // 防 POI enumeration oracle attack — too-fast POSTs probe non-existent poiId 404s.
   // lockoutMs must be > 0：當 newCount > maxAttempts 時 bumpRateLimit 才把 locked_until

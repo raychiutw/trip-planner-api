@@ -253,6 +253,72 @@ describe('token endpoint 限流：CIMD client_id 是所有使用者共用的公�
   });
 });
 
+describe('token endpoint 每 IP 限流（#115）：已快取的 CIMD client 走寬鬆的 (client_id, IP) 額度', () => {
+  const garbageRefresh = (i: number, ip: string, clientId = CLAUDE_CODE_CIMD) =>
+    api.request('POST', '/api/oauth/token', { form: { client_id: clientId, grant_type: 'refresh_token', refresh_token: `garbage-${i}` }, headers: { 'CF-Connecting-IP': ip } });
+
+  it('共用出口 IP：已快取的 CIMD client 一分鐘超過 50 次不會被鎖，同一 IP 上的合法 refresh 仍成功', async () => {
+    const t = await tokensFor();
+    const ip = '203.0.113.50';
+    for (let i = 0; i < 120; i++) expect((await garbageRefresh(i, ip)).status).toBe(400);
+    const res = await tokenRequest({ grant_type: 'refresh_token', refresh_token: t.refresh_token }, { 'CF-Connecting-IP': ip });
+    expect(res.status).toBe(200);
+  });
+
+  it('冒用 claude.ai 的 client_id 送垃圾：只用掉攻擊者自己 IP 的額度（超過 300 次後鎖 60 秒），其他 IP 不受影響', async () => {
+    const t = await tokensFor();
+    const attacker = '198.51.100.66';
+    // 與既有限流語意相同：先檢查再計數，第 301 次計數時上鎖，第 302 次起 429
+    for (let i = 0; i < 301; i++) expect((await garbageRefresh(i, attacker)).status).toBe(400);
+    const blocked = await garbageRefresh(301, attacker);
+    expect(blocked.status).toBe(429);
+    expect(Number(blocked.headers.get('retry-after'))).toBeGreaterThan(0);
+    expect(Number(blocked.headers.get('retry-after'))).toBeLessThanOrEqual(60);
+    // 攻擊者連自己的合法 token 也被擋；別的 IP 上的使用者照常
+    expect((await tokenRequest({ grant_type: 'refresh_token', refresh_token: t.refresh_token }, { 'CF-Connecting-IP': attacker })).status).toBe(429);
+    expect((await tokenRequest({ grant_type: 'refresh_token', refresh_token: t.refresh_token }, { 'CF-Connecting-IP': '203.0.113.51' })).status).toBe(200);
+  });
+
+  it('未快取的 CIMD 網址維持每 IP 50 次（超過後鎖 5 分鐘），對外抓取次數受同一額度限制', async () => {
+    const evil = 'https://evil.example/cimd-doc';
+    const ip = '198.51.100.77';
+    for (let i = 0; i < 51; i++) expect((await garbageRefresh(i, ip, evil)).status).toBe(401);
+    const blocked = await garbageRefresh(51, ip, evil);
+    expect(blocked.status).toBe(429);
+    expect(Number(blocked.headers.get('retry-after'))).toBeGreaterThan(60);
+    expect(cimdFetches.filter((u) => u === evil)).toHaveLength(51);
+  });
+
+  it('快取已過期的 CIMD client 視為未快取（走嚴格額度）：判斷在對外抓取之前', async () => {
+    await tokensFor();
+    await db.prepare('UPDATE oauth_cimd_clients SET expires_at = 0').run();
+    cimdDocs.set(CLAUDE_CODE_CIMD, { body: {}, status: 503 }); // 重抓一直失敗 → 快取一直是過期的
+    const ip = '198.51.100.78';
+    for (let i = 0; i < 51; i++) expect((await garbageRefresh(i, ip)).status).toBe(400);
+    expect((await garbageRefresh(51, ip)).status).toBe(429);
+  });
+
+  it('同一 IP 的嚴格額度被未快取網址打滿鎖住後，已快取的 CIMD client 仍可 refresh', async () => {
+    const t = await tokensFor();
+    const ip = '198.51.100.79';
+    for (let i = 0; i < 52; i++) await garbageRefresh(i, ip, 'https://evil.example/other-doc');
+    expect((await garbageRefresh(99, ip, 'https://evil.example/other-doc')).status).toBe(429);
+    expect((await tokenRequest({ grant_type: 'refresh_token', refresh_token: t.refresh_token }, { 'CF-Connecting-IP': ip })).status).toBe(200);
+  });
+
+  it('token endpoint 的 429 依額度種類記成 security event（rate_limited）', async () => {
+    await db.prepare("DELETE FROM auth_audit_log WHERE event_type = 'rate_limited'").run();
+    await tokensFor();
+    for (let i = 0; i < 302; i++) await garbageRefresh(i, '198.51.100.80');
+    for (let i = 0; i < 52; i++) await garbageRefresh(i, '198.51.100.81', 'https://evil.example/third-doc');
+    const rows = (await db.prepare("SELECT failure_reason, client_id FROM auth_audit_log WHERE event_type = 'rate_limited' AND outcome = 'failure' ORDER BY id").all<{ failure_reason: string; client_id: string | null }>()).results;
+    expect(rows).toEqual([
+      { failure_reason: 'oauth_token_cimd_client_ip', client_id: CLAUDE_CODE_CIMD },
+      { failure_reason: 'oauth_token_ip', client_id: null },
+    ]);
+  });
+});
+
 describe('DPoP：MCP grant 一律核發 Bearer（/mcp 只收 Bearer）', () => {
   const TOKEN_URL = `${ORIGIN}/api/oauth/token`;
 

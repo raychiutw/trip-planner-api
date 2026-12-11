@@ -6,6 +6,12 @@
  * 不開 CORS：Claude 等 MCP client 從伺服器端或原生程式呼叫，不經瀏覽器。
  * 錯誤用 RFC 6749 §5.2 扁平形狀。沒有 password grant。
  *
+ * 每 IP 額度（#115）：已快取（oauth_cimd_clients 未過期）的 CIMD client 計入 `oauth-token:cimd-ip:<sha256(client_id)>:<ip>`
+ * （300／分、鎖 60 秒），不檢查也不計入嚴格的 `oauth-token:ip:<ip>`；其餘（預先註冊的 client、未快取或快取過期的 CIMD 網址、
+ * 格式錯誤的請求）照舊計入嚴格額度（50／分、鎖 5 分鐘）。「已快取」只讀快取列、與 bucket 讀取同一次往返，在任何對外抓取之前判斷；
+ * 未快取的網址會觸發抓取，所以必須留在嚴格額度。冒用已快取的 client_id 只會用掉攻擊者自己 IP 的那一格。
+ * 429 依額度種類記成 security event（rate_limited）。
+ *
  * 順序刻意：per-IP rate limit 最先（便宜地擋掉 PBKDF2 放大攻擊與垃圾請求）→ 解析 → grant／client 檢查 →
  * 確認 client 存在後才計 per-client 配額（未知 client 不寫 DB）→ confidential 驗 secret。
  *
@@ -127,7 +133,7 @@ async function handleToken(c: Ctx, track: <T>(p: Promise<T>) => Promise<T>, defe
     const { DB } = c.env;
     const request = c.req.raw;
 
-    const ipKey = `oauth-token:ip:${clientIp(request)}`;
+    const ip = clientIp(request);
     // body 解析不碰 D1，提前到限流檢查之前，才能把「IP 桶、client、client 桶」三個讀取併成一次往返。
     // 限流檢查的結果仍然最先生效（被鎖的 IP 一律 429，與 body 內容無關）。
     const body = await parseBody(request);
@@ -143,20 +149,38 @@ async function handleToken(c: Ctx, track: <T>(p: Promise<T>) => Promise<T>, defe
 
     const isCimd = !!clientId && isCimdClientId(clientId) && cimdEnabled(c.env);
     const clientKey = gateOk ? await tokenClientBucketKey(clientId!, isCimd, body!) : '';
-    const reads = [bucketSelect(DB, ipKey)];
+    const strictIpKey = `oauth-token:ip:${ip}`;
+    const cimdIpKey = isCimd ? `oauth-token:cimd-ip:${await sha256Base64Url(clientId!)}:${ip}` : '';
+    const reads = [bucketSelect(DB, strictIpKey)];
+    if (isCimd) {
+      reads.push(
+        DB.prepare('SELECT expires_at FROM oauth_cimd_clients WHERE client_id = ?').bind(clientId),
+        bucketSelect(DB, cimdIpKey),
+      );
+    }
     if (gateOk) {
       reads.push(
         DB.prepare('SELECT client_id, client_type, client_secret_hash, status, allowed_scopes FROM client_apps WHERE client_id = ?').bind(clientId),
         bucketSelect(DB, clientKey),
       );
     }
-    const [ipRows, clientRows, clientBucketRows] = (await DB.batch(reads)).map((r) => (r.results ?? []) as never[]);
+    const results = (await DB.batch(reads)).map((r) => (r.results ?? []) as never[]);
+    const strictIpRows = results.shift()!;
+    const [cimdCacheRows, cimdIpRows] = isCimd ? [results.shift()!, results.shift()!] : [[], []];
+    const [clientRows, clientBucketRows] = results;
 
-    const ipCheck = evaluateBucket(ipRows![0], RATE_LIMITS.OAUTH_TOKEN_PER_IP);
+    // 已快取且未過期才算；過期的列會觸發重抓，視同未快取
+    const cimdCached = isCimd && ((cimdCacheRows[0] as { expires_at: number } | undefined)?.expires_at ?? 0) > Date.now();
+    const ipBucket = cimdCached
+      ? { key: cimdIpKey, row: cimdIpRows[0], config: RATE_LIMITS.OAUTH_TOKEN_CIMD_CLIENT_IP, reason: 'oauth_token_cimd_client_ip', clientId: clientId! }
+      : { key: strictIpKey, row: strictIpRows[0], config: RATE_LIMITS.OAUTH_TOKEN_PER_IP, reason: 'oauth_token_ip', clientId: null };
+    const ipCheck = evaluateBucket(ipBucket.row, ipBucket.config);
     if (!ipCheck.ok) {
+      // 嚴格額度不記 client_id：未經驗證的任意字串不寫進稽核
+      defer(() => recordSecurityEvent(c.env, request, { kind: 'rate_limited', reason: ipBucket.reason, clientId: ipBucket.clientId }));
       return buildRateLimitResponse(ipCheck.retryAfter ?? 60, { error: 'rate_limited', error_description: 'Too many token requests from this IP' });
     }
-    track(bumpRateLimit(DB, ipKey, RATE_LIMITS.OAUTH_TOKEN_PER_IP));
+    track(bumpRateLimit(DB, ipBucket.key, ipBucket.config));
 
     if (!body) return oauthError('invalid_request', 'Malformed or oversized request body');
     if (!grantOk) {
@@ -176,6 +200,7 @@ async function handleToken(c: Ctx, track: <T>(p: Promise<T>) => Promise<T>, defe
     if (clientKey) {
       const clientCheck = evaluateBucket(clientBucketRows![0], RATE_LIMITS.OAUTH_TOKEN);
       if (!clientCheck.ok) {
+        defer(() => recordSecurityEvent(c.env, request, { kind: 'rate_limited', reason: 'oauth_token_client', clientId }));
         return buildRateLimitResponse(clientCheck.retryAfter ?? 60, { error: 'rate_limited', error_description: 'Too many token requests for this client' });
       }
       track(bumpRateLimit(DB, clientKey, RATE_LIMITS.OAUTH_TOKEN));

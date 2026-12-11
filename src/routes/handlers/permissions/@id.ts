@@ -14,7 +14,7 @@
 
 import { ensureCanManageTripPerms } from '../permissions';
 import { requireAuth } from '../../../lib/permissions';
-import { logAudit } from '../../../lib/audit';
+import { logAudit, auditActor } from '../../../lib/audit';
 import { AppError } from '../../../errors';
 import { json } from '../../../lib/utils';
 import type { Env, AuthData } from '../../../env';
@@ -66,7 +66,7 @@ export const onRequestDelete: PagesFunction<Env> = async (context) => {
     tableName: 'trip_permissions',
     recordId: record.id,
     action: 'delete',
-    changedBy: auth.email,
+    changedBy: auditActor(auth),
     snapshot: JSON.stringify(record),
     diffJson: JSON.stringify({ role: record.role }),
   });
@@ -107,7 +107,7 @@ export const onRequestPatch: PagesFunction<Env> = async (context) => {
     tableName: 'trip_permissions',
     recordId: record.id,
     action: 'update',
-    changedBy: auth.email,
+    changedBy: auditActor(auth),
     snapshot: JSON.stringify({ ...record, role: newRole }),
     diffJson: JSON.stringify({ role: { from: record.role, to: newRole } }),
   });

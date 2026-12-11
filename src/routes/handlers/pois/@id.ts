@@ -6,7 +6,7 @@
  * 一般 user: 必須帶 tripId，檢查 hasWritePermission + POI 屬於該 trip（requirePoiWrite）
  */
 
-import { logAudit, computeDiff } from '../../../lib/audit';
+import { logAudit, computeDiff, auditActor } from '../../../lib/audit';
 import { requireAuth, hasOpsScope, requirePoiWrite } from '../../../lib/permissions';
 import { AppError } from '../../../errors';
 import { json, parseJsonBody, buildUpdateClause, parseIntParam } from '../../../lib/utils';
@@ -59,7 +59,7 @@ export const onRequestPatch: PagesFunction<Env> = async (context) => {
     tableName: 'pois',
     recordId: poiId,
     action: 'update',
-    changedBy: auth.email,
+    changedBy: auditActor(auth),
     diffJson,
   });
 
@@ -103,7 +103,7 @@ export const onRequestDelete: PagesFunction<Env> = async (context) => {
     tableName: 'pois',
     recordId: poiId,
     action: 'delete',
-    changedBy: auth.email,
+    changedBy: auditActor(auth),
     snapshot: JSON.stringify(oldRow),
   });
 

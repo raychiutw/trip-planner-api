@@ -14,7 +14,7 @@
 
 import { requireScope } from '../../../lib/permissions';
 import { setLockState } from '../../../lib/maps-lock';
-import { logAudit } from '../../../lib/audit';
+import { logAudit, auditActor } from '../../../lib/audit';
 import type { Env } from '../../../env';
 
 export const onRequestPost: PagesFunction<Env> = async (context) => {
@@ -30,7 +30,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     tableName: 'app_settings',
     recordId: null,
     action: 'update',
-    changedBy: auth.email,
+    changedBy: auditActor(auth),
     diffJson: JSON.stringify({
       key: 'google_maps_locked',
       from: 'true',

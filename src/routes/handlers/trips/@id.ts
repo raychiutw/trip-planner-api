@@ -1,4 +1,4 @@
-import { logAudit, computeDiff } from '../../../lib/audit';
+import { logAudit, computeDiff, auditActor } from '../../../lib/audit';
 import { assertNotTripRestricted, hasWritePermission, requireAuth, requireTripReadAccess } from '../../../lib/permissions';
 import { AppError } from '../../../errors';
 import { json, parseJsonBody, buildUpdateClause, getAuth, publicIfAnonymous } from '../../../lib/utils';
@@ -96,7 +96,7 @@ export const onRequestDelete: PagesFunction<Env> = async (context) => {
     tableName: 'trips',
     recordId: null,
     action: 'delete',
-    changedBy: auth.email,
+    changedBy: auditActor(auth),
     snapshot: JSON.stringify(existing),
   });
 
@@ -172,7 +172,7 @@ export const onRequestPut: PagesFunction<Env> = async (context) => {
   const update = buildUpdateClause(body, ALLOWED_FIELDS);
   if (!update && !hasDestinations) throw new AppError('DATA_VALIDATION', '無有效欄位可更新');
 
-  const changedBy = auth.email;
+  const changedBy = auditActor(auth);
   const stmts: D1PreparedStatement[] = [];
 
   if (update) {

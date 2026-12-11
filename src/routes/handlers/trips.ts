@@ -1,4 +1,4 @@
-import { logAudit } from '../../lib/audit';
+import { logAudit, auditActor } from '../../lib/audit';
 import { requireAuth, hasOpsScope, assertNotTripRestricted } from '../../lib/permissions';
 import { AppError } from '../../errors';
 import { generateUniqueTripId } from '../../lib/trip-write';
@@ -173,7 +173,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     tableName: 'trips',
     recordId: null,
     action: 'insert',
-    changedBy: auth.email,
+    changedBy: auditActor(auth),
     diffJson: JSON.stringify(body),
   });
 

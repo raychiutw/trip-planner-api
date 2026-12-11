@@ -1,4 +1,4 @@
-import { logAudit } from '../../../../../lib/audit';
+import { logAudit, auditActor } from '../../../../../lib/audit';
 import { requireAuth, requireTripReadAccess, requireTripWrite } from '../../../../../lib/permissions';
 import { replaceDayEntries, type BatchEntrySpec, type DayReplacementEntry } from '../../../../../lib/entry-write';
 import { AppError } from '../../../../../errors';
@@ -163,7 +163,7 @@ export const onRequestPut: PagesFunction<Env> = async (context) => {
   const auth = requireAuth(context);
 
   const { id, num } = context.params as { id: string; num: string };
-  const changedBy = auth.email;
+  const changedBy = auditActor(auth);
   const db = context.env.DB;
 
   await requireTripWrite(db, auth, id);

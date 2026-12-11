@@ -2,7 +2,7 @@ import { logAudit, auditActor } from '../../lib/audit';
 import { requireAuth, hasOpsScope, assertCanCreateTrip } from '../../lib/permissions';
 import { AppError } from '../../errors';
 import { assertTripCap, generateUniqueTripId } from '../../lib/trip-write';
-import { consumeUserBucket, clientIp, RATE_LIMITS } from '../../lib/rate-limit';
+import { consumeIpAndUserBuckets, RATE_LIMITS } from '../../lib/rate-limit';
 import { json, getAuth, parseJsonBody } from '../../lib/utils';
 import type { Env } from '../../env';
 
@@ -109,10 +109,11 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
 
   // #119：比照 clone — per-IP 預檢＋per-user 限流，再檢查行程數上限（與匯入、clone 同一個 assertTripCap）。
   // 先計入這一次嘗試，第 maxAttempts+1 次起回 429。經 MCP 時 clientIp＝cred:<id>，即 per-credential。
-  const ipLimited = await consumeUserBucket(db, `trip-create:ip:${clientIp(context.request)}`, RATE_LIMITS.TRIP_CREATE_PER_IP);
-  if (ipLimited) return ipLimited;
-  const userLimited = await consumeUserBucket(db, `trip-create:user:${auth.userId}`, RATE_LIMITS.TRIP_CREATE_PER_USER);
-  if (userLimited) return userLimited;
+  // 計數放在 body 驗證之後：驗證只是記憶體內的欄位檢查，打錯欄位的請求不該耗掉額度（匯入則因要讀最多 512KB body 而先計數）。
+  const limited = await consumeIpAndUserBuckets(db, context.request, 'trip-create', auth.userId, {
+    perIp: RATE_LIMITS.TRIP_CREATE_PER_IP, perUser: RATE_LIMITS.TRIP_CREATE_PER_USER,
+  });
+  if (limited) return limited;
   await assertTripCap(db, auth.userId);
 
   // ID 由後端產生並保證未被使用（撞號自動重生，不對呼叫端拋 DATA_CONFLICT ——

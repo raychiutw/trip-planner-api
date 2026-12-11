@@ -158,6 +158,17 @@ describe('鎖定', () => {
     expect(events('rate_limited').map((e) => e.failure_reason)).toContain('login_locked');
     expect(alerts().some((m) => /rate_limited/.test(m))).toBe(true);
   });
+  it('告警節流依原因分格：token endpoint 的 429 先觸發告警，也不會吞掉之後的登入被鎖告警', async () => {
+    for (let i = 0; i < 52; i++) await tokenReq({ grant_type: 'refresh_token', client_id: 'tripline-web', refresh_token: `garbage-${i}` }, { 'CF-Connecting-IP': '6.6.6.6' });
+    expect(alerts().filter((m) => /oauth_token_ip/.test(m))).toHaveLength(1);
+    const login = () => app.request('/api/oauth/login', { method: 'POST', headers: { 'content-type': 'application/json', 'CF-Connecting-IP': '5.5.5.6' }, body: JSON.stringify({ email: 'owner@example.com', password: 'wrong', client_id: 'tripline-web', code_challenge: CHALLENGE, code_challenge_method: 'S256' }) }, env);
+    for (let i = 0; i < 10; i++) await login();
+    expect((await login()).status).toBe(429);
+    expect(alerts().filter((m) => /login_locked/.test(m))).toHaveLength(1);
+    // 同一原因仍然 10 分鐘只發一次
+    for (let i = 0; i < 3; i++) await tokenReq({ grant_type: 'refresh_token', client_id: 'tripline-web', refresh_token: `more-${i}` }, { 'CF-Connecting-IP': '6.6.6.6' });
+    expect(alerts().filter((m) => /oauth_token_ip/.test(m))).toHaveLength(1);
+  });
 });
 
 describe('告警管道本身', () => {

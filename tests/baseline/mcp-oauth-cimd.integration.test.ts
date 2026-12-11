@@ -306,6 +306,29 @@ describe('token endpoint 每 IP 限流（#115）：已快取的 CIMD client 走�
     expect((await tokenRequest({ grant_type: 'refresh_token', refresh_token: t.refresh_token }, { 'CF-Connecting-IP': ip })).status).toBe(200);
   });
 
+  it('攻擊者自架多份 CIMD 文件：同一 IP 合計所有已快取 CIMD client 超過 1000 次／分 → 鎖 60 秒、記 security event，其他 IP 不受影響', async () => {
+    await db.prepare("DELETE FROM auth_audit_log WHERE event_type = 'rate_limited'").run();
+    const docs = [1, 2, 3, 4].map((n) => `https://attacker.example/cimd-${n}`);
+    for (const [n, url] of docs.entries()) {
+      cimdDocs.set(url, { body: { ...CLAUDE_CODE_DOC, client_id: url }, headers: { 'cache-control': 'public, max-age=300' } });
+      // 從別的 IP 先送一次，讓授權伺服器抓取並快取文件
+      expect((await garbageRefresh(0, `192.0.2.${n + 1}`, url)).status).toBe(400);
+    }
+    const t = await tokensFor();
+    const attacker = '198.51.100.90';
+    // 每個 client 各 250 次，都在 (client_id, IP) 的 300 次以內；合計第 1001 次計數時上鎖，第 1002 次起 429
+    for (let i = 0; i < 1001; i++) expect((await garbageRefresh(i, attacker, docs[i % 4])).status).toBe(400);
+    const blocked = await garbageRefresh(9999, attacker, docs[0]);
+    expect(blocked.status).toBe(429);
+    expect(Number(blocked.headers.get('retry-after'))).toBeGreaterThan(0);
+    expect(Number(blocked.headers.get('retry-after'))).toBeLessThanOrEqual(60);
+    // 合計額度鎖住的是整個 IP 的已快取 CIMD 流量（含 claude.ai）；其他 IP 照常
+    expect((await tokenRequest({ grant_type: 'refresh_token', refresh_token: t.refresh_token }, { 'CF-Connecting-IP': attacker })).status).toBe(429);
+    expect((await tokenRequest({ grant_type: 'refresh_token', refresh_token: t.refresh_token }, { 'CF-Connecting-IP': '203.0.113.52' })).status).toBe(200);
+    const rows = (await db.prepare("SELECT failure_reason FROM auth_audit_log WHERE event_type = 'rate_limited' AND outcome = 'failure'").all<{ failure_reason: string }>()).results;
+    expect(rows.map((r) => r.failure_reason)).toContain('oauth_token_cimd_ip_total');
+  }, 60_000);
+
   it('token endpoint 的 429 依額度種類記成 security event（rate_limited）', async () => {
     await db.prepare("DELETE FROM auth_audit_log WHERE event_type = 'rate_limited'").run();
     await tokensFor();

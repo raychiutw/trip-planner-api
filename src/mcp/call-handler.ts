@@ -12,7 +12,8 @@
  * - **全域 onError**：handler 丟出的 AppError 在這裡轉成同形狀的錯誤回應；權限拒絕同樣寫 security event。
  *   非預期例外只進 log，對外回 SYS_INTERNAL（不把內部訊息交給第三方）。
  * - **waitUntil**：轉給 `/mcp` 請求的 executionCtx（觸發 agent、寫快取等背景工作不會被丟掉）。
- * - **以 IP 為單位的限流**（例如 poi-search 的 `poi-search:ip:<IP>`）：第三方從共用 IP 來（ADR-0014），
+ * - **以 IP 為單位的限流**（例如 poi-search 的 `poi-search:ip:<IP>`、新建行程的 `trip-create:ip:<IP>`、
+ *   匯入的 `trip-import:ip:<IP>`）：第三方從共用 IP 來（ADR-0014），
  *   內部請求的 `CF-Connecting-IP` 改帶 `cred:<credentialId>`，讓這類 bucket 變成以憑證為單位。
  */
 import { AppError, errorResponse } from '../errors';

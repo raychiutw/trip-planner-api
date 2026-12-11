@@ -10,7 +10,9 @@
  * （300／分、鎖 60 秒），不檢查也不計入嚴格的 `oauth-token:ip:<ip>`；其餘（預先註冊的 client、未快取或快取過期的 CIMD 網址、
  * 格式錯誤的請求）照舊計入嚴格額度（50／分、鎖 5 分鐘）。「已快取」只讀快取列、與 bucket 讀取同一次往返，在任何對外抓取之前判斷；
  * 未快取的網址會觸發抓取，所以必須留在嚴格額度。冒用已快取的 client_id 只會用掉攻擊者自己 IP 的那一格。
- * 429 依額度種類記成 security event（rate_limited）。
+ * 已快取的 CIMD client 另計「每 IP 合計」`oauth-token:cimd-ip-total:<ip>`（1000／分、鎖 60 秒）：攻擊者自架多份 CIMD 文件、
+ * 先讓它們進快取，就能把寬鬆額度乘上文件數；合計上限把這個放大封頂。兩格都要通過才放行，也都在同一次 batch 讀取。
+ * 429 依額度種類記成 security event（rate_limited，reason：oauth_token_ip／oauth_token_cimd_client_ip／oauth_token_cimd_ip_total）。
  *
  * 順序刻意：per-IP rate limit 最先（便宜地擋掉 PBKDF2 放大攻擊與垃圾請求）→ 解析 → grant／client 檢查 →
  * 確認 client 存在後才計 per-client 配額（未知 client 不寫 DB）→ confidential 驗 secret。
@@ -151,11 +153,13 @@ async function handleToken(c: Ctx, track: <T>(p: Promise<T>) => Promise<T>, defe
     const clientKey = gateOk ? await tokenClientBucketKey(clientId!, isCimd, body!) : '';
     const strictIpKey = `oauth-token:ip:${ip}`;
     const cimdIpKey = isCimd ? `oauth-token:cimd-ip:${await sha256Base64Url(clientId!)}:${ip}` : '';
+    const cimdIpTotalKey = `oauth-token:cimd-ip-total:${ip}`;
     const reads = [bucketSelect(DB, strictIpKey)];
     if (isCimd) {
       reads.push(
         DB.prepare('SELECT expires_at FROM oauth_cimd_clients WHERE client_id = ?').bind(clientId),
         bucketSelect(DB, cimdIpKey),
+        bucketSelect(DB, cimdIpTotalKey),
       );
     }
     if (gateOk) {
@@ -166,21 +170,27 @@ async function handleToken(c: Ctx, track: <T>(p: Promise<T>) => Promise<T>, defe
     }
     const results = (await DB.batch(reads)).map((r) => (r.results ?? []) as never[]);
     const strictIpRows = results.shift()!;
-    const [cimdCacheRows, cimdIpRows] = isCimd ? [results.shift()!, results.shift()!] : [[], []];
+    const [cimdCacheRows, cimdIpRows, cimdIpTotalRows] = isCimd ? [results.shift()!, results.shift()!, results.shift()!] : [[], [], []];
     const [clientRows, clientBucketRows] = results;
 
     // 已快取且未過期才算；過期的列會觸發重抓，視同未快取
     const cimdCached = isCimd && ((cimdCacheRows[0] as { expires_at: number } | undefined)?.expires_at ?? 0) > Date.now();
-    const ipBucket = cimdCached
-      ? { key: cimdIpKey, row: cimdIpRows[0], config: RATE_LIMITS.OAUTH_TOKEN_CIMD_CLIENT_IP, reason: 'oauth_token_cimd_client_ip', clientId: clientId! }
-      : { key: strictIpKey, row: strictIpRows[0], config: RATE_LIMITS.OAUTH_TOKEN_PER_IP, reason: 'oauth_token_ip', clientId: null };
-    const ipCheck = evaluateBucket(ipBucket.row, ipBucket.config);
-    if (!ipCheck.ok) {
-      // 嚴格額度不記 client_id：未經驗證的任意字串不寫進稽核
-      defer(() => recordSecurityEvent(c.env, request, { kind: 'rate_limited', reason: ipBucket.reason, clientId: ipBucket.clientId }));
-      return buildRateLimitResponse(ipCheck.retryAfter ?? 60, { error: 'rate_limited', error_description: 'Too many token requests from this IP' });
+    // 嚴格額度不記 client_id：未經驗證的任意字串不寫進稽核；已快取的 CIMD client_id 是抓取驗證過的網址，可以記
+    const ipBuckets = cimdCached
+      ? [
+          { key: cimdIpKey, row: cimdIpRows[0], config: RATE_LIMITS.OAUTH_TOKEN_CIMD_CLIENT_IP, reason: 'oauth_token_cimd_client_ip', clientId: clientId! },
+          { key: cimdIpTotalKey, row: cimdIpTotalRows[0], config: RATE_LIMITS.OAUTH_TOKEN_CIMD_IP_TOTAL, reason: 'oauth_token_cimd_ip_total', clientId: clientId! },
+        ]
+      : [{ key: strictIpKey, row: strictIpRows[0], config: RATE_LIMITS.OAUTH_TOKEN_PER_IP, reason: 'oauth_token_ip', clientId: null }];
+    for (const b of ipBuckets) {
+      const check = evaluateBucket(b.row, b.config);
+      if (!check.ok) {
+        defer(() => recordSecurityEvent(c.env, request, { kind: 'rate_limited', reason: b.reason, clientId: b.clientId }));
+        return buildRateLimitResponse(check.retryAfter ?? 60, { error: 'rate_limited', error_description: 'Too many token requests from this IP' });
+      }
     }
-    track(bumpRateLimit(DB, ipBucket.key, ipBucket.config));
+    // 全部通過才計數：被擋的請求不消耗任何一格
+    for (const b of ipBuckets) track(bumpRateLimit(DB, b.key, b.config));
 
     if (!body) return oauthError('invalid_request', 'Malformed or oversized request body');
     if (!grantOk) {

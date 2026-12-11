@@ -20,11 +20,13 @@
  */
 import { requireAccountUser } from '../../../lib/account-user';
 import { D1Adapter } from '../../../lib/oauth-d1-adapter';
+import { REFRESH_TOKEN_TTL_SEC, USER_ACCESS_TOKEN_TTL_SEC } from '../../../lib/token-lifecycle';
 import { rawJson } from '../../../lib/utils';
 import type { Env } from '../../../env';
 
-const ACCESS_TTL_MS = 60 * 60 * 1000;
-const REFRESH_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+// 回推簽發時間用的有效期：與 token-lifecycle 簽發時同一來源，避免兩邊漂移。
+const ACCESS_TTL_MS = USER_ACCESS_TOKEN_TTL_SEC * 1000;
+const REFRESH_TTL_MS = REFRESH_TOKEN_TTL_SEC * 1000;
 // UI 顯示上限；撤銷其他連線是 server 端全量處理，不受此限。
 const SESSIONS_LIST_LIMIT = 100;
 

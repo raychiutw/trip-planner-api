@@ -12,6 +12,7 @@ import { mockEnv } from './helpers';
 import { createApi, type Api } from './http';
 import { sessionFor } from './account-session-helper';
 import { D1Adapter } from '../../src/lib/oauth-d1-adapter';
+import { REFRESH_TOKEN_TTL_SEC, USER_ACCESS_TOKEN_TTL_SEC } from '../../src/lib/token-lifecycle';
 
 // 共用 D1：專用 id／email，結束時清掉自己的資料
 const U1 = 'sess-user-1';
@@ -89,6 +90,22 @@ describe('GET /api/account/sessions', () => {
     const json = (await res.json()) as { sessions: SessionJson[] };
     expect(json.sessions.map((s) => s.sid)).toEqual([me.grantId]);
     await db.prepare(`DELETE FROM oauth_models WHERE id IN ('sess-expired','sess-svc')`).run();
+  });
+
+  it('created_at 依實際簽發有效期推算：剛簽發的 access／refresh token 都顯示為「剛剛」', async () => {
+    const me = await sessionFor(db, EMAIL1, U1);
+    const payload = (grantId: string) => ({ client_id: 'tripline-web', user_id: U1, scopes: [], grantId });
+    // 只剩 access token 的 grant（例如 refresh 已被輪替消耗）／只剩 refresh token 的 grant（access 已過期）
+    await new D1Adapter(db, 'AccessToken').upsert('sess-access-only', payload('g-access-only'), USER_ACCESS_TOKEN_TTL_SEC);
+    await new D1Adapter(db, 'RefreshToken').upsert('sess-refresh-only', payload('g-refresh-only'), REFRESH_TOKEN_TTL_SEC);
+
+    const res = await api.get('/api/account/sessions', { bearer: me.bearer });
+    const json = (await res.json()) as { sessions: SessionJson[] };
+    for (const sid of ['g-access-only', 'g-refresh-only']) {
+      const s = json.sessions.find((x) => x.sid === sid)!;
+      expect(Math.abs(Date.now() - Date.parse(s.created_at))).toBeLessThan(60_000);
+    }
+    await db.prepare(`DELETE FROM oauth_models WHERE id IN ('sess-access-only','sess-refresh-only')`).run();
   });
 
   it('service token（無使用者）→ 401；受限 token → 403', async () => {

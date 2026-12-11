@@ -234,4 +234,5 @@ export interface DelegatedCredential {
   /** 憑證本身的 id（存取權杖表的列 id，或 OAuth grant id），供稽核與限流。 */
   credentialId: string;
   tripRange: TripRange;
+  name?: string;
 }

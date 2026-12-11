@@ -11,7 +11,7 @@ import { onRequestPut as archivePut, onRequestDelete as archiveDelete } from '..
 import { onRequestGet as auditGet } from '../handlers/trips/@id/audit';
 import { onRequestPost as rollbackPost } from '../handlers/trips/@id/audit/@aid/rollback';
 import { onRequestPost as importPost } from '../handlers/trips/import';
-import { onRequestGet as healthCheckGet, onRequestPost as healthCheckPost } from '../handlers/trips/@id/health-check';
+import { onRequestGet as healthCheckGet, onRequestPost as healthCheckPost, onRequestPut as healthCheckPut } from '../handlers/trips/@id/health-check';
 import { onRequestGet as tripAiAuthorizationGet } from '../handlers/trips/@id/ai-authorization';
 import { onRequestGet as healthGet } from '../handlers/trips/@id/health';
 import { onRequestPost as recomputePost } from '../handlers/trips/@id/recompute-travel';
@@ -160,6 +160,15 @@ export function registerTripsCoreRoutes(app: OpenAPIHono<AppEnv>): void {
       401: E.unauthorized,
       403: AiConsentGated403,
       422: { description: '行程沒有任何景點（TRIP_EMPTY）', schema: ApiError },
+    } },
+  });
+  legacyRoute(app, {
+    method: 'put', path: '/api/trips/:id/health-check', auth: 'required', handler: healthCheckPut, summary: '寫入行程健檢報告',
+    docs: { body: S.Trips_HealthReportSave, responses: {
+      200: { description: '已取代為最新的健檢報告（status=completed）；委派憑證寫入時帶來源 Bot 名稱', schema: S.Trips_HealthCheckTriggerResult },
+      400: { description: 'findings 格式不正確（DATA_VALIDATION），整份不寫入', schema: ApiError },
+      401: E.unauthorized,
+      403: { description: '沒有此行程的寫入權限、委派憑證缺 trips:write 或行程不在行程範圍內', schema: ApiError },
     } },
   });
   legacyRoute(app, {

@@ -197,6 +197,7 @@ export async function revokeAllAccessTokens(db: D1Database, userId: string, now 
 
 interface ResolveRow {
   id: string;
+  name: string;
   user_id: string;
   scopes: string;
   trip_range: string;
@@ -219,7 +220,7 @@ export async function resolveAccessToken(db: D1Database, token: string, now = Da
   if (!isWellFormedAccessToken(token)) return null;
   const row = await db
     .prepare(
-      `SELECT t.id, t.user_id, t.scopes, t.trip_range, t.expires_at, t.last_used_at, t.revoked_at, t.created_at,
+      `SELECT t.id, t.name, t.user_id, t.scopes, t.trip_range, t.expires_at, t.last_used_at, t.revoked_at, t.created_at,
               u.email AS u_email, u.status AS u_status
          FROM access_tokens t
          LEFT JOIN users u ON u.id = t.user_id
@@ -245,6 +246,6 @@ export async function resolveAccessToken(db: D1Database, token: string, now = Da
     clientId: accessTokenClientId(row.id),
     isFirstPartyClient: false,
     clientFirstParty: null,
-    delegated: { kind: 'access_token', credentialId: row.id, tripRange: parseTripRange(row.trip_range) },
+    delegated: { kind: 'access_token', credentialId: row.id, tripRange: parseTripRange(row.trip_range), name: row.name },
   };
 }

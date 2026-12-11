@@ -3,6 +3,7 @@ import { AppError } from '../errors';
 import { findOrCreatePoi, type FindOrCreatePoiData } from './poi';
 import { createEntriesBatch, type BatchEntrySpec, type EntryPoiFields } from './entry-write';
 import { reqId, rollbackTrip, runChunked } from './trip-write';
+import { logAudit } from './audit';
 
 type Poi = { data: FindOrCreatePoiData; fields: EntryPoiFields };
 type Entry = Omit<BatchEntrySpec, 'dayId' | 'pois'> & { key: number; pois: Poi[] };
@@ -93,4 +94,9 @@ export async function createTripFromPlan(db: D1Database, plan: NewTripPlan): Pro
     console.error('[trip creation] failed and compensated', { tripId, stage, error });
     throw new AppError('SYS_DB_ERROR', plan.failureDetail);
   }
+  // 行程本身的建立事件（與 POST /api/trips 一致）；行程項目各自已在 createEntriesBatch 記過。
+  await logAudit(db, {
+    tripId, tableName: 'trips', recordId: null, action: 'insert',
+    changedBy: plan.audit.changedBy, diffJson: JSON.stringify(plan.audit.diff),
+  });
 }

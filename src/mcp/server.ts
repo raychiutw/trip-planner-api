@@ -6,6 +6,7 @@
  * 工具入口另外先檢查存取範圍：有些 handler 本身是公開端點（poi-search），不會自己檢查。
  *
  * 範圍：讀取（trips:read）、寫入（trips:write）（#109）；刪除（trips:delete）、管理（trips:manage）、收藏（favorites:*）（#110）。
+ * 建立行程（新建、匯入、從分享連結複製）與封存行程歸 trips:write（#118）；建立類只接受行程範圍為「全部行程」的憑證（assertCanCreateTrip）。
  * 帳號層級操作（改密碼、刪帳號、管理憑證、個人資料、通知、AI 同意）不提供任何工具。
  * 擁有者層級 handler 以 assertDelegatedScopeAllowed 依存取範圍放行委派憑證，成員角色（僅擁有者等）仍由 handler 判斷。
  */
@@ -26,7 +27,11 @@ import { onRequestGet as poiSearchGet } from '../routes/handlers/poi-search';
 import { onRequestPatch as poisPatch } from '../routes/handlers/pois/@id';
 import { onRequestPost as poisEnrichPost } from '../routes/handlers/pois/@id/enrich';
 import { onRequestGet as requestsGet, onRequestPost as requestsPost } from '../routes/handlers/requests';
+import { onRequestPost as shareClonePost } from '../routes/handlers/share/@token/clone';
+import { onRequestPost as tripsPost } from '../routes/handlers/trips';
+import { onRequestPost as tripsImportPost } from '../routes/handlers/trips/import';
 import { onRequestDelete as tripDelete, onRequestGet as tripGet } from '../routes/handlers/trips/@id';
+import { onRequestDelete as archiveDelete, onRequestPut as archivePut } from '../routes/handlers/trips/@id/archive';
 import { onRequestGet as daysGet } from '../routes/handlers/trips/@id/days';
 import { onRequestGet as daysNumGet } from '../routes/handlers/trips/@id/days/@num';
 import { onRequestPost as daysNumEntriesPost } from '../routes/handlers/trips/@id/days/@num/entries';
@@ -313,6 +318,61 @@ export const TOOLS = [
     call: (a) => ({ method: 'POST', path: `/api/trips/${seg(a.tripId)}/notes/${a.type}/generate`, params: { id: a.tripId, type: a.type } }),
   }),
 
+  // ── 建立與封存行程（trips:write）── 建立類只接受行程範圍為「全部行程」的憑證（新行程不在指定行程範圍內）
+  defineTool({
+    name: 'createTrip', title: '建立行程', scope: 'trips:write',
+    description: '建立新的空白行程（依起訖日期建立每一天），你是擁有者；回傳的 tripId 給其他工具使用。需要 trips:write，且存取權杖的行程範圍必須是「全部行程」。',
+    input: z.object({
+      name: z.string().min(1).max(200),
+      startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).describe('YYYY-MM-DD'),
+      endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).describe('YYYY-MM-DD（最多 30 天）'),
+      title: z.string().max(200).optional(),
+      description: z.string().max(2000).optional(),
+      countries: z.string().max(100).optional().describe('國家代碼，預設 JP'),
+      lang: z.enum(['zh-TW', 'en', 'ja']).optional(),
+      destinations: z.array(z.object({
+        name: z.string().min(1).max(200),
+        lat: z.number().min(-90).max(90).optional(),
+        lng: z.number().min(-180).max(180).optional(),
+        day_quota: z.number().int().min(0).max(30).optional(),
+        sub_areas: z.array(z.string().max(100)).max(30).optional(),
+      })).max(30).optional(),
+    }),
+    handler: h(tripsPost),
+    call: (a) => ({ method: 'POST', path: '/api/trips', body: a }),
+  }),
+
+  defineTool({
+    name: 'importTrip', title: '匯入行程', scope: 'trips:write',
+    description: '以 Tripline 匯出的行程 JSON（schemaVersion、meta、days、segments、notes）建立新行程，你是擁有者（上限 512KB）。需要 trips:write，且存取權杖的行程範圍必須是「全部行程」。',
+    input: z.object({ data: z.record(z.string(), z.unknown()).describe('匯出檔的完整 JSON 物件') }),
+    handler: h(tripsImportPost),
+    call: (a) => ({ method: 'POST', path: '/api/trips/import', body: a.data }),
+  }),
+
+  defineTool({
+    name: 'cloneSharedTrip', title: '從分享連結複製行程', scope: 'trips:write',
+    description: '把別人分享的行程（分享連結 /s/<token> 的 token）複製成你自己的新行程（只複製分享頁公開的內容）。需要 trips:write，且存取權杖的行程範圍必須是「全部行程」。',
+    input: z.object({ shareToken: z.string().min(1).max(200).describe('分享連結 /s/<token> 的 token') }),
+    handler: h(shareClonePost),
+    call: (a) => ({ method: 'POST', path: `/api/share/${seg(a.shareToken)}/clone`, params: { token: a.shareToken } }),
+  }),
+
+  defineTool({
+    name: 'archiveTrip', title: '封存行程', scope: 'trips:write',
+    description: '封存行程（只改變行程列表的分類，成員與分享連結不受影響，可用 unarchiveTrip 取消）。需要 trips:write，且只有行程擁有者能用。',
+    input: z.object({ tripId }),
+    handler: h(archivePut),
+    call: (a) => ({ method: 'PUT', path: `/api/trips/${seg(a.tripId)}/archive`, params: { id: a.tripId } }),
+  }),
+  defineTool({
+    name: 'unarchiveTrip', title: '取消封存行程', scope: 'trips:write',
+    description: '取消封存行程。需要 trips:write，且只有行程擁有者能用。',
+    input: z.object({ tripId }),
+    handler: h(archiveDelete),
+    call: (a) => ({ method: 'DELETE', path: `/api/trips/${seg(a.tripId)}/archive`, params: { id: a.tripId } }),
+  }),
+
   // ── 刪除（trips:delete）──
   defineTool({
     name: 'deleteEntry', title: '刪除行程項目', scope: 'trips:delete', destructive: true,
@@ -458,6 +518,8 @@ async function errorFrom(res: Response): Promise<ToolResult> {
     if (typeof body.error === 'object' && body.error) {
       code = body.error.code ?? code;
       message = [body.error.message, body.error.detail].filter(Boolean).join('：');
+    } else if (typeof body.error === 'string' && /^[A-Z_]{1,40}$/.test(body.error)) {
+      code = body.error; // 部分 handler 回 `{ error: 'NOT_FOUND' }`（例如 share clone）
     }
   } catch { /* 非 JSON：只回狀態碼 */ }
   const retryAfter = res.headers.get('Retry-After');

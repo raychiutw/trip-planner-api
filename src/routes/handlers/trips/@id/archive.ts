@@ -1,15 +1,17 @@
 /** Owner-only, trip-wide archive state. Archive changes list classification, not access. */
-import { assertNotTripRestricted, hasTripScope, requireAuth, TRIP_WRITE_SCOPE } from '../../../../lib/permissions';
+import { assertDelegatedScopeAllowed, hasTripScope, requireAuth, TRIP_WRITE_SCOPE } from '../../../../lib/permissions';
+import { auditActor, logAudit } from '../../../../lib/audit';
 import { AppError } from '../../../../errors';
 import { json } from '../../../../lib/utils';
 import type { Env } from '../../../../env';
 
 async function setArchived(context: Parameters<PagesFunction<Env>>[0], archived: boolean) {
   const auth = requireAuth(context);
-  assertNotTripRestricted(auth);
+  const { id } = context.params as { id: string };
+  // 受限 token 一律拒絕（行為不變）；委派憑證要 trips:write 且行程在範圍內（#118），擁有者檢查照舊在下面。
+  assertDelegatedScopeAllowed(auth, TRIP_WRITE_SCOPE, id);
   if (!auth.userId || !hasTripScope(auth, TRIP_WRITE_SCOPE)) throw new AppError('PERM_DENIED');
 
-  const { id } = context.params as { id: string };
   const owner = await context.env.DB.prepare('SELECT owner_user_id FROM trips WHERE id = ?')
     .bind(id).first<{ owner_user_id: string }>();
   if (!owner) throw new AppError('DATA_NOT_FOUND');
@@ -21,6 +23,10 @@ async function setArchived(context: Parameters<PagesFunction<Env>>[0], archived:
       : 'UPDATE trips SET archived_at = NULL WHERE id = ? AND owner_user_id = ? RETURNING archived_at AS archivedAt',
   ).bind(id, auth.userId).first<{ archivedAt: string | null }>();
   if (!row) throw new AppError('DATA_NOT_FOUND');
+  await logAudit(context.env.DB, {
+    tripId: id, tableName: 'trips', recordId: null, action: 'update',
+    changedBy: auditActor(auth) || auth.userId, diffJson: JSON.stringify({ archivedAt: row.archivedAt }),
+  });
   return json(row);
 }
 

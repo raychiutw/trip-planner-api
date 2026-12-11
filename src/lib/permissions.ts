@@ -59,6 +59,21 @@ export function assertDelegatedScopeAllowed(auth: AuthData, delegatedScope: Acce
 }
 
 /**
+ * 建立新行程（新建、匯入、從分享連結複製）的守衛（#118）。
+ *
+ * - 自家受限 token（`restrictTrip`）：一律拒絕（行為不變）。
+ * - 委派憑證：要 `trips:write`，且行程範圍必須是「全部行程」——新行程不在「指定行程」範圍內，
+ *   建立後這張憑證就再也碰不到它，所以直接拒絕並說明原因。
+ * - 其他憑證：放行（no-op），與原本的 assertNotTripRestricted 相同。
+ */
+export function assertCanCreateTrip(auth: AuthData): void {
+  assertDelegatedScopeAllowed(auth, TRIP_WRITE_SCOPE);
+  if (auth.delegated !== undefined && auth.delegated.tripRange?.kind !== 'all') {
+    throw new AppError('PERM_DENIED', '行程範圍為「指定行程」的憑證不能建立行程（新行程不在範圍內，建立後無法存取）；請改用行程範圍為「全部行程」的憑證');
+  }
+}
+
+/**
  * Service-token ops-scope check（移除全域 admin）。
  *
  * 「系統維運 / 跨-trip」端點的授權依據：只有 service token（client_credentials，

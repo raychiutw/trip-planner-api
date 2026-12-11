@@ -126,7 +126,7 @@ it('複製可見內容並保留來源；新行程的 owner、POI 欄位、住宿
     .toEqual({ name: '住宿', booking_no: 'BOOK-1' });
   expect(await db.prepare('SELECT kind, title FROM trip_reservations WHERE trip_id = ?').bind(tripId).first())
     .toEqual({ kind: 'restaurant', title: '晚餐' });
-  const audit = await db.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE trip_id = ? AND action = 'insert'").bind(tripId).first<{ n: number }>();
+  const audit = await db.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE trip_id = ? AND table_name = 'trip_entries' AND action = 'insert'").bind(tripId).first<{ n: number }>();
   expect(audit?.n).toBe(2);
   expect(await db.prepare('SELECT id FROM trips WHERE id = ?').bind(sourceId).first()).not.toBeNull();
 });
@@ -183,7 +183,7 @@ it('60 筆 entry 已分批提交後 segment 失敗會清理，重新複製仍完
     (SELECT COUNT(*) FROM trip_days WHERE trip_id = ?) AS days,
     (SELECT COUNT(*) FROM trip_entries e JOIN trip_days d ON d.id = e.day_id WHERE d.trip_id = ?) AS entries,
     (SELECT COUNT(*) FROM trip_segments WHERE trip_id = ?) AS segments,
-    (SELECT COUNT(*) FROM audit_log WHERE trip_id = ?) AS audits`)
+    (SELECT COUNT(*) FROM audit_log WHERE trip_id = ? AND table_name = 'trip_entries') AS audits`)
     .bind(tripId, tripId, tripId, tripId).first();
   expect(totals).toEqual({ days: 2, entries: 60, segments: 1, audits: 60 });
 });

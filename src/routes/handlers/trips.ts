@@ -1,5 +1,5 @@
 import { logAudit, auditActor } from '../../lib/audit';
-import { requireAuth, hasOpsScope, assertNotTripRestricted } from '../../lib/permissions';
+import { requireAuth, hasOpsScope, assertCanCreateTrip } from '../../lib/permissions';
 import { AppError } from '../../errors';
 import { generateUniqueTripId } from '../../lib/trip-write';
 import { json, getAuth, parseJsonBody } from '../../lib/utils';
@@ -43,7 +43,8 @@ function nullableNum(val: unknown): number | null {
 export const onRequestPost: PagesFunction<Env> = async (context) => {
   const auth = requireAuth(context);
   // v2.55.56: 受限 token 只做單一 trip 的內容編輯 — 不可建立新 trip。
-  assertNotTripRestricted(auth);
+  // 委派憑證要 trips:write＋全部行程範圍（#118）。
+  assertCanCreateTrip(auth);
 
   const body = await parseJsonBody<Record<string, unknown>>(context.request);
 

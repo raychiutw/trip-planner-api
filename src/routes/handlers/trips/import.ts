@@ -15,7 +15,7 @@
  */
 import { auditActor } from '../../../lib/audit';
 import type { Env } from '../../../env';
-import { requireAuth, assertNotTripRestricted } from '../../../lib/permissions';
+import { requireAuth, assertCanCreateTrip } from '../../../lib/permissions';
 import { json } from '../../../lib/utils';
 import { AppError } from '../../../errors';
 import { parseAndValidateImport, MAX_IMPORT_BYTES, type NImportNotes } from '../../../lib/trip-import';
@@ -27,7 +27,8 @@ type Stmt = D1PreparedStatement;
 export const onRequestPost: PagesFunction<Env> = async (context) => {
   const auth = requireAuth(context);
   // v2.55.56: 受限 token 只做單一 trip 內容編輯 — 不可匯入（建立新 trip）。
-  assertNotTripRestricted(auth);
+  // 委派憑證要 trips:write＋全部行程範圍（#118）。
+  assertCanCreateTrip(auth);
   if (!auth.userId) throw new AppError('AUTH_REQUIRED', '需 V2 OAuth 登入才能匯入行程');
 
   // Enforce the REAL body size (Content-Length is attacker-controllable / may be

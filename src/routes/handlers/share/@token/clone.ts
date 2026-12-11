@@ -9,7 +9,7 @@
  * limit + trips cap precede the shared new-trip creation and compensation flow.
  */
 import { auditActor } from '../../../../lib/audit';
-import { requireAuth, assertNotTripRestricted } from '../../../../lib/permissions';
+import { requireAuth, assertCanCreateTrip } from '../../../../lib/permissions';
 import { json } from '../../../../lib/utils';
 import { AppError } from '../../../../errors';
 import { resolveActiveShare, parseVisibleSections, type ShareSection } from '../../../../lib/share';
@@ -44,7 +44,8 @@ function notFound(): Response {
 export const onRequestPost: PagesFunction<Env> = async (context) => {
   const auth = requireAuth(context);
   // v2.55.56: 受限 token 只做單一 trip 內容編輯 — 不可 clone（建立新 trip）。
-  assertNotTripRestricted(auth);
+  // 委派憑證要 trips:write＋全部行程範圍（#118）。
+  assertCanCreateTrip(auth);
   if (!auth.userId) throw new AppError('AUTH_REQUIRED', '需登入才能複製行程');
   const { token } = context.params as { token: string };
   const db = context.env.DB;

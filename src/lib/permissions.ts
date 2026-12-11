@@ -68,7 +68,7 @@ export function assertDelegatedScopeAllowed(auth: AuthData, delegatedScope: Acce
  */
 export function assertCanCreateTrip(auth: AuthData): void {
   assertDelegatedScopeAllowed(auth, TRIP_WRITE_SCOPE);
-  if (auth.delegated !== undefined && auth.delegated.tripRange?.kind !== 'all') {
+  if (auth.delegated !== undefined && auth.delegated.tripRange.kind !== 'all') {
     throw new AppError('PERM_DENIED', '行程範圍為「指定行程」的憑證不能建立行程（新行程不在範圍內，建立後無法存取）；請改用行程範圍為「全部行程」的憑證');
   }
 }

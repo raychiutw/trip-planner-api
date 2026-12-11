@@ -41,7 +41,7 @@ export const Signup_ResetPasswordBody = z.object({
 
 /* ───────── 分享 ───────── */
 
-/** 分享端點（公開檢視／clone）的錯誤是扁平字串：NOT_FOUND 或 RATE_LIMIT。 */
+/** 公開分享檢視（GET /api/share/:token）的錯誤是扁平字串：NOT_FOUND 或 RATE_LIMIT（clone 已改回標準 ApiError）。 */
 export const Signup_ShareFlatError = z.object({ error: z.enum(['NOT_FOUND', 'RATE_LIMIT']) }).openapi('Signup_ShareFlatError');
 
 const ShareRow = z.record(z.string(), z.unknown());

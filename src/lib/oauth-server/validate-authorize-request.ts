@@ -14,6 +14,7 @@
  *   - PKCE optional for confidential clients (V2-P6 enforce always)
  */
 import { cimdClientAppRow, isCimdClientId, isLoopbackHost, loadCimdClient } from './cimd';
+import { MCP_DEFAULT_SCOPES } from './mcp-consent';
 
 export interface ClientAppRow {
   client_id: string;
@@ -63,15 +64,9 @@ export interface ValidatedRequest {
   prompt: string | null;
   /** 綁定的 resource（token 的 audience）；只有 CIMD client 會有，等於公開 MCP 的 canonical resource。 */
   resource: string | null;
-  /** client 原本申請的範圍（CIMD client 核發的範圍可能較窄，見 MCP_GRANTED_SCOPES）。 */
+  /** client 原本申請的範圍（CIMD client 核發的範圍可能較窄，見 mcp-consent.ts 的 MCP_DEFAULT_SCOPES）。 */
   requestedScopes: string[];
 }
-
-/**
- * CIMD client 授權請求的預設核發範圍：沒帶 scope 時當作申請的範圍；approve 沒帶勾選（舊版 web）時核發的範圍。
- * 使用者在同意頁勾選的範圍見 mcp-consent.ts（#116）。
- */
-export const MCP_GRANTED_SCOPES: readonly string[] = ['trips:read'];
 
 /** 回呼網址比對：預先註冊的 client 精確比對；CIMD client 的 loopback（localhost／127.0.0.1／[::1]）忽略 port（RFC 8252 §7.3、OAuth 2.1 §8.4.2）。 */
 function redirectUriAllowed(registered: string[], requested: string, loopbackAnyPort: boolean): boolean {
@@ -170,7 +165,7 @@ export function validateAuthorizeRequest(
   const allowedScopes = safeParseArray(client.allowed_scopes);
   const requestedScopes = (req.scope ?? '').split(/\s+/).filter(Boolean);
   // CIMD client 沒帶 scope 時用公開 MCP 的基本範圍（RFC 6749 §3.3：AS 可用預設值）
-  if (requestedScopes.length === 0 && isCimd) requestedScopes.push(...MCP_GRANTED_SCOPES);
+  if (requestedScopes.length === 0 && isCimd) requestedScopes.push(...MCP_DEFAULT_SCOPES);
   if (requestedScopes.length === 0) {
     return {
       code: 'invalid_scope',
@@ -230,7 +225,7 @@ export function validateAuthorizeRequest(
   return {
     client,
     redirectUri: req.redirect_uri,
-    scopes: isCimd ? [...MCP_GRANTED_SCOPES] : requestedScopes,
+    scopes: isCimd ? [...MCP_DEFAULT_SCOPES] : requestedScopes,
     state: req.state ?? null,
     codeChallenge: req.code_challenge ?? null,
     codeChallengeMethod: 'S256',

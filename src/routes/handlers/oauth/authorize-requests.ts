@@ -18,6 +18,7 @@
  * - MCP OAuth 的勾選（#116）：GET 的 scopes 是預設勾選；approve 可帶 body `{ scopes, trip_range }`，規則見 mcp-consent.ts。
  *   勾選在消耗授權請求之前驗證，不合規則回 400、請求仍可重送。
  * - Consent 沿用舊 consent.ts：key = `${user}:${client}`、TTL 1 年、儲存驗過的 scopes。
+ * - needs_consent：MCP OAuth 一律 true（每次都走同意頁，可勾選範圍由使用者決定）；api 任何地方都不會因已有 Consent 而自動核發。
  */
 import { AppError, oauthErrorResponse } from '../../../errors';
 import { MOBILE_GATE_MESSAGE, mobileClientAllowed } from '../../../lib/mobile-oauth';
@@ -60,6 +61,12 @@ function requireUserId(context: { data: unknown }): string {
   return auth.userId;
 }
 
+async function needsConsentFor(db: D1Database, userId: string, clientId: string, scopes: string[], prompt: string | null | undefined): Promise<boolean> {
+  if (prompt === 'consent') return true;
+  const consent = (await new D1Adapter(db, 'Consent').find(`${userId}:${clientId}`)) as { scopes?: string[] } | undefined;
+  return !consent || !scopes.every((s) => consent.scopes?.includes(s));
+}
+
 export const onRequestGet: PagesFunction<Env> = async (context) => {
   const userId = requireUserId(context);
   const id = (context.params as Record<string, string>).id ?? '';
@@ -70,8 +77,9 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
   const validated = revalidateStoredRequest(req, client, authorizeCtx(context));
   if (!validated) throw invalidRequest();
 
-  const consent = (await new D1Adapter(context.env.DB, 'Consent').find(`${userId}:${req.client_id}`)) as { scopes?: string[] } | undefined;
-  const needsConsent = req.prompt === 'consent' || !consent || !req.scopes.every((s) => consent.scopes?.includes(s));
+  // MCP OAuth（CIMD）一律要同意：req.scopes 固定是基本範圍，拿它比對既有 Consent 會讓 step-up 申請的新範圍被當成已同意；
+  // 核發範圍由使用者每次在同意頁勾選決定（#116）。其餘 client：既有 Consent 涵蓋全部 scope 才免同意。
+  const needsConsent = validated.resource ? true : await needsConsentFor(context.env.DB, userId, req.client_id, req.scopes, req.prompt);
   return new Response(JSON.stringify({
     client: {
       client_id: client!.client_id,

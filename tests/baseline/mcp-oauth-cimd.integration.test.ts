@@ -777,6 +777,26 @@ describe('同意頁勾選存取範圍與行程範圍（#116）', () => {
     expect(b.scopes).toEqual(['trips:read', 'trips:delete']);
   });
 
+  it('已同意過 trips:read 後 step-up 申請 trips:write → 仍需同意（needs_consent），批准勾選後 token 含 trips:write', async () => {
+    const first = await openRequest({ scope: 'trips:read offline_access' });
+    await exchange(await approveWith(first.id, { scopes: ['trips:read'] }), first.verifier);
+
+    const again = await openRequest({ scope: 'trips:write' });
+    const info = await (await api.get(`/api/oauth/authorize/requests/${again.id}`, { bearer: session })).json() as { scopes: string[]; needs_consent: boolean };
+    expect(info.needs_consent).toBe(true);
+    expect(info.scopes).toEqual(['trips:read', 'trips:write']);
+    const t = await exchange(await approveWith(again.id, { scopes: info.scopes }), again.verifier);
+    expect(t.scope).toBe('trips:read trips:write');
+  });
+
+  it('MCP client 同意過相同範圍仍一律 needs_consent（每次都走同意頁）', async () => {
+    const first = await openRequest({ scope: 'trips:read offline_access' });
+    await exchange(await approveWith(first.id, { scopes: ['trips:read'] }), first.verifier);
+    const again = await openRequest({ scope: 'trips:read offline_access' });
+    const info = await (await api.get(`/api/oauth/authorize/requests/${again.id}`, { bearer: session })).json() as { needs_consent: boolean };
+    expect(info.needs_consent).toBe(true);
+  });
+
   it('step-up：只有 trips:read 的 token 呼叫 deleteTrip → 403 insufficient_scope；帶該範圍重新授權、照預設勾選批准後可執行', async () => {
     const { id, verifier } = await openRequest();
     const t = await exchange(await approveWith(id, { scopes: ['trips:read'] }), verifier);

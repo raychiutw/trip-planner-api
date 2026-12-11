@@ -143,7 +143,7 @@ describe('建立行程（trips:write）', () => {
     const client = await connect(token);
     const unknown = await client.callTool({ name: 'cloneSharedTrip', arguments: { shareToken: 'unknown-share-token-123456789' } });
     expect(unknown.isError).toBe(true);
-    expect(text(unknown)).toContain('NOT_FOUND');
+    expect(text(unknown)).toContain('DATA_NOT_FOUND（HTTP 404）');
 
     const r = await client.callTool({ name: 'cloneSharedTrip', arguments: { shareToken } });
     expect(r.isError, text(r)).toBeFalsy();

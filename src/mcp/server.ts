@@ -514,12 +514,10 @@ async function errorFrom(res: Response): Promise<ToolResult> {
   let code = 'SYS_INTERNAL';
   let message = '';
   try {
-    const body = (await res.json()) as { error?: { code?: string; message?: string; detail?: string } | string };
+    const body = (await res.json()) as { error?: { code?: string; message?: string; detail?: string } };
     if (typeof body.error === 'object' && body.error) {
       code = body.error.code ?? code;
       message = [body.error.message, body.error.detail].filter(Boolean).join('：');
-    } else if (typeof body.error === 'string' && /^[A-Z_]{1,40}$/.test(body.error)) {
-      code = body.error; // 部分 handler 回 `{ error: 'NOT_FOUND' }`（例如 share clone）
     }
   } catch { /* 非 JSON：只回狀態碼 */ }
   const retryAfter = res.headers.get('Retry-After');

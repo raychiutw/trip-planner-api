@@ -16,8 +16,11 @@ import type { TripRange } from '../../types';
 
 /** MCP 一定要有的範圍：沒勾就不能批准。 */
 export const MCP_REQUIRED_SCOPE: AccessScope = 'trips:read';
-/** approve 沒帶範圍時核發的範圍（#113 的相容行為）。 */
-export const MCP_LEGACY_SCOPES: readonly AccessScope[] = [MCP_REQUIRED_SCOPE];
+/**
+ * MCP OAuth 的預設範圍：/authorize 沒帶 scope 時當作申請的範圍、授權請求存的基本範圍，
+ * 以及 approve 沒帶勾選（舊版 web，#113 的相容行為）時核發的範圍。
+ */
+export const MCP_DEFAULT_SCOPES: readonly AccessScope[] = [MCP_REQUIRED_SCOPE];
 
 const isAccessScope = (s: string): s is AccessScope => (ACCESS_SCOPES as readonly string[]).includes(s);
 
@@ -50,7 +53,7 @@ export async function resolveMcpGrant(
   input: McpApproveInput | undefined,
 ): Promise<McpGrant> {
   const consentable = mcpConsentableScopes(requestedScopes);
-  const scopes = input?.scopes ? ACCESS_SCOPES.filter((s) => input.scopes!.includes(s)) : [...MCP_LEGACY_SCOPES];
+  const scopes = input?.scopes ? ACCESS_SCOPES.filter((s) => input.scopes!.includes(s)) : [...MCP_DEFAULT_SCOPES];
   const notAllowed = scopes.filter((s) => !consentable.includes(s));
   if (notAllowed.length > 0) throw invalid('scopes', `client 未申請：${notAllowed.join(', ')}`);
   if (!scopes.includes(MCP_REQUIRED_SCOPE)) throw invalid('scopes', `必須包含 ${MCP_REQUIRED_SCOPE}`);

@@ -7,7 +7,7 @@
  * `body.must_buy`、`body.context` legacy field 不再被處理（schema 已無對應）。
  */
 
-import { logAudit } from '../../../../../../lib/audit';
+import { logAudit, auditActor } from '../../../../../../lib/audit';
 import { hasWritePermission, verifyEntryBelongsToTrip, requireAuth} from '../../../../../../lib/permissions';
 import { AppError } from '../../../../../../errors';
 import { findOrCreatePoi } from '../../../../../../lib/poi';
@@ -125,7 +125,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
 
   await logAudit(db, {
     tripId: id, tableName: 'trip_entry_pois', recordId: (result as { id: number }).id,
-    action: 'insert', changedBy: auth.email,
+    action: 'insert', changedBy: auditActor(auth),
     diffJson: JSON.stringify(body),
   });
 

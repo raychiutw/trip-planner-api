@@ -6,7 +6,7 @@
  * 抽出來避免 5 個 file 各寫一次。
  */
 import { hasPermission, requireAuth, requireTripWrite } from '../../../../../lib/permissions';
-import { logAudit, computeDiff } from '../../../../../lib/audit';
+import { logAudit, computeDiff, auditActor } from '../../../../../lib/audit';
 import { AppError } from '../../../../../errors';
 import {
   semanticKeyForEmergency,
@@ -185,7 +185,7 @@ export async function createNotesRow(
       tableName: table,
       recordId: row.id as number,
       action: 'insert',
-      changedBy: auth.email,
+      changedBy: auditActor(auth),
       diffJson: JSON.stringify(row),
     });
   }
@@ -298,7 +298,7 @@ export async function updateNotesRow(
       tableName: table,
       recordId: id,
       action: 'update',
-      changedBy: auth.email,
+      changedBy: auditActor(auth),
       diffJson: computeDiff(oldRow, newFields),
     });
   }
@@ -389,7 +389,7 @@ export async function deleteNotesRow(
     tableName: table,
     recordId: id,
     action: 'delete',
-    changedBy: auth.email,
+    changedBy: auditActor(auth),
     diffJson: JSON.stringify(oldRow),
   });
 
@@ -453,7 +453,7 @@ export async function reorderNotesRows(
     tableName: table,
     recordId: null,
     action: 'update',
-    changedBy: auth.email,
+    changedBy: auditActor(auth),
     diffJson: JSON.stringify({ op: 'reorder', items: items.map((it) => ({ id: it.id, sortOrder: it.sortOrder })) }),
   });
 

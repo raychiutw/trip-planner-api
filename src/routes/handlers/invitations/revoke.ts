@@ -14,7 +14,7 @@
  */
 import { ensureCanManageTripPerms } from '../permissions';
 import { requireAuth } from '../../../lib/permissions';
-import { logAudit } from '../../../lib/audit';
+import { logAudit, auditActor } from '../../../lib/audit';
 import {  parseJsonBody } from '../../../lib/utils';
 import { normalizeEmail } from '../../../lib/email-utils';
 import type { Env } from '../../../env';
@@ -61,7 +61,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     tableName: 'trip_invitations',
     recordId: null,
     action: 'delete',
-    changedBy: auth.email,
+    changedBy: auditActor(auth),
     diffJson: JSON.stringify({ event: 'revoked', invited_email: email }),
   });
 

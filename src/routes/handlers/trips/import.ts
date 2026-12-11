@@ -13,6 +13,7 @@
  *
  * Design: ~/.gstack/projects/raychiutw-trip-planner/ray-master-design-20260530-101432.md (PR3)
  */
+import { auditActor } from '../../../lib/audit';
 import type { Env } from '../../../env';
 import { requireAuth, assertNotTripRestricted } from '../../../lib/permissions';
 import { json } from '../../../lib/utils';
@@ -74,7 +75,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     })),
     segments: data.segments.map((s) => ({ fromKey: s.fromEntryIdx, toKey: s.toEntryIdx,
       mode: s.mode, submode: s.submode, min: s.min, distanceM: s.distanceM, source: s.source, noTravel: s.noTravel })),
-    audit: { changedBy: auth.email || auth.userId, diff: { via: 'import' } },
+    audit: { changedBy: auditActor(auth) || auth.userId, diff: { via: 'import' } },
     failureDetail: '匯入失敗，請稍後重試',
   };
   await createTripFromPlan(db, plan);

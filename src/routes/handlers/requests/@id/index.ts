@@ -3,6 +3,7 @@
  * PATCH /api/requests/:id  { reply, status, processed_by }
  */
 
+import { auditActor } from '../../../../lib/audit';
 import { hasOpsScope, hasPermission, hasWritePermission, requireAuth } from '../../../../lib/permissions';
 import { AppError } from '../../../../errors';
 import { reapIfStale, updateRequest, type RequestPatch } from '../../../../lib/request-termination';
@@ -60,7 +61,7 @@ export const onRequestPatch: PagesFunction<Env> = async (context) => {
 
   const body = await parseJsonBody<RequestPatch>(context.request);
 
-  const result = await updateRequest(env.DB, oldRow, body, { changedBy: auth.email });
+  const result = await updateRequest(env.DB, oldRow, body, { changedBy: auditActor(auth) });
   return json(result);
 };
 

@@ -10,7 +10,7 @@
  *
  * 違反 (length / set mismatch / duplicates) → 422 INVALID_ORDER。
  */
-import { logAudit } from '../../../../../../../lib/audit';
+import { logAudit, auditActor } from '../../../../../../../lib/audit';
 import { hasWritePermission, verifyEntryBelongsToTrip, requireAuth} from '../../../../../../../lib/permissions';
 import { AppError } from '../../../../../../../errors';
 import { reorderAlternates } from '../../../../../../../lib/entry-pois';
@@ -51,7 +51,7 @@ export const onRequestPatch: PagesFunction<Env> = async (context) => {
     tableName: 'trip_entry_pois',
     recordId: eid,
     action: 'update',
-    changedBy: auth.email,
+    changedBy: auditActor(auth),
     diffJson: JSON.stringify({ reordered: orderedPoiIds }),
   });
 

@@ -33,7 +33,7 @@
  */
 
 import { requireAuth, requireTripWrite } from '../../../../lib/permissions';
-import { logAudit } from '../../../../lib/audit';
+import { logAudit, auditActor } from '../../../../lib/audit';
 import { AppError } from '../../../../errors';
 import { json } from '../../../../lib/utils';
 import { consumeUserBucket, RATE_LIMITS } from '../../../../lib/rate-limit';
@@ -330,7 +330,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     tableName: 'trip_segments',
     recordId: null,
     action: 'update',
-    changedBy: auth.email,
+    changedBy: auditActor(auth),
     diffJson: JSON.stringify({
       op: 'recompute-travel',
       daysProcessed: daysRes.results.length,

@@ -9,6 +9,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { createTestDb, disposeMiniflare } from './setup';
 import { mockAuth, mockEnv, seedTrip, seedUser, userIdFor } from './helpers';
 import {
+  assertDelegatedScopeAllowed,
   assertNotTripRestricted,
   hasPermission,
   hasWritePermission,
@@ -152,9 +153,26 @@ describe('帳號層級與擁有者層級操作', () => {
     await expect(requireAccountUser({ data: { auth }, env: mockEnv(db) })).rejects.toMatchObject({ code: 'PERM_DENIED' });
   });
 
-  it('擁有者層級守衛對委派憑證 fail closed（之後的票再依存取範圍開放）', () => {
-    const auth = delegated(OWNER, ['trips:manage', 'trips:delete']);
+  it('assertNotTripRestricted（帳號層級守衛）對委派憑證一律拒絕，不論存取範圍', () => {
+    const auth = delegated(OWNER, ['trips:manage', 'trips:delete', 'favorites:write']);
     expect(() => assertNotTripRestricted(auth)).toThrow(expect.objectContaining({ code: 'PERM_DENIED' }));
+  });
+
+  it('assertDelegatedScopeAllowed：委派憑證依存取範圍＋行程範圍放行（#110）', () => {
+    const ok = delegated(OWNER, ['trips:manage'], { kind: 'selected', tripIds: [TRIP_A] });
+    expect(() => assertDelegatedScopeAllowed(ok, 'trips:manage', TRIP_A)).not.toThrow();
+    expect(() => assertDelegatedScopeAllowed(ok, 'trips:manage', TRIP_B)).toThrow(expect.objectContaining({ code: 'PERM_DENIED' }));
+    expect(() => assertDelegatedScopeAllowed(ok, 'trips:delete', TRIP_A)).toThrow(expect.objectContaining({ code: 'PERM_DENIED' }));
+    // trips:write 不隱含 trips:delete／trips:manage
+    expect(() => assertDelegatedScopeAllowed(delegated(OWNER, ['trips:write']), 'trips:delete', TRIP_A)).toThrow();
+    // favorites:write 隱含 favorites:read
+    expect(() => assertDelegatedScopeAllowed(delegated(OWNER, ['favorites:write']), 'favorites:read')).not.toThrow();
+  });
+
+  it('assertDelegatedScopeAllowed：自家受限 token 一律拒絕、第一方 session 放行（行為不變）', () => {
+    const session = mockAuth({ email: OWNER, userId: userIdFor(OWNER) });
+    expect(() => assertDelegatedScopeAllowed(session, 'trips:delete', TRIP_A)).not.toThrow();
+    expect(() => assertDelegatedScopeAllowed({ ...session, scopes: [], restrictTrip: TRIP_A }, 'trips:delete', TRIP_A)).toThrow(expect.objectContaining({ code: 'PERM_DENIED' }));
   });
 
   it('委派憑證不能換發受限 token（否則會拿到繞過存取範圍的 restrictTrip）', async () => {

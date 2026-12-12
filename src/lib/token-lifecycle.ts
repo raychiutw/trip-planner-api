@@ -13,7 +13,8 @@ import { matchesResource } from './oauth-server/validate-authorize-request';
 export const USER_ACCESS_TOKEN_TTL_SEC = 15 * 60;
 /** service（client_credentials）的 access token：1 小時，長時間的自動化流程不必每 15 分鐘重發。 */
 export const SERVICE_ACCESS_TOKEN_TTL_SEC = 60 * 60;
-const REFRESH_TOKEN_TTL_SEC = 30 * 24 * 60 * 60;
+/** 使用者授權的 refresh token：30 天（輪替時沿用同一 grantId 重新起算）。 */
+export const REFRESH_TOKEN_TTL_SEC = 30 * 24 * 60 * 60;
 
 /**
  * 排到回應之後才做的工作（waitUntil）。只給「成功路徑的稽核」用：稽核寫入本來就是 best-effort（recordAuthEvent 不丟例外、

@@ -69,7 +69,7 @@ export function registerAccountRoutes(app: OpenAPIHono<AppEnv>): void {
   });
   legacyRoute(app, {
     method: 'get', path: '/api/account/connected-apps', auth: 'required', handler: accountConnectedAppsGet, summary: '已連線的應用程式',
-    docs: { responses: { 200: { description: '使用者授權過的應用程式（snake_case）', schema: S.Account_ConnectedAppsList }, 401: E401, 403: E403_ACCOUNT } },
+    docs: { responses: { 200: { description: '使用者授權過、且目前為 active 的應用程式（snake_case）；已停用（suspended）或待審核的 client 不列出，其既有授權仍可用 DELETE 撤銷', schema: S.Account_ConnectedAppsList }, 401: E401, 403: E403_ACCOUNT } },
   });
   legacyRoute(app, {
     method: 'delete', path: '/api/account/connected-apps/:client_id', auth: 'required', handler: accountConnectedAppsClientIdDelete, summary: '撤銷應用程式授權',

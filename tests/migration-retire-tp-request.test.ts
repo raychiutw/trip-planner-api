@@ -32,7 +32,7 @@ const env = () => ({ DB: d1.db, ALLOWED_ORIGINS: '' } as Env);
 const get = (path: string, token: string) => createApp().request(path, { headers: { Authorization: `Bearer ${token}` } }, env());
 
 describe('0110 停用 tripline-tp-request', () => {
-  it('已連結的應用程式清單中 tripline-tp-request 標示為停用；其他應用不受影響', async () => {
+  it('已連結的應用程式清單不再列出 tripline-tp-request；其他應用不受影響', async () => {
     seedBeforeRetire();
     const list = async () =>
       ((await (await get('/api/account/connected-apps', 'web-tok')).json()) as { apps: Array<{ client_id: string; status: string }> }).apps
@@ -42,7 +42,7 @@ describe('0110 停用 tripline-tp-request', () => {
 
     d1.applyMigrationsAfter(109);
 
-    expect(await list()).toEqual([['partner', 'active'], [TP, 'suspended']]);
+    expect(await list()).toEqual([['partner', 'active']]);
   });
 
   it('既有 tp-request token 失效（401）；其他 client 的 token 照常', async () => {

@@ -1,7 +1,3 @@
-/**
- * 內建 AI 退場（ADR-0015、api#128）：請求流程、健檢觸發、筆記生成、兩道 AI 閘門與 mint-restricted 的端點全部移除。
- * 走 HTTP 邊界：已登入的行程擁有者呼叫一律 404（DATA_NOT_FOUND），OpenAPI 文件也不再列出；讀取健檢報告與筆記照常。
- */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { createTestDb, disposeMiniflare } from './setup';
 import { mockEnv, seedTrip } from './helpers';

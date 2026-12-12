@@ -1,6 +1,6 @@
 import { compact, semanticKeyForEmergency, semanticKeyForPretrip } from './note-ai';
 
-export type BotNotesTable =
+export type NotesTable =
   | 'trip_flights'
   | 'trip_lodgings'
   | 'trip_reservations'
@@ -11,7 +11,7 @@ type Row = Record<string, unknown>;
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : v == null ? '' : String(v));
 
-export function noteSemanticKey(table: BotNotesTable, row: Row): string | null {
+export function noteSemanticKey(table: NotesTable, row: Row): string | null {
   switch (table) {
     case 'trip_flights': {
       const flightNo = compact(str(row.flight_no));
@@ -37,7 +37,7 @@ export function noteSemanticKey(table: BotNotesTable, row: Row): string | null {
   }
 }
 
-export function isDuplicateNote(table: BotNotesTable, key: string, row: Row): boolean {
+export function isDuplicateNote(table: NotesTable, key: string, row: Row): boolean {
   if (table === 'trip_pretrip_notes' && row.origin === 'human') {
     const topic = semanticKeyForPretrip('tips', str(row.section), str(row.title)).slice('tips:'.length);
     return key.slice(key.indexOf(':') + 1) === topic;

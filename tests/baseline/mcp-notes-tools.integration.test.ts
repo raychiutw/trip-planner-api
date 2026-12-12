@@ -1,9 +1,3 @@
-/**
- * 公開 MCP 的筆記工具（api#126、ADR-0015）。
- *
- * 走 HTTP 邊界：存取權杖 → 官方 MCP client 連 `/mcp` → 呼叫工具。鎖住：
- * 存取範圍與成員角色、人工維護項目保護、去重、來源 Bot 標示、緊急聯絡遮罩、筆記 prompt。
- */
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { createTestDb, disposeMiniflare } from './setup';
@@ -188,6 +182,34 @@ describe('去重', () => {
     expect(data(police)).toMatchObject({ duplicate: true, origin: 'human' });
     expect(await db.prepare('SELECT COUNT(*) AS n FROM trip_pretrip_notes WHERE trip_id = ?').bind(TRIP).first()).toEqual({ n: 1 });
     expect(await db.prepare('SELECT COUNT(*) AS n FROM trip_emergency_contacts WHERE trip_id = ?').bind(TRIP).first()).toEqual({ n: 1 });
+    await client.close();
+  });
+
+  it('修改後與同區塊另一筆重複 → DATA_CONFLICT，不寫入', async () => {
+    const client = await bot(['trips:write']);
+    const first = await client.callTool({ name: 'addFlight', arguments: { tripId: TRIP, flight_no: 'JX800', depart_at: '2026-12-20T08:00' } });
+    const second = await client.callTool({ name: 'addFlight', arguments: { tripId: TRIP, flight_no: 'JX802', depart_at: '2026-12-20T08:00' } });
+    const rowId = data<{ id: number }>(second).id;
+    expect(rowId).not.toBe(data<{ id: number }>(first).id);
+
+    const update = await client.callTool({ name: 'updateFlight', arguments: { tripId: TRIP, rowId, flight_no: 'jx 800' } });
+    expect(update.isError).toBe(true);
+    expect(text(update)).toContain('DATA_CONFLICT');
+    expect(await db.prepare('SELECT flight_no FROM trip_flights WHERE id = ?').bind(rowId).first()).toEqual({ flight_no: 'JX802' });
+
+    const self = await client.callTool({ name: 'updateFlight', arguments: { tripId: TRIP, rowId, airline: '星宇' } });
+    expect(self.isError, text(self)).toBeFalsy();
+    await client.close();
+  });
+
+  it('修改後與同主題的人工行前須知重複 → DATA_CONFLICT', async () => {
+    await api.request('POST', `/api/trips/${TRIP}/notes/pretrip`, { as: OWNER, json: { section: '插座', title: '電壓', content: '100V' } });
+    const client = await bot(['trips:write']);
+    const added = await client.callTool({ name: 'addPretripNote', arguments: { tripId: TRIP, section: '貨幣', title: '日圓現金', content: '準備 3 萬日圓' } });
+    const rowId = data<{ id: number }>(added).id;
+    const update = await client.callTool({ name: 'updatePretripNote', arguments: { tripId: TRIP, rowId, section: '電器', title: '插頭與變壓器' } });
+    expect(update.isError).toBe(true);
+    expect(text(update)).toContain('DATA_CONFLICT');
     await client.close();
   });
 });

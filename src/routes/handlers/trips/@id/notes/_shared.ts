@@ -14,16 +14,9 @@ import {
   type NoteAiDocType,
 } from '../../../../../lib/note-ai';
 import { botSourceFromAuth, type BotSource } from '../../../../../lib/bot-source';
-import { isBotManaged, isDuplicateNote, noteSemanticKey } from '../../../../../lib/note-bot';
+import { isBotManaged, isDuplicateNote, noteSemanticKey, type NotesTable } from '../../../../../lib/note-bot';
 import { buildUpdateClause, json, parseIntParam, parseJsonBody } from '../../../../../lib/utils';
 import type { AuthData, Env } from '../../../../../env';
-
-export type NotesTable =
-  | 'trip_flights'
-  | 'trip_lodgings'
-  | 'trip_reservations'
-  | 'trip_pretrip_notes'
-  | 'trip_emergency_contacts';
 
 export function getNoteAiIdentity(
   table: NotesTable,
@@ -230,14 +223,7 @@ async function createBotNotesRow(
   }
 
   const semanticKey = noteSemanticKey(table, candidate);
-  const findDuplicate = async () => {
-    if (!semanticKey) return null;
-    const { results } = await env.DB
-      .prepare(`SELECT * FROM ${table} WHERE trip_id = ? ORDER BY sort_order ASC, id ASC`)
-      .bind(tripId)
-      .all<Record<string, unknown>>();
-    return (results ?? []).find((row) => isDuplicateNote(table, semanticKey, row)) ?? null;
-  };
+  const findDuplicate = () => findDuplicateNote(env, table, tripId, semanticKey);
   const existing = await findDuplicate();
   if (existing) return json({ ...existing, duplicate: true });
 
@@ -279,6 +265,27 @@ async function createBotNotesRow(
   return json(row, 201);
 }
 
+async function findDuplicateNote(
+  env: Env,
+  table: NotesTable,
+  tripId: string,
+  semanticKey: string | null,
+  excludeId?: number,
+): Promise<Record<string, unknown> | null> {
+  if (!semanticKey) return null;
+  const { results } = await env.DB
+    .prepare(`SELECT * FROM ${table} WHERE trip_id = ? ORDER BY sort_order ASC, id ASC`)
+    .bind(tripId)
+    .all<Record<string, unknown>>();
+  return (results ?? []).find((row) => row.id !== excludeId && isDuplicateNote(table, semanticKey, row)) ?? null;
+}
+
+function botAllowedToModify(auth: AuthData, row: Record<string, unknown>): BotSource | null {
+  const bot = botSourceFromAuth(auth);
+  if (bot && !isBotManaged(row)) throw new AppError('NOTES_HUMAN_MANAGED');
+  return bot;
+}
+
 // ============================================================================
 // UPDATE (PATCH) — body snake_case + optional expectedVersion OCC
 // ============================================================================
@@ -305,8 +312,7 @@ export async function updateNotesRow(
     .first<Record<string, unknown>>();
   if (!oldRow) throw new AppError('DATA_NOT_FOUND');
   if (oldRow.trip_id !== tripId) throw new AppError('PERM_DENIED', '此 row 不屬於該 trip');
-  const bot = botSourceFromAuth(auth);
-  if (bot && !isBotManaged(oldRow)) throw new AppError('NOTES_HUMAN_MANAGED');
+  const bot = botAllowedToModify(auth, oldRow);
 
   const body = await parseJsonBody<Record<string, unknown>>(context.request);
   validateEnums(table, body);
@@ -329,8 +335,10 @@ export async function updateNotesRow(
     let maintenanceClause = '';
     let maintenanceValues: unknown[] = [];
     if (bot) {
+      const semanticKey = noteSemanticKey(table, { ...oldRow, ...body });
+      if (await findDuplicateNote(env, table, tripId, semanticKey, id)) throw new AppError('DATA_CONFLICT');
       maintenanceClause = ", semantic_key = ?, bot_name = ?, bot_written_at = datetime('now')";
-      maintenanceValues = [noteSemanticKey(table, { ...oldRow, ...body }), bot.name];
+      maintenanceValues = [semanticKey, bot.name];
     } else {
       const editsAiContent = oldRow.origin === 'ai' && editsNoteContent;
       const transfersToHuman = editsAiContent && oldRow.managed_by === 'ai';
@@ -420,8 +428,7 @@ export async function deleteNotesRow(
     .first<Record<string, unknown>>();
   if (!oldRow) throw new AppError('DATA_NOT_FOUND');
   if (oldRow.trip_id !== tripId) throw new AppError('PERM_DENIED', '此 row 不屬於該 trip');
-  const bot = botSourceFromAuth(auth);
-  if (bot && !isBotManaged(oldRow)) throw new AppError('NOTES_HUMAN_MANAGED');
+  const bot = botAllowedToModify(auth, oldRow);
 
   let excluded = false;
   const aiIdentity = bot ? null : getNoteAiIdentity(table, oldRow);

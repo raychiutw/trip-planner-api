@@ -80,6 +80,7 @@ export const onRequestPut: PagesFunction<Env> = async (context) => {
   const auth = requireAuth(context);
   const tripId = params.id as string;
 
+  if (!auth.delegated) throw new AppError('PERM_DENIED');
   await requireTripRoleWrite(env.DB, auth, tripId, TRIP_WRITE_SCOPE);
 
   const body = await parseJsonBody<{ findings?: unknown }>(request);

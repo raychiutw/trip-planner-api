@@ -130,9 +130,6 @@ interface NoteSection {
   remove: unknown;
 }
 
-const partial = (shape: z.ZodRawShape): z.ZodRawShape =>
-  Object.fromEntries(Object.entries(shape).map(([k, v]) => [k, (v as z.ZodType).optional()]));
-
 const NOTE_RULES = '人工維護的項目（managedBy=human）不能修改或刪除（回 NOTES_HUMAN_MANAGED）；寫入會標示來源 Bot 與時間。規則見 prompt trip-notes。';
 
 function noteTools(s: NoteSection) {
@@ -141,14 +138,14 @@ function noteTools(s: NoteSection) {
     defineTool({
       name: `add${s.name}`, title: `新增${s.label}`, scope: 'trips:write',
       description: `新增一筆${s.label}筆記，立即生效；同一筆已存在時不重複新增，回傳既有的那筆並帶 duplicate=true。需要 trips:write，且你在該行程是擁有者或成員。${NOTE_RULES}`,
-      input: z.object({ tripId, ...s.required, ...partial(s.optional), ...partial(s.addOnly ?? {}) }),
+      input: z.object({ tripId, ...s.required, ...z.object({ ...s.optional, ...s.addOnly }).partial().shape }),
       handler: h(s.post),
       call: ({ tripId: id, ...body }) => ({ method: 'POST', path: base({ tripId: id }), params: { id }, body }),
     }),
     defineTool({
       name: `update${s.name}`, title: `修改${s.label}`, scope: 'trips:write',
-      description: `修改一筆由 Bot 維護的${s.label}筆記（只帶要改的欄位）。需要 trips:write，且你在該行程是擁有者或成員。${NOTE_RULES}`,
-      input: z.object({ tripId, rowId: noteRowId, expectedVersion: noteVersion, ...partial(s.required), ...partial(s.optional) }),
+      description: `修改一筆由 Bot 維護的${s.label}筆記（只帶要改的欄位）；改完會與另一筆重複時回 DATA_CONFLICT，不寫入。需要 trips:write，且你在該行程是擁有者或成員。${NOTE_RULES}`,
+      input: z.object({ tripId, rowId: noteRowId, expectedVersion: noteVersion, ...z.object({ ...s.required, ...s.optional }).partial().shape }),
       handler: h(s.patch),
       call: ({ tripId: id, rowId, ...body }) => ({
         method: 'PATCH', path: `${base({ tripId: id })}/${rowId}`, params: { id, rowId: String(rowId) }, body,

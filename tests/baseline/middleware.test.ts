@@ -1,7 +1,7 @@
 /**
  * _middleware.ts 行為測試 — 走 HTTP 邊界（tests/api/http.ts）
  *
- * 原本直接呼叫 middleware 匯出的 isAllowedOrigin / checkCsrf / checkCompanionScope / detectSource（checkCompanionScope 已隨請求流程退場移除）。
+ * 原本直接呼叫 middleware 匯出的 isAllowedOrigin / checkCsrf / checkCompanionScope / detectSource。
  * 行為變更：isAllowedOrigin / checkCsrf 已移除（新 api 沒有 cookie session、不需 CSRF；Origin 改由全域 cors
  * 白名單處理，測試在 tests/cors.test.ts），對應 describe 在此刪除。
  * 經真實路由派送時 middleware 本來就會跑，所以改成發真實請求、斷言回應與 api_logs 的資料變化：

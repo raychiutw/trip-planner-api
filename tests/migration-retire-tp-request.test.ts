@@ -1,7 +1,3 @@
-/**
- * 0110：內建 AI 退場（ADR-0015、api#128），撤銷 `tripline-tp-request` client 與所有既有授權。
- * 用真 SQLite 套用 migrations，模擬「套用當下 production 已有 tp-request 授權與 token」的情境，走 HTTP 邊界驗證結果。
- */
 import { describe, it, expect, afterEach } from 'vitest';
 import { createApp } from '../src/app';
 import type { Env } from '../src/env';
@@ -35,16 +31,18 @@ function seedBeforeRetire() {
 const env = () => ({ DB: d1.db, ALLOWED_ORIGINS: '' } as Env);
 const get = (path: string, token: string) => createApp().request(path, { headers: { Authorization: `Bearer ${token}` } }, env());
 
-describe('0110 撤銷 tripline-tp-request', () => {
-  it('已連結的應用程式清單不再出現 tripline-tp-request；其他應用不受影響', async () => {
+describe('0110 停用 tripline-tp-request', () => {
+  it('已連結的應用程式清單中 tripline-tp-request 標示為停用；其他應用不受影響', async () => {
     seedBeforeRetire();
-    const before = (await (await get('/api/account/connected-apps', 'web-tok')).json()) as { apps: Array<{ client_id: string }> };
-    expect(before.apps.map((a) => a.client_id).sort()).toEqual(['partner', TP]);
+    const list = async () =>
+      ((await (await get('/api/account/connected-apps', 'web-tok')).json()) as { apps: Array<{ client_id: string; status: string }> }).apps
+        .map((a) => [a.client_id, a.status])
+        .sort();
+    expect(await list()).toEqual([['partner', 'active'], [TP, 'active']]);
 
     d1.applyMigrationsAfter(109);
 
-    const after = (await (await get('/api/account/connected-apps', 'web-tok')).json()) as { apps: Array<{ client_id: string }> };
-    expect(after.apps.map((a) => a.client_id)).toEqual(['partner']);
+    expect(await list()).toEqual([['partner', 'active'], [TP, 'suspended']]);
   });
 
   it('既有 tp-request token 失效（401）；其他 client 的 token 照常', async () => {
@@ -55,8 +53,17 @@ describe('0110 撤銷 tripline-tp-request', () => {
 
     expect((await get('/api/my-trips', 'tp-restricted')).status).toBe(401);
     expect((await get('/api/my-trips', 'partner-tok')).status).toBe(200);
-    const left = d1.raw.prepare("SELECT name, id FROM oauth_models WHERE json_extract(payload, '$.client_id') = ?").all(TP);
-    expect(left).toEqual([]);
+  });
+
+  it('不刪除既有授權資料：tp-request 的同意與 token 列保留', () => {
+    seedBeforeRetire();
+    d1.applyMigrationsAfter(109);
+    const left = d1.raw.prepare("SELECT name, id FROM oauth_models WHERE json_extract(payload, '$.client_id') = ? ORDER BY id").all(TP);
+    expect(left).toEqual([
+      { name: 'RefreshToken', id: 'tp-refresh' },
+      { name: 'AccessToken', id: 'tp-restricted' },
+      { name: 'Consent', id: `u1:${TP}` },
+    ]);
   });
 
   it('client 停用（suspended），不能再被授權或簽發 token；資料列保留供稽核', () => {

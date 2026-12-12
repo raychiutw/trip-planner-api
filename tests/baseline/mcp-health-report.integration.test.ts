@@ -1,8 +1,3 @@
-/**
- * 公開 MCP：Bot 寫健檢報告（saveHealthReport）與「健檢這個行程」prompt（api#125、ADR-0015）。
- *
- * 走 HTTP 邊界：存取權杖／MCP OAuth token → 官方 MCP client 連 `/mcp`。
- */
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { createTestDb, disposeMiniflare } from './setup';
@@ -163,12 +158,10 @@ describe('saveHealthReport', () => {
     await client.close();
   });
 
-  it('REST 端點的格式錯誤回 DATA_VALIDATION 並指出欄位', async () => {
-    const res = await api.request('PUT', `/api/trips/${TRIP}/health-check`, { as: OWNER, json: { findings: [{ severity: 'low', title: '', description: 'x' }] } });
-    expect(res.status).toBe(400);
-    const body = await res.json() as { error: { code: string; message: string; detail?: string } };
-    expect(body.error.code).toBe('DATA_VALIDATION');
-    expect(JSON.stringify(body.error)).toContain('findings[0].title');
+  it('第一方 session 直接呼叫 REST 寫入 → 403 PERM_DENIED，不寫入', async () => {
+    const res = await api.request('PUT', `/api/trips/${TRIP}/health-check`, { as: OWNER, json: { findings: FINDINGS } });
+    expect(res.status).toBe(403);
+    expect(((await res.json()) as { error: { code: string } }).error.code).toBe('PERM_DENIED');
     expect(await reportRow(TRIP)).toBeNull();
   });
 

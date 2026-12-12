@@ -51,7 +51,7 @@ export function registerTripsCoreRoutes(app: OpenAPIHono<AppEnv>): void {
       201: { description: '建立成功；行程 ID 由伺服器產生，請讀回應的 tripId', schema: S.Trips_CreateResult },
       400: { description: 'DATA_VALIDATION：缺必填欄位、日期不合法、超過天數或目的地上限，或行程數已達上限（每帳號 1000，與匯入相同）', schema: ApiError },
       401: E.unauthorized,
-      403: { description: '受限 token（tp-request downscope）不可建立行程；委派憑證需 trips:write 且行程範圍為全部行程', schema: ApiError },
+      403: { description: '受限 token（POST /api/oauth/downscope 換發的單一行程 token）不可建立行程；委派憑證需 trips:write 且行程範圍為全部行程', schema: ApiError },
       429: { description: 'SYS_RATE_LIMIT：per-IP（經 MCP 時為 per-credential）／per-user 額度用盡（附 Retry-After）', schema: ApiError },
     } },
   });
@@ -148,7 +148,7 @@ export function registerTripsCoreRoutes(app: OpenAPIHono<AppEnv>): void {
       200: { description: '已取代為最新的健檢報告（status=completed）；委派憑證寫入時帶來源 Bot 名稱', schema: S.Trips_HealthCheckTriggerResult },
       400: { description: 'findings 格式不正確（DATA_VALIDATION），整份不寫入', schema: ApiError },
       401: E.unauthorized,
-      403: { description: '沒有此行程的寫入權限、委派憑證缺 trips:write 或行程不在行程範圍內', schema: ApiError },
+      403: { description: '只接受委派憑證（Bot），第一方 session 一律拒絕；或沒有此行程的寫入權限、委派憑證缺 trips:write、行程不在行程範圍內（PERM_DENIED）', schema: ApiError },
     } },
   });
   legacyRoute(app, {

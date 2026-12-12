@@ -22,11 +22,54 @@ export function requireAuth(context: { data: unknown }): AuthData {
  * escalation a prompt-injected agent must never reach. The per-trip content gates
  * (hasWritePermission / requireTripReadAccess / hasPermission) scope-match restrict_trip;
  * these owner gates don't route through them, so they call this guard directly. Unrestricted
- * tokens: no-op.
+ * tokens: no-op. 委派憑證同樣拒絕（見下方註解）。
  */
 export function assertNotTripRestricted(auth: AuthData): void {
   if (auth.restrictTrip !== undefined) {
     throw new AppError('PERM_DENIED', '受限 token 不可執行擁有者層級操作');
+  }
+  // 委派憑證（ADR-0014）一律拒絕：帳號層級操作（requireAccountUser、個人資料等）不在任何存取範圍內。
+  // 依存取範圍開放給委派憑證的端點改用 assertDelegatedScopeAllowed。
+  if (auth.delegated !== undefined) {
+    throw new AppError('PERM_DENIED', '委派憑證不可執行此操作');
+  }
+}
+
+/**
+ * 依存取範圍開放給委派憑證的擁有者層級或使用者層級操作（ADR-0014，#110）：刪除行程（`trips:delete`）、
+ * 成員與邀請管理（`trips:manage`）、收藏（`favorites:*`）。
+ *
+ * - 自家受限 token（`restrictTrip`）：一律拒絕，與 assertNotTripRestricted 相同（行為不變）。
+ * - 委派憑證：必須帶 `delegatedScope`；給了 `tripId` 時還要在行程範圍內。
+ *   **只檢查存取範圍上限**，成員角色（例如僅擁有者）仍由呼叫端照原本邏輯判斷——
+ *   member 拿 `trips:manage` 也不能做擁有者層級操作。
+ * - 其他憑證：放行（no-op），交給呼叫端既有的檢查。
+ */
+export function assertDelegatedScopeAllowed(auth: AuthData, delegatedScope: AccessScope, tripId?: string): void {
+  if (auth.restrictTrip !== undefined) {
+    throw new AppError('PERM_DENIED', '受限 token 不可執行擁有者層級操作');
+  }
+  if (auth.delegated === undefined) return;
+  if (!hasAccessScope(auth.scopes ?? [], delegatedScope)) {
+    throw new AppError('PERM_DENIED', `存取範圍不足：需要 ${delegatedScope}`);
+  }
+  if (tripId !== undefined && !isTripInDelegatedRange(auth, tripId)) {
+    throw new AppError('PERM_DENIED');
+  }
+}
+
+/**
+ * 建立新行程（新建、匯入、從分享連結複製）的守衛（#118）。
+ *
+ * - 自家受限 token（`restrictTrip`）：一律拒絕（行為不變）。
+ * - 委派憑證：要 `trips:write`，且行程範圍必須是「全部行程」——新行程不在「指定行程」範圍內，
+ *   建立後這張憑證就再也碰不到它，所以直接拒絕並說明原因。
+ * - 其他憑證：放行（no-op），與原本的 assertNotTripRestricted 相同。
+ */
+export function assertCanCreateTrip(auth: AuthData): void {
+  assertDelegatedScopeAllowed(auth, TRIP_WRITE_SCOPE);
+  if (auth.delegated !== undefined && auth.delegated.tripRange.kind !== 'all') {
+    throw new AppError('PERM_DENIED', '行程範圍為「指定行程」的憑證不能建立行程（新行程不在範圍內，建立後無法存取）；請改用行程範圍為「全部行程」的憑證');
   }
 }
 
@@ -87,6 +130,29 @@ export async function requireTripWrite(
   if (!(await hasWritePermission(db, auth, tripId))) throw new AppError('PERM_DENIED');
 }
 
+/**
+ * 寫入層級角色（owner／member，排除 viewer）、但委派憑證要的存取範圍不是 `trips:write` 的行程操作（ADR-0014）：
+ * 刪除行程項目與備選（`trips:delete`）、分享連結（`trips:manage`）。
+ * 委派憑證：存取範圍＋行程範圍＋當下成員角色取交集（`trips:delete`／`trips:manage` 不隱含 `trips:write`，反之亦然）。
+ * 其他憑證（第一方 session、自家受限 token、第三方 OAuth）行為與 requireTripWrite 完全相同。
+ */
+export async function requireTripRoleWrite(
+  db: D1Database,
+  auth: AuthData,
+  tripId: string,
+  delegatedScope: AccessScope,
+): Promise<void> {
+  if (!auth.delegated) return requireTripWrite(db, auth, tripId);
+  if (!auth.userId || !hasAccessScope(auth.scopes ?? [], delegatedScope) || !isTripInDelegatedRange(auth, tripId)) {
+    throw new AppError('PERM_DENIED');
+  }
+  const row = await db
+    .prepare("SELECT 1 FROM trip_permissions WHERE user_id = ? AND trip_id = ? AND role != 'viewer'")
+    .bind(auth.userId, tripId)
+    .first();
+  if (!row) throw new AppError('PERM_DENIED');
+}
+
 
 /* ═══════════ OAuth scope gate ═══════════════════════════════════════════
  * 2026-07-20 隱私盤點發現：三個權限 chokepoint 完全不檢查 scope，只看
@@ -106,6 +172,41 @@ export const TRIP_READ_SCOPE = 'trips:read';
 export const TRIP_WRITE_SCOPE = 'trips:write';
 
 /**
+ * 委派憑證的存取範圍（ADR-0014）。只是上限，實際能做的事再與成員角色取交集。
+ * 帳號層級操作（改密碼、刪帳號、管理憑證）不在任何存取範圍內。
+ */
+export const ACCESS_SCOPES = [
+  'trips:read',
+  'trips:write',
+  'trips:delete',
+  'trips:manage',
+  'favorites:read',
+  'favorites:write',
+] as const;
+export type AccessScope = (typeof ACCESS_SCOPES)[number];
+
+/** write 隱含 read：要求 read 時，持有同資源的 write 也算。 */
+const IMPLIED_BY: Partial<Record<AccessScope, AccessScope>> = {
+  'trips:read': 'trips:write',
+  'favorites:read': 'favorites:write',
+};
+
+/**
+ * 存取範圍是否涵蓋 `required`。`write` 隱含 `read`；其餘範圍彼此獨立
+ * （`trips:manage`／`trips:delete` 不隱含 `trips:write`）。空陣列一律 false（fail closed）。
+ */
+export function hasAccessScope(scopes: readonly string[], required: AccessScope): boolean {
+  if (scopes.includes(required)) return true;
+  const implied = IMPLIED_BY[required];
+  return implied !== undefined && scopes.includes(implied);
+}
+
+/** 是否為委派憑證（存取權杖或 MCP OAuth token）。 */
+export function isDelegated(auth: AuthData): boolean {
+  return auth.delegated !== undefined;
+}
+
+/**
  * 這個 auth 主體是否被授權對行程做 `required` 這件事。
  *
  * 1. **第一方 session**（`scopes === undefined`）→ true。
@@ -114,19 +215,32 @@ export const TRIP_WRITE_SCOPE = 'trips:write';
  * 2. **自家受限 token**（有 `restrictTrip`）→ true。
  *    已被綁死在單一行程，比任何 scope 都嚴；實際的行程限制由呼叫端既有邏輯負責。
  * 3. **真正的第三方 OAuth token** → 必須帶對應 scope。空 scopes 一律拒絕（fail closed）。
+ * 4. **委派憑證**（`auth.delegated`，ADR-0014）→ 最優先判斷，不套 1～3 的任何豁免，
+ *    一律以存取範圍判定（`hasAccessScope`）；行程範圍由 chokepoint 的 `isTripInDelegatedRange` 負責。
  *
  * `trips:write` 隱含 `trips:read` —— 能寫的必然要能讀。
  */
-export function hasTripScope(auth: AuthData, required: string): boolean {
+export function hasTripScope(auth: AuthData, required: AccessScope): boolean {
   const { scopes } = auth;
+  // 委派憑證：不套下面任何豁免，scopes 缺少視同空陣列（fail closed）
+  if (auth.delegated) return hasAccessScope(scopes ?? [], required);
   if (scopes === undefined) return true;                 // 第一方 session
   if (auth.restrictTrip !== undefined) return true;      // 自家受限 token
   // 第一方 client（tp-request AI pipeline）：授權來自 Consent + restrict_trip 而非 scopes。
   // 不豁免的話 /api/oauth/downscope（還沒拿到 restrictTrip 的那一步）會被擋，整條 pipeline 斷。
   if (auth.isFirstPartyClient) return true;
-  if (scopes.includes(required)) return true;
-  // 寫權隱含讀權
-  return required === TRIP_READ_SCOPE && scopes.includes(TRIP_WRITE_SCOPE);
+  return hasAccessScope(scopes, required);
+}
+
+/**
+ * 委派憑證的行程範圍是否涵蓋這個行程。非委派憑證一律 true（行程限制由既有邏輯負責）。
+ * 只看範圍本身；實際能不能碰還要再與當下的成員角色取交集（呼叫端查 trip_permissions）。
+ */
+export function isTripInDelegatedRange(auth: AuthData, tripId: string): boolean {
+  const range = auth.delegated?.tripRange;
+  if (!range) return true;
+  if (range.kind === 'all') return true;
+  return range.tripIds.includes(tripId);
 }
 
 /**
@@ -150,6 +264,7 @@ export async function hasPermission(
   // completes the chokepoint set (hasWritePermission / requireTripReadAccess) so a
   // prompt-injected agent can't even read other trips' requests.
   if (auth.restrictTrip !== undefined && auth.restrictTrip !== tripId) return false;
+  if (!isTripInDelegatedRange(auth, tripId)) return false;
   if (!hasTripScope(auth, TRIP_READ_SCOPE)) return false;
   const row = await db
     .prepare('SELECT 1 FROM trip_permissions WHERE user_id = ? AND trip_id = ?')
@@ -191,6 +306,8 @@ export async function requireTripReadAccess(
   if (auth?.restrictTrip !== undefined && auth.restrictTrip !== tripId) {
     throw new AppError('PERM_DENIED');
   }
+  // 委派憑證的行程範圍同樣在 published 短路之前檢查：範圍外的公開行程也不透過委派憑證讀。
+  if (auth && !isTripInDelegatedRange(auth, tripId)) throw new AppError('PERM_DENIED');
   // scope gate 放在 published 短路**之前**：沒有 trips:read 的第三方 token
   // 連公開行程也不該透過本站 API 讀 —— 公開分享有自己的 /s/:token 路徑。
   if (auth && !hasTripScope(auth, TRIP_READ_SCOPE)) throw new AppError('PERM_DENIED');
@@ -220,6 +337,7 @@ export async function hasWritePermission(
   // denies cross-trip writes at the API (confused deputy). Defense-in-depth, NOT a
   // containment boundary against a shell agent that can re-mint — see oauth/downscope.ts.
   if (auth.restrictTrip !== undefined && auth.restrictTrip !== tripId) return false;
+  if (!isTripInDelegatedRange(auth, tripId)) return false;
   if (!hasTripScope(auth, TRIP_WRITE_SCOPE)) return false;
   const row = await db
     .prepare("SELECT 1 FROM trip_permissions WHERE user_id = ? AND trip_id = ? AND role != 'viewer'")

@@ -21,7 +21,7 @@ describe('GET /api/oauth/.well-known/openid-configuration', () => {
     expect(doc.jwks_uri).toBe('https://issuer.example/api/oauth/.well-known/jwks.json');
     expect(doc.revocation_endpoint).toBe('https://issuer.example/api/oauth/revoke');
     expect(doc.code_challenge_methods_supported).toEqual(['S256']);
-    expect(res.headers.get('cache-control')).toBe('public, max-age=86400');
+    expect(res.headers.get('cache-control')).toBe('public, max-age=3600');
   });
 
   it('production 沒設 PUBLIC_ORIGIN → 退回標準 origin，絕不用 request Host', async () => {

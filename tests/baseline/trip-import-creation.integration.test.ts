@@ -104,7 +104,7 @@ it('匯入 60 個 entry 後，多日、住宿、正選備選與 segment 均指�
     JOIN trip_entries e2 ON e2.id = s.to_entry_id JOIN trip_days d2 ON d2.id = e2.day_id
     WHERE s.trip_id = ? ORDER BY d.day_num`).bind(tripId).all<{ from_day: number; to_day: number }>();
   expect(links.results).toEqual([{ from_day: 1, to_day: 1 }, { from_day: 2, to_day: 2 }]);
-  const audit = await db.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE trip_id = ? AND action = 'insert'").bind(tripId).first<{ n: number }>();
+  const audit = await db.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE trip_id = ? AND table_name = 'trip_entries' AND action = 'insert'").bind(tripId).first<{ n: number }>();
   expect(audit?.n).toBe(60);
 });
 

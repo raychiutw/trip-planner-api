@@ -26,7 +26,7 @@
  *     - archivedAt       （trips.archived_at — owner-controlled, trip-wide list classification）
  */
 
-import { requireAuth } from '../../lib/permissions';
+import { hasTripScope, requireAuth, TRIP_READ_SCOPE } from '../../lib/permissions';
 import { json } from '../../lib/utils';
 import type { Env } from '../../env';
 
@@ -66,6 +66,19 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
   // v2.55.56: 受限 token（tp-request downscope）只看自己那個 trip — 這是唯一 Bearer 可達
   // 的多-trip list 端點，不加過濾會讓被注入的 agent 列舉 owner 其他 trip（confused-deputy
   // 偵察面）。內容 gate 只在 per-trip 端點，list 端點得自己 scope。
+  // 委派憑證（ADR-0014）：要有 trips:read，且只列行程範圍內的行程；「全部行程」不另過濾，
+  // 每次請求依當下的 trip_permissions 即時判定。
+  if (auth.delegated) {
+    if (!hasTripScope(auth, TRIP_READ_SCOPE)) return json([]);
+    const range = auth.delegated.tripRange;
+    if (range.kind === 'selected') {
+      const { results } = await env.DB
+        .prepare(`${SELECT_BASE} WHERE p.user_id = ? AND p.trip_id IN (SELECT value FROM json_each(?)) ORDER BY t.updated_at DESC, p.trip_id`)
+        .bind(auth.userId, JSON.stringify(range.tripIds))
+        .all();
+      return json(results);
+    }
+  }
   const scoped = auth.restrictTrip !== undefined;
   const { results } = await (scoped
     ? env.DB.prepare(`${SELECT_BASE} WHERE p.user_id = ? AND p.trip_id = ? ORDER BY t.updated_at DESC, p.trip_id`)

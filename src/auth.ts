@@ -15,6 +15,7 @@ import type { AppEnv } from './env';
 import { checkDpopProof, dpopJtiInsertForToken, type DpopChecked } from './lib/dpop';
 import { classifyDpopFailure, recordSecurityEvent, type SecurityEvent } from './lib/security-events';
 import { isFirstPartyClientId } from './lib/first-party';
+import { looksLikeAccessToken } from './lib/access-token-format';
 import type { AdapterPayload } from './lib/oauth-d1-adapter';
 import type { AuthData } from './types';
 
@@ -46,7 +47,7 @@ async function resolveToken(
   token: string,
   firstPartyOverride?: string,
   dpop?: { jkt: string; jti: string; expiresAt: number },
-): Promise<{ auth: AuthData; boundJkt: string | null; jtiFresh: boolean } | null> {
+): Promise<{ auth: AuthData; boundJkt: string | null; jtiFresh: boolean } | 'mcp_audience' | null> {
   const select = db
     .prepare(
       `SELECT m.payload, m.expires_at, u.email AS u_email, u.status AS u_status, ca.first_party AS ca_first_party
@@ -69,6 +70,8 @@ async function resolveToken(
   if (!found || found.expires_at < Date.now()) return null; // 過期視為不存在（同 D1Adapter.find）
   const row = JSON.parse(found.payload) as AdapterPayload;
   if (!row || typeof row !== 'object' || typeof row.client_id !== 'string' || !('user_id' in row)) return null;
+  // MCP OAuth token（payload 帶 aud，#113）只能用在 /mcp，不能打 REST（ADR-0014、RFC 8707）
+  if ('aud' in row) return 'mcp_audience';
 
   const clientId = row.client_id;
   const scopes = Array.isArray(row.scopes) ? row.scopes.filter((s): s is string => typeof s === 'string') : [];
@@ -104,12 +107,17 @@ export const bearerAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
   const parsed = parseAuthorization(header);
   if (!parsed) return fail({ kind: 'auth_failure', reason: 'malformed_authorization' });
   const { scheme, token } = parsed;
-  let resolved: Awaited<ReturnType<typeof resolveToken>> = null;
+  // 存取權杖只能用在公開 MCP（/mcp），不能打 REST（ADR-0014：token 只給發給它的服務用）。
+  // 它本來就不在 oauth_models 查得到，這裡明確擋下並記下原因，也省一次 D1 查詢。
+  if (looksLikeAccessToken(token)) return fail({ kind: 'auth_failure', reason: 'access_token_not_allowed' }, scheme);
+  let resolved: Exclude<Awaited<ReturnType<typeof resolveToken>>, 'mcp_audience'> = null;
   try {
     // proof 的純運算驗證（簽章、ath、時間窗）先做；要不要「採信」它的結果等 token 解出來再決定，
     // 所以無效 token 搭配壞 proof 仍然只記 invalid_token（不會變成會告警的 signature_error）。
     const checked: DpopChecked | undefined = scheme === 'DPoP' ? await checkDpopProof(c.req.raw, { accessToken: token }) : undefined;
-    resolved = await resolveToken(c.env.DB, token, (c.env as { TP_REQUEST_CLIENT_ID?: string }).TP_REQUEST_CLIENT_ID, checked?.ok ? checked : undefined);
+    const r = await resolveToken(c.env.DB, token, (c.env as { TP_REQUEST_CLIENT_ID?: string }).TP_REQUEST_CLIENT_ID, checked?.ok ? checked : undefined);
+    if (r === 'mcp_audience') return fail({ kind: 'auth_failure', reason: 'mcp_token_not_allowed' }, scheme);
+    resolved = r;
     if (resolved) {
       const who = { userId: resolved.auth.userId, clientId: resolved.auth.clientId };
       if (scheme === 'Bearer') {

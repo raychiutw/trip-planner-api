@@ -24,7 +24,7 @@
  * 並發：LWW。**刻意不** bump entry_pois_version（結構 OCC counter 專用，見 _entry_pois.ts）。
  * 回傳：{ entryId, poiId（re-point 後的 effective id）, type, note }。
  */
-import { logAudit, computeDiff } from '../../../../../../../lib/audit';
+import { logAudit, computeDiff, auditActor } from '../../../../../../../lib/audit';
 import { hasWritePermission, verifyEntryBelongsToTrip, requireAuth } from '../../../../../../../lib/permissions';
 import { AppError } from '../../../../../../../errors';
 import { detectGarbledText } from '../../../../../../../lib/validate';
@@ -226,7 +226,7 @@ export const onRequestPatch: PagesFunction<Env> = async (context) => {
     tableName: 'trip_entry_pois',
     recordId: eid,
     action: 'update',
-    changedBy: auth.email,
+    changedBy: auditActor(auth),
     diffJson: computeDiff(
       { poiId, type: existing.curType, note: existing.curNote, reservation: existing.curReservation },
       { poiId: effectivePoiId, type: finalType, note: finalNote, reservation: finalReservation },

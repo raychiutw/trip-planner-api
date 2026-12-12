@@ -8,6 +8,8 @@
  *   2. 通過後存一筆 AuthRequest（oauth_models，id = 隨機 32 bytes、TTL 10 分鐘，內容是驗過的參數），
  *      302 到 `${WEB_ORIGIN}/oauth/authorize?request_id=<id>`（WEB_ORIGIN 缺省用 PUBLIC_ORIGIN；都沒有 → 400）。
  *   3. 登入、同意頁由 web 負責，經 `/api/oauth/authorize/requests/:id`（見 authorize-requests.ts）完成。
+ * CIMD client（#113，`MCP_CIMD_ENABLED`）：client_id 是 metadata document 網址，取文件驗證（見 cimd.ts）；
+ * 必帶 `resource`＝公開 MCP 的網址（RFC 8707，否則 invalid_target）；loopback 回呼忽略 port；核發範圍一律 trips:read。
  * 網址只帶不透明的 request_id：redirect_uri 等參數都留在 server 端，web 無法竄改。
  * 例外：theme 為 light／dark（且只出現一次）時一併帶上，讓授權頁繪製前就套用 App 的明暗；其他值丟棄。
  * 例外：biometric_hint 為白名單值時一併帶上（登入前就要決定是否顯示專門鈕，此時讀不到需 bearer 的 GET requests/:id；僅顯示用）。
@@ -19,6 +21,9 @@ import { PARAM_BIOMETRIC_HINT, PARAM_THEME, isBiometricHint, isTheme } from '../
 import { buildClientRedirect } from '../../../lib/oauth-redirect';
 import { oauthErrorResponse } from '../../../errors';
 import { MOBILE_GATE_MESSAGE, isMobileClientId, mobileClientAllowed } from '../../../lib/mobile-oauth';
+import { getOidcIssuer } from '../../../lib/utils';
+import { cimdEnabled } from '../../../lib/oauth-server/authorization-server-metadata';
+import { mcpResourceUrl } from '../../../mcp/discovery';
 import type { Env } from '../../../env';
 
 /** 網頁端 origin：WEB_ORIGIN 優先，缺省用 PUBLIC_ORIGIN；都沒有則 null。 */
@@ -44,6 +49,8 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
     code_challenge: params.get('code_challenge') ?? undefined,
     code_challenge_method: params.get('code_challenge_method') ?? undefined,
     prompt: params.get('prompt') ?? undefined,
+    resource: params.get('resource') ?? undefined,
+    resourceCount: params.getAll('resource').length,
   };
 
   // mobile client 的環境閘門（自舊入口移植）：client 與 redirect_uri 必須與環境契約精確相符，否則不可導回 client → 400
@@ -51,15 +58,17 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
     return oauthErrorResponse('unauthorized_client', MOBILE_GATE_MESSAGE, 400);
   }
 
-  const client: ClientAppRow | null = req.client_id ? await loadClientApp(context.env.DB, req.client_id) : null;
+  const client: ClientAppRow | null = req.client_id
+    ? await loadClientApp(context.env.DB, req.client_id, { cimd: cimdEnabled(context.env), request: context.request })
+    : null;
 
-  const result = validateAuthorizeRequest(req, client);
+  const result = validateAuthorizeRequest(req, client, { mcpResource: mcpResourceUrl(context.env, context.request) });
   if ('code' in result && 'redirectableToClient' in result) {
     if (result.redirectableToClient && req.redirect_uri) {
       // validate 通過 redirect_uri 精確比對後才會是 redirectable，所以這裡不會導向未註冊的網址
       return new Response(null, {
         status: 302,
-        headers: { Location: buildClientRedirect(req.redirect_uri, { error: result.code, errorDescription: result.message, state: req.state ?? null }) },
+        headers: { Location: buildClientRedirect(req.redirect_uri, { iss: getOidcIssuer(context.env, context.request), error: result.code, errorDescription: result.message, state: req.state ?? null }) },
       });
     }
     return oauthErrorResponse(result.code, result.message, 400);

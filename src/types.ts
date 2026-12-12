@@ -83,6 +83,11 @@ export const ErrorCode = {
   AI_CONSENT_OWNER_REQUIRED: 'AI_CONSENT_OWNER_REQUIRED',
   AI_CONSENT_VERSION_MISMATCH: 'AI_CONSENT_VERSION_MISMATCH',
   AI_CONSENT_NOT_READY: 'AI_CONSENT_NOT_READY',
+  // 存取權杖（ADR-0014）
+  ACCESS_TOKEN_LIMIT_REACHED: 'ACCESS_TOKEN_LIMIT_REACHED',
+  ACCESS_TOKEN_NOT_FOUND: 'ACCESS_TOKEN_NOT_FOUND',
+  // 第三方授權：授權請求不存在、已過期、已使用或已失效（410；重送也沒用，要回 client 重新發起，#121）
+  OAUTH_REQUEST_GONE: 'OAUTH_REQUEST_GONE',
 } as const;
 
 export type ErrorCodeType = typeof ErrorCode[keyof typeof ErrorCode];
@@ -150,6 +155,9 @@ export const ERROR_MESSAGES: Record<ErrorCodeType, string> = {
   AI_CONSENT_OWNER_REQUIRED: '行程擁有者尚未同意 AI 資料處理',
   AI_CONSENT_VERSION_MISMATCH: 'AI 資料處理說明已更新，請重新確認',
   AI_CONSENT_NOT_READY: 'AI 資料處理說明尚未完成，暫時無法同意',
+  ACCESS_TOKEN_LIMIT_REACHED: '存取權杖已達上限，請先撤銷不用的存取權杖',
+  ACCESS_TOKEN_NOT_FOUND: '找不到此存取權杖',
+  OAUTH_REQUEST_GONE: '授權請求不存在、已過期或已使用',
 };
 
 // ---------------------------------------------------------------------------
@@ -199,4 +207,31 @@ export interface AuthData {
    * 不豁免的話，downscope（尚未取得 restrictTrip 的那一步）會被擋，整條 AI pipeline 斷掉。
    */
   isFirstPartyClient?: boolean;
+  /**
+   * 委派憑證（ADR-0014）：使用者把部分能力委派給第三方工具的憑證。有值時：
+   *   - `scopes` 是**存取範圍**（上限），缺少或空陣列一律拒絕（fail closed）；
+   *   - 不套用 `restrictTrip` 與第一方 client 的豁免；
+   *   - 能碰的行程由 `tripRange` 決定，再與當下的成員角色取交集。
+   * 第一方 session、自家受限 token、第一方 client 都不會有這個欄位。
+   */
+  delegated?: DelegatedCredential;
+}
+
+/** 委派憑證的種類：存取權杖（使用者自己產生、貼進第三方工具）或 MCP OAuth 簽發的 token。 */
+export type DelegatedCredentialKind = 'access_token' | 'mcp_oauth';
+
+/**
+ * 行程範圍：委派憑證能碰的行程。
+ *   - `all`：全部行程，每次請求依當下的 trip_permissions 即時判定（含之後新建或加入的行程）。
+ *   - `selected`：指定行程；被移出後即無法存取，被邀回後自動恢復（同樣看當下的成員角色）。
+ */
+export type TripRange =
+  | { kind: 'all' }
+  | { kind: 'selected'; tripIds: readonly string[] };
+
+export interface DelegatedCredential {
+  kind: DelegatedCredentialKind;
+  /** 憑證本身的 id（存取權杖表的列 id，或 OAuth grant id），供稽核與限流。 */
+  credentialId: string;
+  tripRange: TripRange;
 }

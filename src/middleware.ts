@@ -43,12 +43,33 @@ const ALLOW_METHODS = 'GET, POST, PUT, PATCH, DELETE, OPTIONS';
 const ALLOW_HEADERS = 'Authorization, Content-Type, DPoP, Idempotency-Key, X-Request-Scope';
 
 /**
+ * 公開的探索文件（PRM、授權伺服器探索文件、JWKS）：不含任何使用者資料、不收憑證，任何 Origin 都可讀。
+ * 瀏覽器端的 MCP client（例如 MCP Inspector）在瀏覽器裡做 OAuth 探索，不開放就讀不到（#112）。
+ */
+function isPublicMetadataPath(path: string): boolean {
+  return path.startsWith('/.well-known/') || path.startsWith('/api/oauth/.well-known/');
+}
+
+/**
  * 白名單內才放行；不在白名單（含 `null`、空字串）→ 403，連 preflight 也一樣。
  * 沒有 Origin（mobile、伺服器對伺服器）→ 直接放行。認證走 bearer，不開 credentials。
  */
 export const cors: MiddlewareHandler<AppEnv> = async (c, next) => {
   const origin = c.req.header('Origin');
   if (origin === undefined) return next();
+  if (isPublicMetadataPath(c.req.path)) {
+    // 只開 GET；不設 Allow-Credentials（`*` 本來就不能配憑證）
+    if (c.req.method === 'OPTIONS') {
+      c.header('Access-Control-Allow-Origin', '*');
+      c.header('Access-Control-Allow-Methods', 'GET, OPTIONS');
+      c.header('Access-Control-Allow-Headers', '*');
+      c.header('Access-Control-Max-Age', '600');
+      return c.body(null, 204);
+    }
+    await next();
+    c.header('Access-Control-Allow-Origin', '*');
+    return;
+  }
   if (!allowedOrigins(c.env).has(origin)) return errorResponse(new AppError('PERM_DENIED'));
 
   const setCorsHeaders = () => {

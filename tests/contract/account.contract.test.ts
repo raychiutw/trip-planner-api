@@ -35,6 +35,9 @@ const ROUTES: Array<[string, string, 'required' | 'optional']> = [
   ['get', '/api/account/ai-data-consent', 'required'],
   ['post', '/api/account/ai-data-consent', 'required'],
   ['delete', '/api/account/ai-data-consent', 'required'],
+  ['get', '/api/account/access-tokens', 'required'],
+  ['post', '/api/account/access-tokens', 'required'],
+  ['delete', '/api/account/access-tokens/{id}', 'required'],
   ['get', '/api/account/connected-apps', 'required'],
   ['delete', '/api/account/connected-apps/{client_id}', 'required'],
   ['get', '/api/account', 'required'],
@@ -240,6 +243,43 @@ describe('/api/account/ai-data-consent', () => {
 });
 
 // ───────── connected-apps ─────────
+
+describe('/api/account/access-tokens（存取權杖）', () => {
+  const R = '/api/account/access-tokens';
+  const RID = '/api/account/access-tokens/{id}';
+  it('POST 201（明文只此一次）→ GET 200 列表 → DELETE 200 → 再撤銷 404 ACCESS_TOKEN_NOT_FOUND', async () => {
+    const s = await sessionFor(db, 'acct-pat@test.com');
+    const created = await hit(R, 'post', R, { bearer: s.bearer, json: valid(S.Account_AccessTokenCreateBody, { name: 'MuseBot', scopes: ['trips:read'], tripRange: { kind: 'all' }, expiresInDays: 7 }) });
+    expect(created.status).toBe(201);
+    const body = await created.json() as { token: string; accessToken: { id: string } };
+    expectContract(S.Account_AccessTokenCreated, body);
+    const list = await hit(R, 'get', R, { bearer: s.bearer });
+    expect(list.status).toBe(200);
+    const listBody = await list.json();
+    expectContract(S.Account_AccessTokenList, listBody);
+    expect(JSON.stringify(listBody)).not.toContain(body.token);
+    const del = await hit(RID, 'delete', `${R}/${body.accessToken.id}`, { bearer: s.bearer });
+    expect(del.status).toBe(200);
+    expectContract(S.Account_AccessTokenRevoked, await del.json());
+    await expectApiError(await hit(RID, 'delete', `${R}/${body.accessToken.id}`, { bearer: s.bearer }), 404, 'ACCESS_TOKEN_NOT_FOUND');
+  });
+  it('POST 400（文件與 handler 都判定不合法）／409 ACCESS_TOKEN_LIMIT_REACHED', async () => {
+    const s = await sessionFor(db, 'acct-pat-limit@test.com');
+    for (const json of [{ name: '' }, { name: 'x', scopes: ['admin'] }, { name: 'x', expiresInDays: 0 }, { name: 'x', tripRange: { kind: 'selected', tripIds: [] } }, { name: 'x' }]) {
+      await expectApiError(await hit(R, 'post', R, { bearer: s.bearer, json: invalid(S.Account_AccessTokenCreateBody, json) }), 400, 'DATA_VALIDATION');
+    }
+    for (let i = 0; i < 10; i++) expect((await hit(R, 'post', R, { bearer: s.bearer, json: { name: `t${i}`, expiresInDays: 30 } })).status).toBe(201);
+    await expectApiError(await hit(R, 'post', R, { bearer: s.bearer, json: { name: 'over', expiresInDays: 30 } }), 409, 'ACCESS_TOKEN_LIMIT_REACHED');
+  });
+  it('未登入 → 401；第三方 client／受限 token → 403', async () => {
+    await expectApiError(await hit(R, 'get', R), 401, 'AUTH_REQUIRED');
+    await expectApiError(await hit(R, 'post', R, { json: { name: 'x' } }), 401, 'AUTH_REQUIRED');
+    await expectApiError(await hit(RID, 'delete', `${R}/x`), 401, 'AUTH_REQUIRED');
+    await expectApiError(await hit(R, 'get', R, { bearer: thirdPartyBearer }), 403, 'PERM_DENIED');
+    await expectApiError(await hit(R, 'post', R, { bearer: restrictedBearer, json: { name: 'x' } }), 403, 'PERM_DENIED');
+    await expectApiError(await hit(RID, 'delete', `${R}/x`, { bearer: thirdPartyBearer }), 403, 'PERM_DENIED');
+  });
+});
 
 describe('/api/account/connected-apps', () => {
   it('GET 列出授權；DELETE 撤銷 → 200；再撤銷 → 404 CONSENT_NOT_FOUND', async () => {

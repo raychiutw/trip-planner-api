@@ -1,5 +1,5 @@
 import { requireAuth, requireTripReadAccess, requireTripWrite } from '../../../../lib/permissions';
-import { logAudit } from '../../../../lib/audit';
+import { logAudit, auditActor } from '../../../../lib/audit';
 import { AppError } from '../../../../errors';
 import { json, getAuth, publicIfAnonymous } from '../../../../lib/utils';
 import type { Env } from '../../../../env';
@@ -167,7 +167,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       tableName: 'trip_days',
       recordId: newDayId,
       action: 'insert',
-      changedBy: auth.email,
+      changedBy: auditActor(auth),
       diffJson: JSON.stringify({ day_num: newDayNum, date: newDate, day_of_week: dayOfWeek }),
     });
   }

@@ -8,9 +8,11 @@
  * caller (data_source='cloned', published=0). POIs use fill-null. Per-user rate
  * limit + trips cap precede the shared new-trip creation and compensation flow.
  */
-import { requireAuth, assertNotTripRestricted } from '../../../../lib/permissions';
+import { auditActor } from '../../../../lib/audit';
+import { requireAuth, assertCanCreateTrip } from '../../../../lib/permissions';
 import { json } from '../../../../lib/utils';
-import { AppError } from '../../../../errors';
+import { AppError, buildRateLimitResponse } from '../../../../errors';
+import { ERROR_MESSAGES } from '../../../../types';
 import { resolveActiveShare, parseVisibleSections, type ShareSection } from '../../../../lib/share';
 import { assertTripCap } from '../../../../lib/trip-write';
 import { createTripFromPlan, type NewTripPlan } from '../../../../lib/create-trip';
@@ -36,40 +38,33 @@ const poiFrom = (r: Row): FindOrCreatePoiData => ({
   source: 'imported',
 });
 
-function notFound(): Response {
-  return new Response(JSON.stringify({ error: 'NOT_FOUND' }), { status: 404, headers: { 'Content-Type': 'application/json' } });
-}
+// 錯誤一律是標準 AppError（ApiError 形狀）；未知／撤銷／過期的分享回應一致，刻意不可區分。
+const notFound = () => new AppError('DATA_NOT_FOUND', '分享連結不存在或已失效');
+const rateLimited = (retryAfter: number | undefined) => buildRateLimitResponse(retryAfter ?? 3600, {
+  error: { code: 'SYS_RATE_LIMIT', message: ERROR_MESSAGES.SYS_RATE_LIMIT },
+});
 
 export const onRequestPost: PagesFunction<Env> = async (context) => {
   const auth = requireAuth(context);
   // v2.55.56: 受限 token 只做單一 trip 內容編輯 — 不可 clone（建立新 trip）。
-  assertNotTripRestricted(auth);
+  // 委派憑證要 trips:write＋全部行程範圍（#118）。
+  assertCanCreateTrip(auth);
   if (!auth.userId) throw new AppError('AUTH_REQUIRED', '需登入才能複製行程');
   const { token } = context.params as { token: string };
   const db = context.env.DB;
 
   const share = await resolveActiveShare(db, token);
-  if (!share) return notFound(); // unknown / revoked / expired — uniform 404
+  if (!share) throw notFound(); // unknown / revoked / expired — uniform 404
 
   // Rate limit: per-IP pre-gate (defence-in-depth) + per-user, then absolute trip cap.
   // Count the ATTEMPT up-front (await, not fire-and-forget) — a failing clone still burns
   // hundreds of D1 subrequests, and concurrent requests serialize against a committed count.
   const ipBucket = `clone:ip:${clientIp(context.request)}`;
   const ipRl = await checkRateLimit(db, ipBucket, RATE_LIMITS.CLONE_PER_IP);
-  if (!ipRl.ok) {
-    return new Response(JSON.stringify({ error: 'RATE_LIMIT' }), {
-      status: 429,
-      headers: { 'Content-Type': 'application/json', 'Retry-After': String(ipRl.retryAfter ?? 3600) },
-    });
-  }
+  if (!ipRl.ok) return rateLimited(ipRl.retryAfter);
   const bucket = `clone:user:${auth.userId}`;
   const rl = await checkRateLimit(db, bucket, RATE_LIMITS.CLONE_PER_USER);
-  if (!rl.ok) {
-    return new Response(JSON.stringify({ error: 'RATE_LIMIT' }), {
-      status: 429,
-      headers: { 'Content-Type': 'application/json', 'Retry-After': String(rl.retryAfter ?? 3600) },
-    });
-  }
+  if (!rl.ok) return rateLimited(rl.retryAfter);
   await bumpRateLimit(db, ipBucket, RATE_LIMITS.CLONE_PER_IP);
   await bumpRateLimit(db, bucket, RATE_LIMITS.CLONE_PER_USER);
   await assertTripCap(db, auth.userId);
@@ -98,7 +93,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     noteRead('trip_pretrip_notes', wants('pretrip')),
     noteRead('trip_emergency_contacts', wants('emergency')),
   ]);
-  if (!trip) return notFound();
+  if (!trip) throw notFound();
 
   const tripId = `cln-${crypto.randomUUID()}`;
 
@@ -158,7 +153,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       mode: s.mode as string, submode: (s.submode as string | null) ?? null, min: s.min as number | null,
       distanceM: s.distance_m as number | null, source: s.source as string | null,
       noTravel: s.no_travel === 1 ? 1 : null })),
-    audit: { changedBy: auth.email || auth.userId, diff: { via: 'share-clone', sourceTripId: src } },
+    audit: { changedBy: auditActor(auth) || auth.userId, diff: { via: 'share-clone', sourceTripId: src } },
     failureDetail: '複製失敗，請稍後重試',
   };
   await createTripFromPlan(db, plan);

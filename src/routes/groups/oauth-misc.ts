@@ -5,6 +5,7 @@ import { PARAM_BIOMETRIC_HINT, PARAM_BIOMETRIC_INTENT, PARAM_THEME } from '../..
 import { legacyRoute } from '../../legacy';
 import { ApiError } from '../../schemas/common';
 import {
+  OauthMisc_AuthRequestApproveBody,
   OauthMisc_AuthRequestInfo, OauthMisc_AuthRequestIntentBody, OauthMisc_AuthorizeQuery, OauthMisc_ClientInfo,
   OauthMisc_ClientInfoQuery, OauthMisc_DownscopeBody, OauthMisc_JwkSet,
   OauthMisc_MintRestrictedBody, OauthMisc_OAuthError, OauthMisc_OpenIdConfiguration, OauthMisc_RedirectTo,
@@ -12,6 +13,7 @@ import {
 } from '../../schemas/oauth-misc';
 import { onRequestGet as jwksGet } from '../handlers/oauth/.well-known/jwks.json';
 import { onRequestGet as openidConfigGet } from '../handlers/oauth/.well-known/openid-configuration';
+import { RFC8414_METADATA_PATH } from '../../lib/oauth-server/authorization-server-metadata';
 import { onRequestGet as authorizeGet } from '../handlers/oauth/authorize';
 import { onRequestGet as authRequestGet, onRequestPost as authRequestDecide, onRequestPostIntent as authRequestIntent } from '../handlers/oauth/authorize-requests';
 import { onRequestGet as clientInfoGet } from '../handlers/oauth/client-info';
@@ -31,11 +33,16 @@ import { onRequestGet as userinfoGet } from '../handlers/oauth/userinfo';
 export function registerOauthMiscRoutes(app: OpenAPIHono<AppEnv>): void {
   const err = (description: string) => ({ description, schema: ApiError });
   const oerr = (description: string) => ({ description, schema: OauthMisc_OAuthError });
+  // 授權請求不能再用（#121）：與勾選錯誤（400 DATA_VALIDATION，可修正重送）分開，web 依錯誤碼直接顯示過期
+  const gone = err('授權請求不存在、已過期、已使用，或 client 已停用／redirect_uri 已取消註冊（OAUTH_REQUEST_GONE）；重送也沒用，要回 client 重新發起授權');
 
   legacyRoute(app, { method: 'get', path: '/api/oauth/.well-known/jwks.json', auth: 'none', handler: jwksGet, summary: 'OIDC JWKS',
     docs: { responses: { 200: { description: 'JWK Set（未設定簽章金鑰時 keys 為空陣列）', schema: OauthMisc_JwkSet } } } });
   legacyRoute(app, { method: 'get', path: '/api/oauth/.well-known/openid-configuration', auth: 'none', handler: openidConfigGet, summary: 'OIDC discovery',
     docs: { responses: { 200: { description: 'OIDC Discovery metadata', schema: OauthMisc_OpenIdConfiguration } } } });
+  // RFC 8414 §3.1 path insertion（issuer = <origin>/api/oauth）；內容與 OIDC Discovery 相同（#112）
+  legacyRoute(app, { method: 'get', path: RFC8414_METADATA_PATH, auth: 'none', handler: openidConfigGet, summary: 'OAuth 授權伺服器探索文件（RFC 8414）',
+    docs: { responses: { 200: { description: 'RFC 8414 Authorization Server Metadata（與 OIDC Discovery 相同）', schema: OauthMisc_OpenIdConfiguration } } } });
   legacyRoute(app, { method: 'get', path: '/api/oauth/authorize', auth: 'none', handler: authorizeGet, summary: '第三方授權入口（存 AuthRequest 並導向 web）',
     docs: { query: OauthMisc_AuthorizeQuery, responses: {
       302: { description: `通過驗證：Location 為 \`\${WEB_ORIGIN}/oauth/authorize?request_id=<id>\`（${PARAM_BIOMETRIC_HINT} 為白名單值時多帶 \`&${PARAM_BIOMETRIC_HINT}=<值>\`；${PARAM_THEME} 為 light／dark 時多帶 \`&${PARAM_THEME}=<值>\`；皆僅顯示用）；可導回 client 的驗證錯誤：Location 為 redirect_uri?error=...&error_description=...&state=...（無 JSON 內容）。舊版 App 帶的 prompt=login、biometric_intent、expected_account 一律忽略（重新驗證模式已移除），不報錯也不帶進 Location` },
@@ -44,24 +51,31 @@ export function registerOauthMiscRoutes(app: OpenAPIHono<AppEnv>): void {
   legacyRoute(app, { method: 'get', path: '/api/oauth/authorize/requests/:id', auth: 'required', handler: authRequestGet, summary: '授權請求的同意畫面資料',
     docs: { responses: {
       200: { description: '同意畫面用資料', schema: OauthMisc_AuthRequestInfo },
-      400: err('授權請求不存在、已過期或已使用（DATA_VALIDATION）'),
       401: err('沒有有效 bearer'),
       403: err('service token 沒有使用者身份（PERM_DENIED）'),
+      410: gone,
     } } });
   const decide = (verb: string) => ({ responses: {
     200: { description: `${verb}：回帶 code 或 error 的 redirect_to（由 server 端存的 redirect_uri 組成）`, schema: OauthMisc_RedirectTo },
-    400: { description: '授權請求不存在、已過期、已使用，或 client 已停用（DATA_VALIDATION，ApiError 形狀）；mobile client 與環境不符（unauthorized_client，OAuth 扁平形狀，且該授權請求已被消耗）', schema: z.union([ApiError, OauthMisc_OAuthError]) },
+    400: oerr('mobile client 與環境不符（unauthorized_client，OAuth 扁平形狀，且該授權請求已被消耗）'),
     401: err('沒有有效 bearer'),
     403: err('service token 沒有使用者身份（PERM_DENIED）'),
+    410: gone,
   } });
-  legacyRoute(app, { method: 'post', path: '/api/oauth/authorize/requests/:id/approve', auth: 'required', handler: authRequestDecide, summary: '同意授權（回 redirect_to）', docs: decide('同意') });
+  const approveDocs = decide('同意');
+  legacyRoute(app, { method: 'post', path: '/api/oauth/authorize/requests/:id/approve', auth: 'required', handler: authRequestDecide, summary: '同意授權（回 redirect_to）',
+    docs: { body: OauthMisc_AuthRequestApproveBody, bodyRequired: false, responses: {
+      ...approveDocs.responses,
+      400: { description: 'body 不合規則（DATA_VALIDATION，ApiError 形狀：JSON 無效、形狀不對、勾了 GET scopes 以外的範圍、沒勾 trips:read、指定了不屬於自己的行程，或對非 MCP 授權帶 scopes／trip_range；這些情況授權請求不會被消耗，可修正後重送）；mobile client 與環境不符（unauthorized_client，OAuth 扁平形狀，且該授權請求已被消耗）', schema: z.union([ApiError, OauthMisc_OAuthError]) },
+    } } });
   legacyRoute(app, { method: 'post', path: '/api/oauth/authorize/requests/:id/deny', auth: 'required', handler: authRequestDecide, summary: '拒絕授權（回 redirect_to）', docs: decide('拒絕') });
   legacyRoute(app, { method: 'post', path: '/api/oauth/authorize/requests/:id/intent', auth: 'required', handler: authRequestIntent, summary: `記下生物辨識意圖（批准時由 server 在 redirect_to 加 ${PARAM_BIOMETRIC_INTENT}）`,
     docs: { body: OauthMisc_AuthRequestIntentBody, responses: {
       204: { description: '已記下（綁定目前使用者；null 為清除）' },
-      400: err('授權請求不存在、已過期或已使用，或 intent 值不合法（只收 enable 或 null）（DATA_VALIDATION）'),
+      400: err('intent 值不合法（只收 enable 或 null）（DATA_VALIDATION）'),
       401: err('沒有有效 bearer'),
       403: err('service token 沒有使用者身份（PERM_DENIED）'),
+      410: gone,
     } } });
   legacyRoute(app, { method: 'get', path: '/api/oauth/client-info', auth: 'none', handler: clientInfoGet, summary: 'client 公開資訊',
     docs: { query: OauthMisc_ClientInfoQuery, responses: {

@@ -76,7 +76,7 @@ describe('舊的重新驗證參數一律忽略', () => {
     expect(res.status).toBe(200);
     const loc = await redirectTo(res);
     expect(loc.origin + loc.pathname).toBe(CB);
-    expect([...loc.searchParams.keys()].sort()).toEqual(['code', 'state']);
+    expect([...loc.searchParams.keys()].sort()).toEqual(['code', 'iss', 'state']);
   });
 
   it('web 登入頁按鈕記下 enable 意圖 → 批准時照常帶 biometric_intent=enable（帶舊參數的請求也一樣）', async () => {

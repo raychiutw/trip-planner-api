@@ -1,4 +1,4 @@
-import { logAudit } from '../../../../../../lib/audit';
+import { logAudit, auditActor } from '../../../../../../lib/audit';
 import { requireAuth, requireTripWrite } from '../../../../../../lib/permissions';
 import { AppError } from '../../../../../../errors';
 import { json } from '../../../../../../lib/utils';
@@ -60,7 +60,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   const db = context.env.DB;
   // Phase 1（移除全域 admin / D4）：rollback 改 per-trip owner gate（owner/member 可 rollback 自己 trip）。
   await requireTripWrite(db, auth, id);
-  const changedBy = auth.email;
+  const changedBy = auditActor(auth);
 
   const auditRow = await db
     .prepare('SELECT * FROM audit_log WHERE id = ? AND trip_id = ?')

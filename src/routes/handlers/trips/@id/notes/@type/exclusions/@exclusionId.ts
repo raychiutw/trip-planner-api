@@ -1,5 +1,5 @@
 import { requireAuth, requireTripWrite } from '../../../../../../../lib/permissions';
-import { logAudit } from '../../../../../../../lib/audit';
+import { logAudit, auditActor } from '../../../../../../../lib/audit';
 import { AppError } from '../../../../../../../errors';
 import { isNoteAiDocType } from '../../../../../../../lib/note-ai';
 import { json, parseIntParam } from '../../../../../../../lib/utils';
@@ -25,7 +25,7 @@ export const onRequestDelete: PagesFunction<Env> = async (context) => {
     tableName: 'trip_note_ai_exclusions',
     recordId: exclusionId,
     action: 'delete',
-    changedBy: auth.email,
+    changedBy: auditActor(auth),
     diffJson: JSON.stringify(exclusion),
   });
   return json({ ok: true });

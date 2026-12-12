@@ -1,5 +1,5 @@
-import { logAudit, computeDiff } from '../../../../../lib/audit';
-import { hasWritePermission, verifyEntryBelongsToTrip, requireAuth, requireTripReadAccess } from '../../../../../lib/permissions';
+import { logAudit, computeDiff, auditActor } from '../../../../../lib/audit';
+import { hasWritePermission, verifyEntryBelongsToTrip, requireAuth, requireTripReadAccess, requireTripRoleWrite } from '../../../../../lib/permissions';
 import { AppError } from '../../../../../errors';
 import { TIME_RE, parseTime } from '../../../../../lib/time';
 import { detectGarbledText } from '../../../../../lib/validate';
@@ -84,7 +84,7 @@ export const onRequestPatch: PagesFunction<Env> = async (context) => {
   const eid = parseIntParam(eidStr);
   if (!eid) throw new AppError('DATA_VALIDATION', 'ID 格式錯誤');
   const db = context.env.DB;
-  const changedBy = auth.email;
+  const changedBy = auditActor(auth);
 
   const [hasPerm, belongsToTrip] = await Promise.all([
     hasWritePermission(db, auth, id),
@@ -239,13 +239,13 @@ export const onRequestDelete: PagesFunction<Env> = async (context) => {
   const eid = parseIntParam(eidStr);
   if (!eid) throw new AppError('DATA_VALIDATION', 'ID 格式錯誤');
   const db = context.env.DB;
-  const changedBy = auth.email;
+  const changedBy = auditActor(auth);
 
-  const [hasPerm2, belongsToTrip2] = await Promise.all([
-    hasWritePermission(db, auth, id),
+  // 委派憑證要 trips:delete（不是 trips:write）；其他憑證同 requireTripWrite。
+  const [, belongsToTrip2] = await Promise.all([
+    requireTripRoleWrite(db, auth, id, 'trips:delete'),
     verifyEntryBelongsToTrip(db, eid, id),
   ]);
-  if (!hasPerm2) throw new AppError('PERM_DENIED');
   if (!belongsToTrip2) throw new AppError('DATA_NOT_FOUND');
 
   const oldRow = await db.prepare('SELECT * FROM trip_entries WHERE id = ?').bind(eid).first() as Record<string, unknown> | null;

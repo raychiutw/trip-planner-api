@@ -3,11 +3,14 @@
  *   GET  → list this trip's share links (NO token / token_hash ever returned).
  *   POST → create a new share link; returns the raw token ONCE (only chance to copy).
  *
- * Auth: requireAuth + requireTripWrite(tripId) — re-checked LIVE on every call
- * (never trusts created_by as a standing grant). PR2 adds PATCH section/expiry edits;
+ * Auth: requireAuth + requireTripRoleWrite(tripId, 'trips:manage') — re-checked LIVE on every call
+ * (never trusts created_by as a standing grant). 非委派憑證等同 requireTripWrite；委派憑證（ADR-0014）
+ * 要 trips:manage（分享連結會把行程內容公開出去，屬管理，不是一般寫入）＋擁有者或成員。
+ * 建立／修改／刪除寫 audit_log（不記 token 與 token_hash）。 PR2 adds PATCH section/expiry edits;
  * revoke/delete live in shares/[shareId].ts.
  */
-import { requireAuth, requireTripWrite } from '../../../../lib/permissions';
+import { requireAuth, requireTripRoleWrite } from '../../../../lib/permissions';
+import { logAudit, auditActor } from '../../../../lib/audit';
 import { AppError } from '../../../../errors';
 import { json } from '../../../../lib/utils';
 import {
@@ -24,7 +27,7 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
   const db = context.env.DB;
   // Intentional: listing/managing share links is a WRITE-tier capability — a viewer
   // collaborator (read-only) cannot see or manage links. Do NOT relax to hasPermission.
-  await requireTripWrite(db, requireAuth(context), id);
+  await requireTripRoleWrite(db, requireAuth(context), id, 'trips:manage');
 
   // Includes revoked-but-not-deleted rows so retained view_count analytics stay reachable.
   const { results } = await db
@@ -41,7 +44,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   const { id } = context.params as { id: string };
   const db = context.env.DB;
   const auth = requireAuth(context);
-  await requireTripWrite(db, auth, id);
+  await requireTripRoleWrite(db, auth, id, 'trips:manage');
 
   const body = (await context.request.json().catch(() => ({}))) as Record<string, unknown>;
   const visible = sanitizeVisibleSections(
@@ -64,6 +67,14 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
         .bind(id, tokenHash, label, JSON.stringify(visible), expiresAt, anonymous, auth.userId ?? '')
         .first<{ id: number }>();
       if (!row?.id) throw new AppError('SYS_DB_ERROR', '建立分享連結失敗');
+      await logAudit(db, {
+        tripId: id,
+        tableName: 'trip_shares',
+        recordId: row.id,
+        action: 'insert',
+        changedBy: auditActor(auth),
+        diffJson: JSON.stringify({ label, visibleSections: visible, expiresAt, anonymous }),
+      });
       // raw token returned ONCE — only the hash is persisted.
       return json({
         id: row.id,

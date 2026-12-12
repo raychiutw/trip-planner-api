@@ -18,63 +18,16 @@
  * OAuth。修法是把 issuer 收斂到 `getOidcIssuer()` 單一真相，兩邊共用；
  * `tests/api/oauth-id-token.test.ts` 直接比對兩者字串相等來守住。
  *
+ * #112：內容收斂到 `buildAuthorizationServerMetadata()`，與 RFC 8414 的
+ * `/.well-known/oauth-authorization-server/api/oauth` 共用同一份，欄位說明見該檔。
+ *
  * Issuer 由 `getOidcIssuer()` 產生（PUBLIC_ORIGIN 優先、fallback request origin），
  * 避免 hardcode prod URL —— local dev / preview / prod 都正確，且不信任
  * attacker-spoofable 的 Host header。
  */
 
-import { getOidcIssuer } from '../../../../lib/utils';
+import type { Env } from '../../../../env';
+import { authorizationServerMetadataResponse } from '../../../../lib/oauth-server/authorization-server-metadata';
 
-interface OpenIDProviderMetadata {
-  issuer: string;
-  authorization_endpoint: string;
-  token_endpoint: string;
-  userinfo_endpoint: string;
-  jwks_uri: string;
-  registration_endpoint?: string;
-  revocation_endpoint: string;
-  end_session_endpoint?: string;
-  scopes_supported: string[];
-  response_types_supported: string[];
-  grant_types_supported: string[];
-  subject_types_supported: string[];
-  id_token_signing_alg_values_supported: string[];
-  token_endpoint_auth_methods_supported: string[];
-  code_challenge_methods_supported: string[];
-  claims_supported: string[];
-}
-
-export const onRequestGet: PagesFunction<{ PUBLIC_ORIGIN?: string }> = async (context) => {
-  // 與 id_token 的 `iss` 共用同一個 helper —— 兩邊各自組字串正是 v2.55.84 以前
-  // drift 的成因。順帶修掉這裡原本直接用 `new URL(request.url).origin` 而信任
-  // attacker-spoofable Host header 的問題（`_id_token.ts` 早就改用 PUBLIC_ORIGIN
-  // 了，discovery 卻沒跟上）。
-  const base = getOidcIssuer(context.env, context.request);
-
-  const metadata: OpenIDProviderMetadata = {
-    issuer: base,
-    authorization_endpoint: `${base}/authorize`,
-    token_endpoint: `${base}/token`,
-    userinfo_endpoint: `${base}/userinfo`,
-    jwks_uri: `${base}/.well-known/jwks.json`,
-    revocation_endpoint: `${base}/revoke`,
-    // V2-P1：暫不開 dynamic client registration（V2-P4 才考慮）
-    // registration_endpoint: `${base}/register`,
-    scopes_supported: ['openid', 'profile', 'email', 'offline_access'],
-    response_types_supported: ['code'],
-    grant_types_supported: ['authorization_code', 'refresh_token'],
-    subject_types_supported: ['public'],
-    id_token_signing_alg_values_supported: ['RS256'],
-    token_endpoint_auth_methods_supported: ['client_secret_basic', 'client_secret_post', 'none'],
-    code_challenge_methods_supported: ['S256'],
-    claims_supported: ['sub', 'iss', 'aud', 'exp', 'iat', 'email', 'email_verified', 'name', 'picture'],
-  };
-
-  return new Response(JSON.stringify(metadata, null, 2), {
-    headers: {
-      'content-type': 'application/json; charset=utf-8',
-      // 24h CDN cache — discovery doc 變動極少，cache 大幅減少 cold-start cost
-      'cache-control': 'public, max-age=86400',
-    },
-  });
-};
+export const onRequestGet: PagesFunction<Env> = async (context) =>
+  authorizationServerMetadataResponse(context.env, context.request);

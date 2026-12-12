@@ -5,6 +5,7 @@
  * 新 api 只有 bearer，所以改成以下條件全部成立才放行，否則一律 AUTH_REQUIRED／PERM_DENIED：
  *   1. 有 user-bound token（service token／client_credentials 沒有 user_id → 401）。
  *   2. 不是 trip-scoped 受限 token（自家 AI 的 downscope token 不得碰帳號層級操作）。
+ *      也不是委派憑證（存取權杖、MCP OAuth token）：帳號層級操作不在任何存取範圍內（ADR-0014）。
  *   3. token 所屬的 client 不得是「已註冊且非第一方」的 client。
  *      舊 cookie session 等於「本人在自家 web」，第三方 OAuth app 拿到的 token
  *      （即使只有 openid/profile）不應能刪帳號、撤銷別人授權或發 AI 授權。

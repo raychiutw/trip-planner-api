@@ -1,7 +1,8 @@
-import { logAudit } from '../../lib/audit';
-import { requireAuth, hasOpsScope, assertNotTripRestricted } from '../../lib/permissions';
+import { logAudit, auditActor } from '../../lib/audit';
+import { requireAuth, hasOpsScope, assertCanCreateTrip } from '../../lib/permissions';
 import { AppError } from '../../errors';
-import { generateUniqueTripId } from '../../lib/trip-write';
+import { assertTripCap, generateUniqueTripId } from '../../lib/trip-write';
+import { consumeIpAndUserBuckets, RATE_LIMITS } from '../../lib/rate-limit';
 import { json, getAuth, parseJsonBody } from '../../lib/utils';
 import type { Env } from '../../env';
 
@@ -43,7 +44,8 @@ function nullableNum(val: unknown): number | null {
 export const onRequestPost: PagesFunction<Env> = async (context) => {
   const auth = requireAuth(context);
   // v2.55.56: 受限 token 只做單一 trip 的內容編輯 — 不可建立新 trip。
-  assertNotTripRestricted(auth);
+  // 委派憑證要 trips:write＋全部行程範圍（#118）。
+  assertCanCreateTrip(auth);
 
   const body = await parseJsonBody<Record<string, unknown>>(context.request);
 
@@ -102,7 +104,18 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     );
   }
 
+  if (!auth.userId) throw new AppError('AUTH_REQUIRED', '需 V2 OAuth 登入才能建立行程');
   const db = context.env.DB;
+
+  // #119：比照 clone — per-IP 預檢＋per-user 限流，再檢查行程數上限（與匯入、clone 同一個 assertTripCap）。
+  // 先計入這一次嘗試，第 maxAttempts+1 次起回 429。經 MCP 時 clientIp＝cred:<id>，即 per-credential。
+  // 計數放在 body 驗證之後：驗證只是記憶體內的欄位檢查，打錯欄位的請求不該耗掉額度（匯入則因要讀最多 512KB body 而先計數）。
+  const limited = await consumeIpAndUserBuckets(db, context.request, 'trip-create', auth.userId, {
+    perIp: RATE_LIMITS.TRIP_CREATE_PER_IP, perUser: RATE_LIMITS.TRIP_CREATE_PER_USER,
+  });
+  if (limited) return limited;
+  await assertTripCap(db, auth.userId);
+
   // ID 由後端產生並保證未被使用（撞號自動重生，不對呼叫端拋 DATA_CONFLICT ——
   // 呼叫端已無從選擇 id，怪它撞號沒有道理，也沒有自救方式）。
   const id = await generateUniqueTripId(db, name);
@@ -113,7 +126,6 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   // Added data_source/lang.
   // Migration 0068 (v2.31.36): DROP default_travel_mode + 5 self_drive_* — dead columns（UI 收集但 backend 沒讀）。
   // V2 cutover phase 2: trips.owner email column dropped, NOT NULL owner_user_id only。
-  if (!auth.userId) throw new AppError('AUTH_REQUIRED', '需 V2 OAuth 登入才能建立行程');
   stmts.push(
     db.prepare(
       'INSERT INTO trips (id, name, owner_user_id, title, description, countries, published, data_source, lang) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
@@ -173,7 +185,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     tableName: 'trips',
     recordId: null,
     action: 'insert',
-    changedBy: auth.email,
+    changedBy: auditActor(auth),
     diffJson: JSON.stringify(body),
   });
 

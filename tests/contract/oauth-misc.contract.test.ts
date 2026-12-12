@@ -46,6 +46,13 @@ const errBody = async (res: Response, schema: typeof ApiError | typeof OauthMisc
 const sent = <T>(schema: Parameters<typeof expectContract>[0], value: T): T => { expectContract(schema, value); return value; };
 const docRejects = (schema: Parameters<typeof expectContract>[0], value: unknown) => expect(contractIssues(schema, value)).not.toEqual([]);
 const json = async (res: Response) => res.json();
+/** 授權請求不能再用：410 + OAUTH_REQUEST_GONE（ApiError 形狀，#121）。 */
+const expectGone = async (res: Response) => {
+  expect(res.status).toBe(410);
+  const body = await res.json() as { error: { code: string } };
+  expectContract(ApiError, body);
+  expect(body.error.code).toBe('OAUTH_REQUEST_GONE');
+};
 
 beforeAll(async () => {
   db = await createTestDb();
@@ -101,6 +108,14 @@ describe('jwks／openid-configuration', () => {
     expect(res.status).toBe(200);
     expectContract(OauthMisc_OpenIdConfiguration, await json(res));
   });
+
+  it('GET RFC 8414 探索文件（含 CIMD 旗標開啟時）', async () => {
+    const res = track('GET rfc8414', await api.get('/.well-known/oauth-authorization-server/api/oauth'));
+    expect(res.status).toBe(200);
+    expectContract(OauthMisc_OpenIdConfiguration, await json(res));
+    const cimd = await createApi({ env: mockEnv(db, { MCP_CIMD_ENABLED: 'true' }) }).get('/.well-known/oauth-authorization-server/api/oauth');
+    expectContract(OauthMisc_OpenIdConfiguration, await json(cimd));
+  });
 });
 
 describe('authorize／authorize requests', () => {
@@ -151,7 +166,7 @@ describe('authorize／authorize requests', () => {
   }
   const BASE = '/api/oauth/authorize/requests';
 
-  it('GET requests/:id → 200；缺 bearer 401；service token 403；不存在 400', async () => {
+  it('GET requests/:id → 200；缺 bearer 401；service token 403；不存在 410 OAUTH_REQUEST_GONE', async () => {
     const id = await putRequest();
     const ok = track('GET requests', await api.request('GET', `${BASE}/${id}`, { as: `${P}user@test.com` }));
     expect(ok.status).toBe(200);
@@ -161,8 +176,7 @@ describe('authorize／authorize requests', () => {
     expect(r401.status).toBe(401); await errBody(r401);
     const r403 = track('GET requests', await api.request('GET', `${BASE}/${id}`, { bearer: await noUserToken('g') }));
     expect(r403.status).toBe(403); await errBody(r403);
-    const r400 = track('GET requests', await api.request('GET', `${BASE}/${P}nope`, { as: `${P}user@test.com` }));
-    expect(r400.status).toBe(400); await errBody(r400);
+    await expectGone(track('GET requests', await api.request('GET', `${BASE}/${P}nope`, { as: `${P}user@test.com` })));
   });
 
   const USER = `${P}user@test.com`;
@@ -186,7 +200,7 @@ describe('authorize／authorize requests', () => {
     const ok = track('POST approve', await api.request('POST', `${BASE}/${loc.searchParams.get('request_id')}/approve`, { bearer: await api.tokenFor(USER) }));
     expect(ok.status).toBe(200);
     const okLoc = new URL(((await json(ok)) as { redirect_to: string }).redirect_to);
-    expect([...okLoc.searchParams.keys()].sort()).toEqual(['code', 'state']);
+    expect([...okLoc.searchParams.keys()].sort()).toEqual(['code', 'iss', 'state']);
   });
 
   it('GET requests/:id：from_app／biometric_hint 欄位（faceid／generic／沒帶）', async () => {
@@ -203,7 +217,7 @@ describe('authorize／authorize requests', () => {
     expect(await mk()).toMatchObject({ from_app: false, biometric_hint: null });
   });
 
-  it('POST requests/:id/intent → 204；401／403／400（不存在、值不合法，含已移除的 disable）', async () => {
+  it('POST requests/:id/intent → 204；401／403；410（不存在）；400（值不合法，含已移除的 disable）', async () => {
     const K = 'POST intent';
     const call = (id: string, init: Parameters<typeof api.request>[2]) => api.request('POST', `${BASE}/${id}/intent`, init);
     const ok = track(K, await call(await putRequest(), { as: USER, json: sent(OauthMisc_AuthRequestIntentBody, { intent: 'enable' }) }));
@@ -216,8 +230,7 @@ describe('authorize／authorize requests', () => {
     const r403 = track(K, await call(await putRequest(), { bearer: await noUserToken('intent'), json: { intent: 'enable' } }));
     expect(r403.status).toBe(403); await errBody(r403);
 
-    const missing = track(K, await call(`${P}nope`, { as: USER, json: { intent: 'enable' } }));
-    expect(missing.status).toBe(400); await errBody(missing);
+    await expectGone(track(K, await call(`${P}nope`, { as: USER, json: { intent: 'enable' } })));
     docRejects(OauthMisc_AuthRequestIntentBody, { intent: 'delete-all' });
     const badValue = track(K, await call(await putRequest(), { as: USER, json: { intent: 'delete-all' } }));
     expect(badValue.status).toBe(400); await errBody(badValue);
@@ -226,7 +239,7 @@ describe('authorize／authorize requests', () => {
     expect(disable.status).toBe(400); await errBody(disable);
   });
 
-  it.each(['approve', 'deny'] as const)('POST requests/:id/%s → 200 redirect_to；401／403／400', async (verb) => {
+  it.each(['approve', 'deny'] as const)('POST requests/:id/%s → 200 redirect_to；401／403／410', async (verb) => {
     const key = `POST ${verb}`;
     const ok = track(key, await api.request('POST', `${BASE}/${await putRequest()}/${verb}`, { as: `${P}user@test.com` }));
     expect(ok.status).toBe(200);
@@ -241,8 +254,11 @@ describe('authorize／authorize requests', () => {
     expect(r401.status).toBe(401); await errBody(r401);
     const r403 = track(key, await api.request('POST', `${BASE}/${await putRequest()}/${verb}`, { bearer: await noUserToken(verb) }));
     expect(r403.status).toBe(403); await errBody(r403);
-    const r400 = track(key, await api.request('POST', `${BASE}/${P}nope/${verb}`, { as: `${P}user@test.com` }));
-    expect(r400.status).toBe(400); await errBody(r400);
+    await expectGone(track(key, await api.request('POST', `${BASE}/${P}nope/${verb}`, { as: `${P}user@test.com` })));
+    // 已使用（重放）也是 410
+    const used = await putRequest();
+    expect((await api.request('POST', `${BASE}/${used}/${verb}`, { as: `${P}user@test.com` })).status).toBe(200);
+    await expectGone(track(key, await api.request('POST', `${BASE}/${used}/${verb}`, { as: `${P}user@test.com` })));
   });
 });
 
@@ -395,7 +411,7 @@ describe('OpenAPI 文件與實測一致', () => {
     ['get', '/api/oauth/.well-known/openid-configuration', 'none', false],
     ['get', '/api/oauth/authorize', 'none', false],
     ['get', '/api/oauth/authorize/requests/{id}', 'required', false],
-    ['post', '/api/oauth/authorize/requests/{id}/approve', 'required', false],
+    ['post', '/api/oauth/authorize/requests/{id}/approve', 'required', true],
     ['post', '/api/oauth/authorize/requests/{id}/deny', 'required', false],
     ['post', '/api/oauth/authorize/requests/{id}/intent', 'required', true],
     ['get', '/api/oauth/client-info', 'none', false],

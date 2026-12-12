@@ -250,6 +250,13 @@ export const RATE_LIMITS = {
   // 用同 client_id 反覆送 wrong secret，per-client_id bucket 擋在 100/min 但
   // 前 100 個 request 已經燒 ~5s CPU。加 per-IP 50/min cap 提前擋掉。
   OAUTH_TOKEN_PER_IP: { maxAttempts: 50, windowMs: 60 * 1000, lockoutMs: 5 * 60 * 1000 },
+  // #115：已快取（oauth_cimd_clients 未過期）的 CIMD client 改計 (client_id, IP)，取代上面的每 IP 額度。
+  // 平台型 MCP client（claude.ai）的 refresh 都從少數出口 IP 送出，50／分鎖 5 分鐘會誤鎖整個平台。
+  // 只放寬「不會放大成本」的這一類：CIMD 一律 public client（沒有 PBKDF2）、已快取就不對外抓取。
+  OAUTH_TOKEN_CIMD_CLIENT_IP: { maxAttempts: 300, windowMs: 60 * 1000, lockoutMs: 60 * 1000 },
+  // #115 owner 補充：同一 IP 合計所有已快取 CIMD client 的上限。疊在上面的 (client_id, IP) 之上，
+  // 防攻擊者自架多份 CIMD 文件、讓它們進快取後把 300／分乘上文件數。
+  OAUTH_TOKEN_CIMD_IP_TOTAL: { maxAttempts: 1000, windowMs: 60 * 1000, lockoutMs: 60 * 1000 },
   // Saved POI write per-user: 10/min window, locked until window end.
   // 防 POI enumeration oracle attack — too-fast POSTs probe non-existent poiId 404s.
   // lockoutMs must be > 0：當 newCount > maxAttempts 時 bumpRateLimit 才把 locked_until
@@ -282,6 +289,14 @@ export const RATE_LIMITS = {
   // v2.42.0: clone per-IP pre-gate (defence-in-depth on top of per-user) — blocks a
   // single IP cycling throwaway accounts to amplify clone subrequests. 30/hr/IP.
   CLONE_PER_IP: { maxAttempts: 30, windowMs: 60 * 60 * 1000, lockoutMs: 60 * 60 * 1000 },
+  // #119：新建行程（POST /api/trips，含公開 MCP createTrip）比照 clone 做 per-user＋per-IP 兩層，
+  // 疊在 MAX_TRIPS_PER_USER 之上。建立空行程比 clone 便宜，門檻放寬一級：30/hr/帳號、60/hr/IP，
+  // 真人建立行程的節奏打不中；擋的是持 trips:write 的第三方迴圈灌空行程。經 MCP 時 IP＝cred:<id>（per-credential）。
+  TRIP_CREATE_PER_USER: { maxAttempts: 30, windowMs: 60 * 60 * 1000, lockoutMs: 60 * 60 * 1000 },
+  TRIP_CREATE_PER_IP: { maxAttempts: 60, windowMs: 60 * 60 * 1000, lockoutMs: 60 * 60 * 1000 },
+  // #120：匯入（POST /api/trips/import，含 MCP importTrip）。owner 決定與新建同值，但常數獨立，日後可各自調整；bucket 為 trip-import:*。
+  TRIP_IMPORT_PER_USER: { maxAttempts: 30, windowMs: 60 * 60 * 1000, lockoutMs: 60 * 60 * 1000 },
+  TRIP_IMPORT_PER_IP: { maxAttempts: 60, windowMs: 60 * 60 * 1000, lockoutMs: 60 * 60 * 1000 },
   // #1597：AI 聊天請求每帳號 — 每筆都會喚起一次 AI 處理（額度有限）。30/hr 遠高於真人對話節奏，
   // 超過鎖 10 分鐘（等待時間夠短，使用者回來還能繼續）。與舊入口同值，改動要兩邊同步。
   AI_REQUEST_PER_USER: { maxAttempts: 30, windowMs: 60 * 60 * 1000, lockoutMs: 10 * 60 * 1000 },
@@ -306,4 +321,19 @@ export async function consumeUserBucket(
   return buildRateLimitResponse(res.retryAfter ?? Math.ceil(config.lockoutMs / 1000), {
     error: { code: 'SYS_RATE_LIMIT', message: ERROR_MESSAGES.SYS_RATE_LIMIT },
   });
+}
+
+/**
+ * per-IP 預檢＋per-user 兩層限流（新建行程、匯入共用）：依序計入 `<prefix>:ip:<IP>` 與 `<prefix>:user:<userId>`，
+ * 任一層超過即回該層的 429（IP 層先擋時不計入 user 層）；都通過回 null。經 MCP 時 clientIp＝cred:<id>，即 per-credential。
+ */
+export async function consumeIpAndUserBuckets(
+  db: D1Database,
+  request: Request,
+  prefix: string,
+  userId: string,
+  limits: { perIp: RateLimitConfig; perUser: RateLimitConfig },
+): Promise<Response | null> {
+  return (await consumeUserBucket(db, `${prefix}:ip:${clientIp(request)}`, limits.perIp))
+    ?? consumeUserBucket(db, `${prefix}:user:${userId}`, limits.perUser);
 }

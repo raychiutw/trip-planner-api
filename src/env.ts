@@ -32,8 +32,6 @@ export interface Env {
   EMAIL_FROM?: string;
   TELEGRAM_BOT_TOKEN?: string;
   TELEGRAM_CHAT_ID?: string;
-  /** 請求停滯告警門檻（分鐘，預設 30）；見 src/lib/request-stall-heartbeat.ts。 */
-  REQUEST_STALL_THRESHOLD_MINUTES?: string;
   GOOGLE_CLOUD_PROJECT_ID?: string;
   GOOGLE_CLOUD_SA_KEY?: string;
   /** companion gate 鎖定的 OAuth client_id（tp-request）。 */
@@ -42,7 +40,6 @@ export interface Env {
   /** api → agent HMAC 簽章 key（T17）；三種用途各一把，互不通用。輪替時 api 端只放新 key。 */
   AGENT_SIGNING_KEY_TRIGGER?: string;
   AGENT_SIGNING_KEY_MAIL?: string;
-  AGENT_SIGNING_KEY_MINT?: string;
   /** session / invitation token 簽章用的 secret（HKDF 衍生子金鑰）。 */
   SESSION_SECRET?: string;
   /** auth_audit_log 的 IP 雜湊用 HMAC key（未設則退回無鹽 SHA-256）。 */

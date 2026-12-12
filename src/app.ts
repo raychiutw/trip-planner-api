@@ -6,7 +6,6 @@ import { recordSecurityEvent } from './lib/security-events';
 import { checkHealth, healthRoute } from './health';
 import { cors, requestId, securityHeaders } from './middleware';
 import { legacyGates } from './middleware/legacy-gates';
-import { DEFAULT_SSE_TIMINGS, registerRequestEventsRoutes, type SseTimings } from './routes/request-events';
 import { registerOpenApiDocs } from './openapi-docs';
 import { registerLegacyRoutes } from './routes';
 import { registerLoginRoute } from './routes/login';
@@ -15,7 +14,7 @@ import { registerTokenRoute } from './routes/token';
 
 const PERMISSION_CODES: ReadonlySet<string> = new Set(['PERM_DENIED', 'PERM_ADMIN_ONLY', 'PERM_NOT_OWNER']);
 
-export function createApp(opts: { sse?: Partial<SseTimings> } = {}) {
+export function createApp() {
   const app = new OpenAPIHono<AppEnv>({
     // 驗證失敗：只列欄位路徑，不回傳使用者送來的值（可能是密碼或 token）
     defaultHook: (result) => {
@@ -29,7 +28,7 @@ export function createApp(opts: { sse?: Partial<SseTimings> } = {}) {
   app.use('*', requestId);
   app.use('*', securityHeaders);
   app.use('*', cors);
-  app.use('/api/*', legacyGates); // api_logs 紀錄 + companion 路徑白名單
+  app.use('/api/*', legacyGates); // api_logs 紀錄 + body 編碼檢查
   // Hono 只把 Error 實例交給 onError；丟出字串／物件會直接穿出去。包成 Error 讓它走同一條處理路徑。
   app.use('*', async (_c, next) => {
     try {
@@ -66,7 +65,6 @@ export function createApp(opts: { sse?: Partial<SseTimings> } = {}) {
     return c.json(body, code);
   });
 
-  registerRequestEventsRoutes(app, { ...DEFAULT_SSE_TIMINGS, ...opts.sse });
   registerLoginRoute(app);
   registerLegacyRoutes(app);
   registerTokenRoute(app);

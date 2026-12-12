@@ -1,5 +1,5 @@
 /**
- * 純 Hono 路由（token／login／sse-ticket）的請求與回應 schema。
+ * 純 Hono 路由（token／login）的請求與回應 schema。
  * 同一份 schema 用於：OpenAPI 文件（T19 產生 client）與契約測試（實際回應必須能通過它）。
  */
 import { z } from '@hono/zod-openapi';
@@ -51,8 +51,3 @@ export const TokenResponse = z.object({
   scope: z.string(),
   id_token: z.string().optional().openapi({ description: 'scope 含 openid 且伺服器有簽章 key 時才有' }),
 }).openapi('TokenResponse');
-
-export const SseTicketResponse = z.object({
-  ticket: z.string(),
-  expires_in: z.number().int().positive().openapi({ example: 30 }),
-}).openapi('SseTicketResponse');

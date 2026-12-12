@@ -9,6 +9,7 @@
  *   在請求中是 snake_case（與回應不一致，照實記錄）。
  */
 import { z } from '@hono/zod-openapi';
+import { healthFindingsSchema } from '../lib/health-report';
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -231,7 +232,13 @@ export const Trips_HealthReport = z.object({
   errorMessage: z.string().nullable().optional(),
   createdAt: z.string(),
   completedAt: z.string().nullable(),
+  sourceBotName: z.string().nullable().optional(),
+  generatedAt: z.string().nullable().optional(),
 }).openapi('Trips_HealthReport');
+
+export const Trips_HealthReportSave = z.object({
+  findings: healthFindingsSchema,
+}).openapi('Trips_HealthReportSave');
 
 /** GET：尚未做過健檢時 `report` 為 null。 */
 export const Trips_HealthCheckResult = z.object({
@@ -328,8 +335,3 @@ export const Trips_RecomputeResult = z.object({
   modeBreakdown: z.record(z.string(), z.number()),
   errorsDetail: z.array(z.object({ entryId: z.number().int(), message: z.string() })),
 }).openapi('Trips_RecomputeResult');
-
-export const Trips_AiAuthorizationStatus = z.object({
-  ownerAuthorized: z.boolean().openapi({ description: '行程擁有者是否已授權 Tripline AI（tp-request）' }),
-  isOwner: z.boolean().openapi({ description: '登入者是否就是行程擁有者' }),
-}).openapi('Trips_AiAuthorizationStatus');

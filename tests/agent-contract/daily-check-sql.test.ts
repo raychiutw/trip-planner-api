@@ -21,8 +21,8 @@ const rows = (sql: string, ...bind: unknown[]) => d1.raw.prepare(sql).all(...(bi
 
 describe('快照內每條 SQL 都能在現行 schema 上 prepare 並執行', () => {
   it('快照不是空的（防止匯出壞掉卻全綠）', () => {
-    expect(contract.dailyCheckSql.length).toBeGreaterThanOrEqual(4);
-    expect(contract.dailyCheckSql.flatMap((s) => s.sql).length).toBeGreaterThanOrEqual(6);
+    expect(contract.dailyCheckSql.length).toBeGreaterThanOrEqual(3);
+    expect(contract.dailyCheckSql.flatMap((s) => s.sql).length).toBeGreaterThanOrEqual(5);
   });
 
   for (const entry of contract.dailyCheckSql) {
@@ -37,6 +37,10 @@ describe('快照內每條 SQL 都能在現行 schema 上 prepare 並執行', () 
 
   it('有 skipped 標記的來源要有人看過：目前快照不應出現', () => {
     expect(contract.dailyCheckSql.filter((s) => s.skipped)).toEqual([]);
+  });
+
+  it('請求流程已退場（ADR-0015）：不再查 trip_requests', () => {
+    expect(contract.dailyCheckSql.flatMap((s) => s.sql).join('\n')).not.toMatch(/\btrip_requests\b/);
   });
 });
 
@@ -136,37 +140,6 @@ describe('dataHygiene（migration 0078 DROP trip_entries.note 之後）', () => 
 
   it('沒有 POI 的 entry 仍能靠 description 命中（LEFT JOIN）', () => {
     seedEntry('TEST_AUTO_UPDATE_PROBE');
-    expect(run()).toHaveLength(1);
-  });
-});
-
-describe('requestErrors 的排除條件', () => {
-  const run = () => rows(sqlOf('requestErrors'));
-  const add = (status: string, o: { reason?: string | null; created?: string; updated?: string | null } = {}) =>
-    d1.raw.prepare(`INSERT INTO trip_requests (trip_id, message, status, terminal_reason, created_at, updated_at)
-      VALUES ('t', 'm', ?, ?, datetime('now', ?), CASE WHEN ? IS NULL THEN NULL ELSE datetime('now', ?) END)`)
-      .run(status, o.reason ?? null, o.created ?? '-1 hours', o.updated ?? null, o.updated ?? '0 seconds');
-
-  it('completed 不算；open／processing／failed 都回', () => {
-    add('completed'); add('open'); add('processing'); add('failed');
-    expect(run().map((r) => r.status).sort()).toEqual(['failed', 'open', 'processing']);
-  });
-
-  it('超過 24 小時的陳年請求不回', () => {
-    add('failed', { created: '-25 hours' });
-    expect(run()).toHaveLength(0);
-  });
-
-  it('15 分鐘內取消的 failed 不算；等滿 15 分鐘才取消、或 terminal_reason 為 NULL 的照報', () => {
-    add('failed', { reason: 'cancelled', created: '-60 minutes', updated: '-55 minutes' });   // 5 分鐘內取消 → 排除
-    expect(run()).toHaveLength(0);
-    add('failed', { reason: 'cancelled', created: '-60 minutes', updated: '-30 minutes' });   // 30 分鐘才取消 → 照報
-    add('failed', { reason: null, created: '-60 minutes', updated: '-55 minutes' });          // NULL → 照報
-    expect(run()).toHaveLength(2);
-  });
-
-  it('只認 status=failed 的取消：processing 單帶 cancelled 仍照報', () => {
-    add('processing', { reason: 'cancelled', created: '-60 minutes', updated: '-55 minutes' });
     expect(run()).toHaveLength(1);
   });
 });

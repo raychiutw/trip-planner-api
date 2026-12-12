@@ -2,17 +2,17 @@
  * 公開 MCP 的工具定義（ADR-0014）。每個請求由 createMcpHandler 呼叫 factory 建一個新的 McpServer（stateless）。
  *
  * 工具一律以呼叫者的 AuthData（委派憑證）轉呼叫既有 REST handler（見 call-handler.ts），沿用 handler 裡全部的
- * 權限檢查（存取範圍、行程範圍、成員角色、AI 資料同意）；不直接查表，避免漏掉 handler 內的檢查。
+ * 權限檢查（存取範圍、行程範圍、成員角色）；不直接查表，避免漏掉 handler 內的檢查。
  * 工具入口另外先檢查存取範圍：有些 handler 本身是公開端點（poi-search），不會自己檢查。
  *
  * 範圍：讀取（trips:read）、寫入（trips:write）（#109）；刪除（trips:delete）、管理（trips:manage）、收藏（favorites:*）（#110）。
  * 建立行程（新建、匯入、從分享連結複製）與封存行程歸 trips:write（#118）；建立類只接受行程範圍為「全部行程」的憑證（assertCanCreateTrip）。
- * 帳號層級操作（改密碼、刪帳號、管理憑證、個人資料、通知、AI 同意）不提供任何工具。
+ * 帳號層級操作（改密碼、刪帳號、管理憑證、個人資料、通知）不提供任何工具。
  * 擁有者層級 handler 以 assertDelegatedScopeAllowed 依存取範圍放行委派憑證，成員角色（僅擁有者等）仍由 handler 判斷。
  */
 import { McpServer, type McpRequestContext } from '@modelcontextprotocol/server';
 import { z } from 'zod';
-import { NOTE_AI_DOC_TYPES } from '../lib/note-ai';
+import { healthCheckPromptText, healthFindingsSchema } from '../lib/health-report';
 import { SHARE_SECTIONS } from '../lib/share';
 import { hasTripScope, type AccessScope } from '../lib/permissions';
 import { onRequestGet as invitationsGet } from '../routes/handlers/invitations';
@@ -26,7 +26,6 @@ import { onRequestPost as favoriteAddToTripPost } from '../routes/handlers/poi-f
 import { onRequestGet as poiSearchGet } from '../routes/handlers/poi-search';
 import { onRequestPatch as poisPatch } from '../routes/handlers/pois/@id';
 import { onRequestPost as poisEnrichPost } from '../routes/handlers/pois/@id/enrich';
-import { onRequestGet as requestsGet, onRequestPost as requestsPost } from '../routes/handlers/requests';
 import { onRequestPost as shareClonePost } from '../routes/handlers/share/@token/clone';
 import { onRequestPost as tripsPost } from '../routes/handlers/trips';
 import { onRequestPost as tripsImportPost } from '../routes/handlers/trips/import';
@@ -41,13 +40,23 @@ import { onRequestDelete as alternateDelete } from '../routes/handlers/trips/@id
 import { onRequestPatch as alternatesReorderPatch } from '../routes/handlers/trips/@id/entries/@eid/alternates/reorder';
 import { onRequestPatch as entryMasterPatch } from '../routes/handlers/trips/@id/entries/@eid/master';
 import { onRequestPut as entryPoiIdPut } from '../routes/handlers/trips/@id/entries/@eid/poi-id';
-import { onRequestGet as healthCheckGet, onRequestPost as healthCheckPost } from '../routes/handlers/trips/@id/health-check';
+import { onRequestGet as healthCheckGet, onRequestPut as healthCheckPut } from '../routes/handlers/trips/@id/health-check';
 import { onRequestGet as notesAggregateGet } from '../routes/handlers/trips/@id/notes';
-import { onRequestPost as notesGeneratePost } from '../routes/handlers/trips/@id/notes/@type/generate';
+import { onRequestPost as emergencyPost } from '../routes/handlers/trips/@id/notes/emergency';
+import { onRequestDelete as emergencyDelete, onRequestPatch as emergencyPatch } from '../routes/handlers/trips/@id/notes/emergency/@rowId';
+import { onRequestPost as flightsPost } from '../routes/handlers/trips/@id/notes/flights';
+import { onRequestDelete as flightDelete, onRequestPatch as flightPatch } from '../routes/handlers/trips/@id/notes/flights/@rowId';
+import { onRequestPost as lodgingsPost } from '../routes/handlers/trips/@id/notes/lodgings';
+import { onRequestDelete as lodgingDelete, onRequestPatch as lodgingPatch } from '../routes/handlers/trips/@id/notes/lodgings/@rowId';
+import { onRequestPost as pretripPost } from '../routes/handlers/trips/@id/notes/pretrip';
+import { onRequestDelete as pretripDelete, onRequestPatch as pretripPatch } from '../routes/handlers/trips/@id/notes/pretrip/@rowId';
+import { onRequestPost as reservationsPost } from '../routes/handlers/trips/@id/notes/reservations';
+import { onRequestDelete as reservationDelete, onRequestPatch as reservationPatch } from '../routes/handlers/trips/@id/notes/reservations/@rowId';
 import { onRequestPost as recomputePost } from '../routes/handlers/trips/@id/recompute-travel';
 import { onRequestGet as sharesGet, onRequestPost as sharesPost } from '../routes/handlers/trips/@id/shares';
 import { onRequestDelete as shareDelete, onRequestPatch as sharePatch } from '../routes/handlers/trips/@id/shares/@shareId';
 import { callHandler, type HandlerCall, type LegacyHandlerFn, type McpCallerContext } from './call-handler';
+import { NOTES_PROMPT } from './notes-prompt';
 import { presentToolOutput } from './output';
 
 export type { McpCallerContext } from './call-handler';
@@ -105,6 +114,96 @@ interface RestTool<S extends z.ZodObject<z.ZodRawShape>> {
 const defineTool = <S extends z.ZodObject<z.ZodRawShape>>(t: RestTool<S>) => t as unknown as RestTool<z.ZodObject<z.ZodRawShape>>;
 const h = (fn: unknown) => fn as LegacyHandlerFn;
 
+const noteRowId = z.number().int().positive().describe('筆記項目 id（getTripNotes 回傳的 id）');
+const noteVersion = z.number().int().min(0).optional().describe('樂觀鎖版本（getTripNotes 回傳的 version）；不符回 STALE_ENTRY');
+const text = (max: number) => z.string().max(max);
+
+interface NoteSection {
+  name: string;
+  label: string;
+  path: string;
+  required: z.ZodRawShape;
+  optional: z.ZodRawShape;
+  addOnly?: z.ZodRawShape;
+  post: unknown;
+  patch: unknown;
+  remove: unknown;
+}
+
+const NOTE_RULES = '人工維護的項目（managedBy=human）不能修改或刪除（回 NOTES_HUMAN_MANAGED）；寫入會標示來源 Bot 與時間。規則見 prompt trip-notes。';
+
+function noteTools(s: NoteSection) {
+  const base = (a: { tripId: string }) => `/api/trips/${seg(a.tripId)}/notes/${s.path}`;
+  return [
+    defineTool({
+      name: `add${s.name}`, title: `新增${s.label}`, scope: 'trips:write',
+      description: `新增一筆${s.label}筆記，立即生效；同一筆已存在時不重複新增，回傳既有的那筆並帶 duplicate=true。需要 trips:write，且你在該行程是擁有者或成員。${NOTE_RULES}`,
+      input: z.object({ tripId, ...s.required, ...z.object({ ...s.optional, ...s.addOnly }).partial().shape }),
+      handler: h(s.post),
+      call: ({ tripId: id, ...body }) => ({ method: 'POST', path: base({ tripId: id }), params: { id }, body }),
+    }),
+    defineTool({
+      name: `update${s.name}`, title: `修改${s.label}`, scope: 'trips:write',
+      description: `修改一筆由 Bot 維護的${s.label}筆記（只帶要改的欄位）；改完會與另一筆重複時回 DATA_CONFLICT，不寫入。需要 trips:write，且你在該行程是擁有者或成員。${NOTE_RULES}`,
+      input: z.object({ tripId, rowId: noteRowId, expectedVersion: noteVersion, ...z.object({ ...s.required, ...s.optional }).partial().shape }),
+      handler: h(s.patch),
+      call: ({ tripId: id, rowId, ...body }) => ({
+        method: 'PATCH', path: `${base({ tripId: id })}/${rowId}`, params: { id, rowId: String(rowId) }, body,
+      }),
+    }),
+    defineTool({
+      name: `delete${s.name}`, title: `刪除${s.label}`, scope: 'trips:delete', destructive: true,
+      description: `刪除一筆由 Bot 維護的${s.label}筆記。需要 trips:delete，且你在該行程是擁有者或成員。${NOTE_RULES}`,
+      input: z.object({ tripId, rowId: noteRowId }),
+      handler: h(s.remove),
+      call: (a) => ({ method: 'DELETE', path: `${base(a)}/${a.rowId}`, params: { id: a.tripId, rowId: String(a.rowId) } }),
+    }),
+  ];
+}
+
+const NOTE_SECTIONS: NoteSection[] = [
+  {
+    name: 'Flight', label: '航班', path: 'flights',
+    required: { flight_no: text(20).min(1).describe('航班編號，例如 JX800') },
+    optional: {
+      airline: text(100), cabin_class: text(50), depart_airport: text(100), arrive_airport: text(100),
+      depart_at: text(30).describe('當地時間 YYYY-MM-DDTHH:MM'), arrive_at: text(30).describe('當地時間 YYYY-MM-DDTHH:MM'), note: text(2000),
+    },
+    post: flightsPost, patch: flightPatch, remove: flightDelete,
+  },
+  {
+    name: 'Lodging', label: '住宿', path: 'lodgings',
+    required: { name: text(200).min(1) },
+    optional: {
+      address: text(500), check_in_at: text(30).describe('YYYY-MM-DDTHH:MM'), check_out_at: text(30).describe('YYYY-MM-DDTHH:MM'),
+      booking_no: text(100), phone: text(50), note: text(2000),
+    },
+    post: lodgingsPost, patch: lodgingPatch, remove: lodgingDelete,
+  },
+  {
+    name: 'Reservation', label: '預訂', path: 'reservations',
+    required: { title: text(200).min(1) },
+    optional: {
+      kind: z.enum(['restaurant', 'experience', 'ticket', 'transport', 'other']), reserved_at: text(30).describe('YYYY-MM-DDTHH:MM'),
+      party_size: z.number().int().min(0).max(999), reservation_no: text(100), phone: text(50), note: text(2000),
+    },
+    post: reservationsPost, patch: reservationPatch, remove: reservationDelete,
+  },
+  {
+    name: 'PretripNote', label: '行前須知', path: 'pretrip',
+    required: { section: text(50).min(1).describe('分類，例如 貨幣、插座、簽證、通訊'), title: text(100).min(1), content: text(1000).min(1).describe('markdown 文字') },
+    optional: {},
+    addOnly: { ai_source: z.enum(['general-tips', 'lodging-tips']).describe('general-tips＝旅遊須知（預設）；lodging-tips＝住宿提醒') },
+    post: pretripPost, patch: pretripPatch, remove: pretripDelete,
+  },
+  {
+    name: 'EmergencyContact', label: '緊急聯絡', path: 'emergency',
+    required: { name: text(100).min(1), kind: z.enum(['personal', 'embassy', 'police', 'medical', 'insurance', 'hotel', 'other']) },
+    optional: { relationship: text(100), phone: text(50), email: text(254) },
+    post: emergencyPost, patch: emergencyPatch, remove: emergencyDelete,
+  },
+];
+
 export const TOOLS = [
   // ── 讀取（trips:read）──
   defineTool({
@@ -154,19 +253,8 @@ export const TOOLS = [
     call: (a) => ({ method: 'GET', path: '/api/poi-search', query: { q: a.q, region: a.region, limit: a.limit } }),
   }),
   defineTool({
-    name: 'listRequests', title: '旅伴請求列表', scope: 'trips:read',
-    description: '列出行程的 AI 請求（新到舊）。需要 trips:read。',
-    input: z.object({
-      tripId,
-      status: z.enum(['open', 'processing', 'completed', 'failed']).optional(),
-      limit: z.number().int().min(1).max(50).optional(),
-    }),
-    handler: h(requestsGet),
-    call: (a) => ({ method: 'GET', path: '/api/requests', query: { tripId: a.tripId, status: a.status, limit: a.limit ?? 20 } }),
-  }),
-  defineTool({
     name: 'getHealthCheck', title: '行程健檢結果', scope: 'trips:read',
-    description: '讀取行程最近一次 AI 健檢的結果。需要 trips:read。',
+    description: '讀取行程最近一次的健檢報告。需要 trips:read。',
     input: z.object({ tripId }),
     handler: h(healthCheckGet),
     call: (a) => ({ method: 'GET', path: `/api/trips/${seg(a.tripId)}/health-check`, params: { id: a.tripId } }),
@@ -297,26 +385,15 @@ export const TOOLS = [
     call: (a) => ({ method: 'POST', path: `/api/pois/${a.poiId}/enrich`, params: { id: String(a.poiId) }, query: { tripId: a.tripId } }),
   }),
   defineTool({
-    name: 'createRequest', title: '送出 AI 請求', scope: 'trips:write',
-    description: '對行程送出一則請求，由 Tripline 的 AI 處理（行程擁有者需已同意 AI 資料處理）。需要 trips:write。',
-    input: z.object({ tripId, message: z.string().min(1).max(4000) }),
-    handler: h(requestsPost),
-    call: (a) => ({ method: 'POST', path: '/api/requests', body: { tripId: a.tripId, message: a.message } }),
+    name: 'saveHealthReport', title: '寫入行程健檢報告', scope: 'trips:write',
+    description: '把你對行程的健檢結果寫回 Tripline，取代該行程目前的健檢報告，web／App 健檢頁立即顯示；報告會標示由哪個 Bot 產生。準則與 findings 格式見 prompt healthCheckTrip；沒有問題傳 findings: []。任何一項格式不合格整份都不寫入。需要 trips:write，且你在該行程是擁有者或成員。',
+    input: z.object({ tripId, findings: healthFindingsSchema.describe('健檢結果（格式見 prompt healthCheckTrip）') }),
+    handler: h(healthCheckPut),
+    call: (a) => ({ method: 'PUT', path: `/api/trips/${seg(a.tripId)}/health-check`, params: { id: a.tripId }, body: { findings: a.findings } }),
   }),
-  defineTool({
-    name: 'runHealthCheck', title: '觸發行程健檢', scope: 'trips:write',
-    description: '觸發 AI 行程健檢（行程擁有者需已同意 AI 資料處理），結果用 getHealthCheck 讀取。需要 trips:write。',
-    input: z.object({ tripId }),
-    handler: h(healthCheckPost),
-    call: (a) => ({ method: 'POST', path: `/api/trips/${seg(a.tripId)}/health-check`, params: { id: a.tripId } }),
-  }),
-  defineTool({
-    name: 'generateNotes', title: 'AI 生成行程筆記', scope: 'trips:write',
-    description: '由 AI 生成行程筆記（住宿提醒、旅遊須知、緊急聯絡；行程擁有者需已同意 AI 資料處理）。需要 trips:write。',
-    input: z.object({ tripId, type: z.enum(NOTE_AI_DOC_TYPES) }),
-    handler: h(notesGeneratePost),
-    call: (a) => ({ method: 'POST', path: `/api/trips/${seg(a.tripId)}/notes/${a.type}/generate`, params: { id: a.tripId, type: a.type } }),
-  }),
+
+  // ── 行程筆記（新增、修改：trips:write；刪除：trips:delete）──
+  ...NOTE_SECTIONS.flatMap(noteTools),
 
   // ── 建立與封存行程（trips:write）── 建立類只接受行程範圍為「全部行程」的憑證（新行程不在指定行程範圍內）
   defineTool({
@@ -559,5 +636,21 @@ export function createTriplineMcpServer(ctx: McpRequestContext): McpServer {
       (args: Record<string, unknown>) => runTool(tool, caller, args),
     );
   }
+  server.registerPrompt(
+    'healthCheckTrip',
+    {
+      title: '健檢這個行程',
+      description: '健檢準則與 findings 格式：讀完行程、依準則檢查，再用 saveHealthReport 寫回。Tripline 不會因此執行任何東西。',
+      argsSchema: z.object({ tripId: z.string().min(1).max(100).describe('要健檢的行程 id（listMyTrips 的 tripId）') }),
+    },
+    ({ tripId: id }) => ({
+      messages: [{ role: 'user' as const, content: { type: 'text' as const, text: healthCheckPromptText(id) } }],
+    }),
+  );
+  server.registerPrompt(
+    NOTES_PROMPT.name,
+    { title: NOTES_PROMPT.title, description: NOTES_PROMPT.description },
+    () => ({ messages: [{ role: 'user' as const, content: { type: 'text' as const, text: NOTES_PROMPT.text } }] }),
+  );
   return server;
 }

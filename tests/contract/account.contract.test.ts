@@ -6,16 +6,8 @@
  * 而且多出任何未宣告的欄位都會失敗（見 tests/contract/support.ts）。
  * 另外記錄每條路由實際觸發過的狀態碼，最後一個測試要求「文件列出的每個狀態碼都有被觸發過」。
  */
-import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 
-// 文案是否填妥可切換：預設用真實（已填妥）文案；textReady.on=false 時在文案尾端放回一個占位符，模擬未填妥
-const textReady = vi.hoisted(() => ({ on: true }));
-vi.mock('../../src/lib/ai-data-consent-text', async (importOriginal) => {
-  const m = await importOriginal<typeof import('../../src/lib/ai-data-consent-text')>();
-  const unready = (x: any) => ({ ...x, sections: [...x.sections, { heading: '待填', items: ['{{CONTACT_EMAIL}}'] }] });
-  const texts = new Proxy(m.CONSENT_TEXTS, { get: (t, k) => (!textReady.on && typeof k === 'string' && t[k] ? unready(t[k]) : (t as any)[k]) });
-  return { ...m, CONSENT_TEXTS: texts };
-});
 import { createTestDb, disposeMiniflare } from '../baseline/setup';
 import { mockEnv, seedTrip, seedUser, userIdFor } from '../baseline/helpers';
 import { createApi, type Api, type RequestOptions } from '../baseline/http';
@@ -30,11 +22,6 @@ import { expectContract } from './support';
 
 // 受測的全部路由（OpenAPI 路徑寫法）與 legacyRoute 的 auth 模式
 const ROUTES: Array<[string, string, 'required' | 'optional']> = [
-  ['get', '/api/account/ai-authorization', 'required'],
-  ['post', '/api/account/ai-authorization', 'required'],
-  ['get', '/api/account/ai-data-consent', 'required'],
-  ['post', '/api/account/ai-data-consent', 'required'],
-  ['delete', '/api/account/ai-data-consent', 'required'],
   ['get', '/api/account/access-tokens', 'required'],
   ['post', '/api/account/access-tokens', 'required'],
   ['delete', '/api/account/access-tokens/{id}', 'required'],
@@ -148,8 +135,8 @@ describe('/openapi.json 涵蓋 account 組每一條路由', () => {
       if (!responses['401']) problems.push(`${tag}：缺 401 文件`);
       const expectSecurity = auth === 'required' ? [{ bearerAuth: [] }] : [{ bearerAuth: [] }, {}];
       if (JSON.stringify(op.security) !== JSON.stringify(expectSecurity)) problems.push(`${tag}：security 與 auth=${auth} 不一致`);
-      if (['post', 'patch'].includes(method) && path !== '/api/account/ai-authorization' && !op.requestBody) {
-        // 這些寫入類路由沒有 body：POST ai-authorization、DELETE sessions；其餘一律要有
+      if (['post', 'patch'].includes(method) && !op.requestBody) {
+        // 沒有 body 的寫入類只有 DELETE sessions；POST／PATCH 一律要有
         problems.push(`${tag}：缺 requestBody`);
       }
     }
@@ -159,86 +146,6 @@ describe('/openapi.json 涵蓋 account 組每一條路由', () => {
   it('DELETE /api/account 的 requestBody 有寫（帶 password 或 confirm）', async () => {
     const spec = (await (await createApp().request('/openapi.json')).json()) as { paths: Record<string, Record<string, { requestBody?: unknown }>> };
     expect(spec.paths['/api/account']?.delete?.requestBody).toBeTruthy();
-  });
-});
-
-// ───────── ai-authorization ─────────
-
-describe('/api/account/ai-authorization', () => {
-  it('GET → 200 未授權；POST → 200 已授權；再 GET → true', async () => {
-    const g1 = await hit('/api/account/ai-authorization', 'get', '/api/account/ai-authorization', { bearer: ownerBearer });
-    expect(g1.status).toBe(200);
-    const b1 = await g1.json();
-    expectContract(S.Account_AiAuthorizationStatus, b1);
-    expect(b1).toEqual({ authorized: false });
-    const p = await hit('/api/account/ai-authorization', 'post', '/api/account/ai-authorization', { bearer: ownerBearer });
-    expect(p.status).toBe(200);
-    const pb = await p.json();
-    expectContract(S.Account_AiAuthorizationStatus, pb);
-    expect(pb).toEqual({ authorized: true });
-    const g2 = await api.get('/api/account/ai-authorization', { bearer: ownerBearer });
-    expect(await g2.json()).toEqual({ authorized: true });
-  });
-  it('未登入 → 401；第三方 client／受限 token → 403', async () => {
-    for (const m of ['get', 'post']) {
-      await expectApiError(await hit('/api/account/ai-authorization', m, '/api/account/ai-authorization'), 401, 'AUTH_REQUIRED');
-      await expectApiError(await hit('/api/account/ai-authorization', m, '/api/account/ai-authorization', { bearer: thirdPartyBearer }), 403, 'PERM_DENIED');
-    }
-  });
-});
-
-// ───────── ai-data-consent ─────────
-
-describe('/api/account/ai-data-consent', () => {
-  const R = '/api/account/ai-data-consent';
-  it('GET 200 none → POST 200 valid（重複冪等）→ DELETE 200 withdrawn（重複冪等）；回應符合文件 schema', async () => {
-    await db.prepare('DELETE FROM ai_data_consent_events WHERE user_id = ?').bind(userIdFor(OWNER)).run(); // seedUser 預設已同意，這裡要從 none 開始
-    const g = await hit(R, 'get', R, { bearer: ownerBearer });
-    expect(g.status).toBe(200);
-    const gb = await g.json();
-    expectContract(S.Account_AiDataConsentState, gb);
-    expect(gb).toMatchObject({ status: 'none', currentVersion: 'ai-data-v1', enforced: true });
-    for (let i = 0; i < 2; i++) {
-      const p = await hit(R, 'post', R, { bearer: ownerBearer, json: valid(S.Account_AiDataConsentBody, { version: 'ai-data-v1' }) });
-      expect(p.status).toBe(200);
-      const pb = await p.json();
-      expectContract(S.Account_AiDataConsentState, pb);
-      expect(pb).toMatchObject({ status: 'valid', acceptedVersion: 'ai-data-v1' });
-    }
-    for (let i = 0; i < 2; i++) {
-      const d = await hit(R, 'delete', R, { bearer: ownerBearer });
-      expect(d.status).toBe(200);
-      const db_ = await d.json();
-      expectContract(S.Account_AiDataConsentState, db_);
-      expect(db_).toMatchObject({ status: 'withdrawn', acceptedVersion: null });
-    }
-  });
-  it('POST 400（沒帶 version）／409 AI_CONSENT_VERSION_MISMATCH（未知版本，帶 currentVersion）', async () => {
-    invalid(S.Account_AiDataConsentBody, {});
-    await expectApiError(await hit(R, 'post', R, { bearer: ownerBearer, json: {} }), 400, 'DATA_VALIDATION');
-    const res = await hit(R, 'post', R, { bearer: ownerBearer, json: { version: 'ai-data-v999' } });
-    expect(res.status).toBe(409);
-    const b = await res.json();
-    expectContract(S.AiConsentVersionMismatchError, b);
-    expect((b as { error: { currentVersion: string } }).error.currentVersion).toBe('ai-data-v1');
-  });
-  it('POST 409 AI_CONSENT_NOT_READY：文案尚未填妥時不記錄同意（帶 currentVersion），GET／DELETE 不受影響', async () => {
-    textReady.on = false;
-    try {
-      const res = await hit(R, 'post', R, { bearer: strangerBearer, json: { version: 'ai-data-v1' } });
-      expect(res.status).toBe(409);
-      const b = await res.json();
-      expectContract(S.AiConsentNotReadyError, b);
-      expect((b as { error: { code: string; currentVersion: string } }).error).toMatchObject({ code: 'AI_CONSENT_NOT_READY', currentVersion: 'ai-data-v1' });
-      expect((await api.get(R, { bearer: strangerBearer })).status).toBe(200);
-    } finally { textReady.on = true; }
-  });
-  it('未登入 → 401；第三方 client／受限 token → 403 PERM_DENIED', async () => {
-    for (const m of ['get', 'post', 'delete']) {
-      const anon: RequestOptions = m === 'post' ? { json: { version: 'ai-data-v1' } } : {};
-      await expectApiError(await hit(R, m, R, anon), 401, 'AUTH_REQUIRED');
-      await expectApiError(await hit(R, m, R, { bearer: thirdPartyBearer, json: m === 'post' ? { version: 'ai-data-v1' } : undefined }), 403, 'PERM_DENIED');
-    }
   });
 });
 

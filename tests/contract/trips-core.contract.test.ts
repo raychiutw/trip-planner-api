@@ -15,7 +15,7 @@ vi.mock('../../src/lib/maps/google-client', () => ({
 vi.mock('../../src/lib/maps-lock', () => ({ assertGoogleAvailable: vi.fn(async () => undefined) }));
 
 import { createTestDb } from '../baseline/setup';
-import { mockEnv, seedTrip, seedEntry, seedPoi, getDayId, userIdFor, seedAiConsent } from '../baseline/helpers';
+import { mockEnv, seedTrip, seedEntry, seedPoi, getDayId, userIdFor } from '../baseline/helpers';
 import { createApi, type Api } from '../baseline/http';
 import { serviceToken } from '../baseline/service-token';
 import { assertGoogleAvailable } from '../../src/lib/maps-lock';
@@ -69,7 +69,6 @@ beforeAll(async () => {
   db = await createTestDb();
   api = createApi({ env: mockEnv(db, { GOOGLE_MAPS_API_KEY: 'test-key' } as never) });
   apiNoKey = createApi({ env: mockEnv(db) });
-  await seedAiConsent(db, OWNER); await seedAiConsent(db, STRANGER);
 
   await seedTrip(db, { id: PUB, owner: OWNER, days: 2, published: 1 });
   await seedTrip(db, { id: PRIV, owner: OWNER, days: 1, published: 0 });
@@ -290,17 +289,17 @@ describe('GET /api/trips/:id/audit 與 POST …/audit/:aid/rollback', () => {
   });
 });
 
-describe('GET／POST /api/trips/:id/health-check', () => {
+describe('GET /api/trips/:id/health-check', () => {
   const t = '/api/trips/{id}/health-check';
   it('200：尚未健檢時 report 為 null', async () => {
     const body = await check('GET', t, `/api/trips/${PUB}/health-check`, 200, S.Trips_HealthCheckResult, { as: OWNER }) as { report: unknown };
     expect(body.report).toBeNull();
   });
-  it('202：觸發健檢；200：30 秒內重複觸發回既有 pending；200：GET 取回報告', async () => {
-    const created = await check('POST', t, `/api/trips/${PUB}/health-check`, 202, S.Trips_HealthCheckTriggerResult, { as: OWNER }) as { report: { status: string } };
-    expect(created.report.status).toBe('pending');
-    await check('POST', t, `/api/trips/${PUB}/health-check`, 200, S.Trips_HealthCheckTriggerResult, { as: OWNER });
-    await db.prepare("UPDATE trip_health_reports SET findings_json = ?, status = 'completed', completed_at = datetime('now') WHERE trip_id = ?").bind(JSON.stringify([{ severity: 'high', dimension: 'timing', title: 't', description: 'd', action_target: { day: 1, entry_id: e1 } }]), PUB).run();
+  it('200：GET 取回已存的報告', async () => {
+    await db.prepare(
+      `INSERT INTO trip_health_reports (trip_id, user_id, status, request_id, findings_json, created_at, completed_at)
+       VALUES (?, ?, 'completed', NULL, ?, datetime('now'), datetime('now'))`,
+    ).bind(PUB, userIdFor(OWNER), JSON.stringify([{ severity: 'high', dimension: 'timing', title: 't', description: 'd', action_target: { day: 1, entry_id: e1 } }])).run();
     const got = await check('GET', t, `/api/trips/${PUB}/health-check`, 200, S.Trips_HealthCheckResult, { as: OWNER }) as { report: { status: string; completedAt: string | null; findings: Array<Record<string, unknown>> } };
     expect(got.report.status).toBe('completed');
     expect(typeof got.report.completedAt).toBe('string');
@@ -308,23 +307,10 @@ describe('GET／POST /api/trips/:id/health-check', () => {
   });
   it('401：未登入', async () => {
     await err('GET', t, `/api/trips/${PUB}/health-check`, 401);
-    await err('POST', t, `/api/trips/${PUB}/health-check`, 401);
   });
   it('403：非成員', async () => {
     await err('GET', t, `/api/trips/${PUB}/health-check`, 403, { as: STRANGER });
-    await err('POST', t, `/api/trips/${PUB}/health-check`, 403, { as: STRANGER });
   });
-  it('422：空行程不可健檢', () => err('POST', t, `/api/trips/${EMPTY}/health-check`, 422, { as: OWNER }));
-});
-
-describe('GET /api/trips/:id/ai-authorization', () => {
-  const t = '/api/trips/{id}/ai-authorization';
-  it('200：只回兩個布林', async () => {
-    const body = await check('GET', t, `/api/trips/${PUB}/ai-authorization`, 200, S.Trips_AiAuthorizationStatus, { as: OWNER }) as { ownerAuthorized: boolean; isOwner: boolean };
-    expect(body).toEqual({ ownerAuthorized: false, isOwner: true });
-  });
-  it('401：未登入', () => err('GET', t, `/api/trips/${PUB}/ai-authorization`, 401));
-  it('403：非成員', () => err('GET', t, `/api/trips/${PUB}/ai-authorization`, 403, { as: STRANGER }));
 });
 
 describe('GET /api/trips/:id/health', () => {
@@ -437,7 +423,6 @@ const ROUTES: Array<{ method: string; path: string; auth: 'required' | 'optional
   { method: 'get', path: '/api/trips/{id}/audit', auth: 'required', body: false },
   { method: 'post', path: '/api/trips/{id}/audit/{aid}/rollback', auth: 'required', body: false },
   { method: 'get', path: '/api/trips/{id}/health-check', auth: 'required', body: false },
-  { method: 'post', path: '/api/trips/{id}/health-check', auth: 'required', body: false },
   { method: 'get', path: '/api/trips/{id}/health', auth: 'required', body: false },
   { method: 'post', path: '/api/trips/{id}/recompute-travel', auth: 'required', body: false },
   { method: 'get', path: '/api/trips/{id}/segments', auth: 'optional', body: false },

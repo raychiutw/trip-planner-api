@@ -3,7 +3,6 @@ import type { AppEnv } from '../../env';
 import { legacyRoute } from '../../legacy';
 import { ApiError } from '../../schemas/common';
 import * as S from '../../schemas/trips-core';
-import { AiConsentGated403 } from '../../schemas/account';
 import { onRequestGet as myTripsGet } from '../handlers/my-trips';
 import { onRequestGet as tripsGet, onRequestPost as tripsPost } from '../handlers/trips';
 import { onRequestGet as tripGet, onRequestPut as tripPut, onRequestDelete as tripDelete } from '../handlers/trips/@id';
@@ -11,8 +10,7 @@ import { onRequestPut as archivePut, onRequestDelete as archiveDelete } from '..
 import { onRequestGet as auditGet } from '../handlers/trips/@id/audit';
 import { onRequestPost as rollbackPost } from '../handlers/trips/@id/audit/@aid/rollback';
 import { onRequestPost as importPost } from '../handlers/trips/import';
-import { onRequestGet as healthCheckGet, onRequestPost as healthCheckPost } from '../handlers/trips/@id/health-check';
-import { onRequestGet as tripAiAuthorizationGet } from '../handlers/trips/@id/ai-authorization';
+import { onRequestGet as healthCheckGet, onRequestPut as healthCheckPut } from '../handlers/trips/@id/health-check';
 import { onRequestGet as healthGet } from '../handlers/trips/@id/health';
 import { onRequestPost as recomputePost } from '../handlers/trips/@id/recompute-travel';
 import { onRequestPatch as segmentPatch } from '../handlers/trips/@id/segments/@sid';
@@ -53,7 +51,7 @@ export function registerTripsCoreRoutes(app: OpenAPIHono<AppEnv>): void {
       201: { description: '建立成功；行程 ID 由伺服器產生，請讀回應的 tripId', schema: S.Trips_CreateResult },
       400: { description: 'DATA_VALIDATION：缺必填欄位、日期不合法、超過天數或目的地上限，或行程數已達上限（每帳號 1000，與匯入相同）', schema: ApiError },
       401: E.unauthorized,
-      403: { description: '受限 token（tp-request downscope）不可建立行程；委派憑證需 trips:write 且行程範圍為全部行程', schema: ApiError },
+      403: { description: '受限 token（POST /api/oauth/downscope 換發的單一行程 token）不可建立行程；委派憑證需 trips:write 且行程範圍為全部行程', schema: ApiError },
       429: { description: 'SYS_RATE_LIMIT：per-IP（經 MCP 時為 per-credential）／per-user 額度用盡（附 Retry-After）', schema: ApiError },
     } },
   });
@@ -145,21 +143,12 @@ export function registerTripsCoreRoutes(app: OpenAPIHono<AppEnv>): void {
     } },
   });
   legacyRoute(app, {
-    method: 'get', path: '/api/trips/:id/ai-authorization', auth: 'required', handler: tripAiAuthorizationGet, summary: '行程擁有者的 AI 授權狀態',
-    docs: { responses: {
-      200: { description: '行程擁有者是否已授權 Tripline AI（簽發 token 查的是擁有者，不是登入者）；isOwner 表示登入者是否就是擁有者。只回布林', schema: S.Trips_AiAuthorizationStatus },
+    method: 'put', path: '/api/trips/:id/health-check', auth: 'required', handler: healthCheckPut, summary: '寫入行程健檢報告',
+    docs: { body: S.Trips_HealthReportSave, responses: {
+      200: { description: '已取代為最新的健檢報告（status=completed）；委派憑證寫入時帶來源 Bot 名稱', schema: S.Trips_HealthCheckTriggerResult },
+      400: { description: 'findings 格式不正確（DATA_VALIDATION），整份不寫入', schema: ApiError },
       401: E.unauthorized,
-      403: { description: '沒有此行程的讀取權限', schema: ApiError },
-    } },
-  });
-  legacyRoute(app, {
-    method: 'post', path: '/api/trips/:id/health-check', auth: 'required', handler: healthCheckPost, summary: '觸發行程健檢',
-    docs: { responses: {
-      200: { description: '30 秒內已有 pending 的健檢，直接回傳該報告（未建立新的）', schema: S.Trips_HealthCheckTriggerResult },
-      202: { description: '已建立新的健檢請求（pending），結果非同步產生', schema: S.Trips_HealthCheckTriggerResult },
-      401: E.unauthorized,
-      403: AiConsentGated403,
-      422: { description: '行程沒有任何景點（TRIP_EMPTY）', schema: ApiError },
+      403: { description: '只接受委派憑證（Bot），第一方 session 一律拒絕；或沒有此行程的寫入權限、委派憑證缺 trips:write、行程不在行程範圍內（PERM_DENIED）', schema: ApiError },
     } },
   });
   legacyRoute(app, {

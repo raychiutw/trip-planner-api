@@ -5,7 +5,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import type { z } from '@hono/zod-openapi';
 import { createTestDb, disposeMiniflare } from '../baseline/setup';
-import { mockEnv, seedTrip, seedUser, seedAiConsent } from '../baseline/helpers';
+import { mockEnv, seedTrip, seedUser } from '../baseline/helpers';
 import { createApi, type Api } from '../baseline/http';
 import { createApp } from '../../src/app';
 import { ApiError } from '../../src/schemas/common';
@@ -43,7 +43,6 @@ beforeAll(async () => {
   api = createApi({ env: mockEnv(db) });
   await seedUser(db, owner);
   await seedUser(db, stranger);
-  await seedAiConsent(db, owner); await seedAiConsent(db, stranger);
   await seedTrip(db, { id: trip, owner });
   await seedTrip(db, { id: otherTrip, owner });
 });
@@ -137,7 +136,7 @@ describe('五個區段：list／create／patch／reorder／delete', () => {
         const mine = ((await (await call('GET', t, url)).json()) as { items: { id: number }[] }).items[0]!;
         const d = await call('DELETE', `${t}/{rowId}`, `${url}/${mine.id}`);
         expect(d.status).toBe(200);
-        expectContract(S.Notes_DeleteResult, await d.json());
+        expectContract(S.Notes_Ok, await d.json());
       });
 
       it('401（沒帶 token）與 403（無權限者）：所有方法', async () => {
@@ -159,7 +158,7 @@ describe('五個區段：list／create／patch／reorder／delete', () => {
   }
 });
 
-describe('彙整、AI 狀態', () => {
+describe('彙整', () => {
   it('GET /notes 五區段彙整符合 schema', async () => {
     const res = await call('GET', '', `/api/trips/${trip}/notes`);
     expect(res.status).toBe(200);
@@ -168,16 +167,8 @@ describe('彙整、AI 狀態', () => {
     expect(body.pretripNotes!.length).toBeGreaterThan(0);
   });
 
-  it('GET /notes/ai-state：全部 idle，再有 job 後仍符合 schema', async () => {
-    const idle = await call('GET', '/ai-state', `/api/trips/${trip}/notes/ai-state`);
-    expect(idle.status).toBe(200);
-    const b = await idle.json();
-    expectContract(S.Notes_AiState, b);
-    expect((b as { jobs: { status: string }[] }).jobs.every((j) => j.status === 'idle')).toBe(true);
-  });
-
   it('401／403', async () => {
-    for (const [tm, u] of [['', `/api/trips/${trip}/notes`], ['/ai-state', `/api/trips/${trip}/notes/ai-state`]] as const) {
+    for (const [tm, u] of [['', `/api/trips/${trip}/notes`]] as const) {
       const anon = await call('GET', tm, u, { as: null });
       expect(anon.status).toBe(401);
       expectContract(ApiError, await anon.json());
@@ -188,40 +179,7 @@ describe('彙整、AI 狀態', () => {
   });
 });
 
-describe('generate／ai-state（有 job）', () => {
-  const gen = `/api/trips/${trip}/notes/tips/generate`;
-  it('POST generate：202 新 job；再打一次 200 回既有 job；ai-state 反映 pending', async () => {
-    const first = await call('POST', '/{type}/generate', gen);
-    expect(first.status).toBe(202);
-    const a = await first.json();
-    expectContract(S.Notes_GenerateJob, a);
-    const second = await call('POST', '/{type}/generate', gen);
-    expect(second.status).toBe(200);
-    const b = await second.json();
-    expectContract(S.Notes_GenerateJob, b);
-    expect((b as { jobId: number }).jobId).toBe((a as { jobId: number }).jobId);
-    const st = (await (await call('GET', '/ai-state', `/api/trips/${trip}/notes/ai-state`)).json()) as { jobs: { docType: string; status: string }[] };
-    expectContract(S.Notes_AiState, st);
-    expect(st.jobs.find((j) => j.docType === 'tips')!.status).toBe('pending');
-    // 讓 job 進入各種終態，確認 status 轉換（timed_out → timedOut）仍符合 schema
-    await db.prepare(`UPDATE trip_note_ai_jobs SET status='timed_out', error_code='X', error_message='m', started_at=datetime('now'), completed_at=datetime('now') WHERE trip_id = ?`).bind(trip).run();
-    const st2 = (await (await call('GET', '/ai-state', `/api/trips/${trip}/notes/ai-state`)).json()) as { jobs: { docType: string; status: string }[] };
-    expectContract(S.Notes_AiState, st2);
-    expect(st2.jobs.find((j) => j.docType === 'tips')!.status).toBe('timedOut');
-  });
-
-  it('generate 400（type 不合法）／401／403', async () => {
-    const bad = await call('POST', '/{type}/generate', `/api/trips/${trip}/notes/bogus/generate`);
-    expect(bad.status).toBe(400);
-    expectContract(ApiError, await bad.json());
-    expect((await call('POST', '/{type}/generate', gen, { as: null })).status).toBe(401);
-    const denied = await call('POST', '/{type}/generate', gen, { as: stranger });
-    expect(denied.status).toBe(403);
-    expectContract(ApiError, await denied.json());
-  });
-});
-
-describe('AI 列：maintenance 與排除項', () => {
+describe('AI 列：maintenance 與刪除', () => {
   let aiRow: { id: number; version: number };
   beforeAll(async () => {
     const r = await db.prepare(`INSERT INTO trip_pretrip_notes (trip_id, section, title, content, ai_generated, ai_source, origin, managed_by, semantic_key) VALUES (?, '通訊', 'SIM', 'c', 1, 'general-tips', 'ai', 'ai', 'tips:通訊sim') RETURNING id, version`).bind(trip).first<{ id: number; version: number }>();
@@ -267,39 +225,13 @@ describe('AI 列：maintenance 與排除項', () => {
     expectContract(ApiError, await denied.json());
   });
 
-  it('刪除 AI 列 → excluded:true 並出現在排除項列表；刪除排除項 200／404／400／401／403', async () => {
+  it('刪除 AI 列 → 200 Notes_Ok，不帶 excluded', async () => {
     const ai = await db.prepare(`INSERT INTO trip_pretrip_notes (trip_id, section, title, content, ai_generated, ai_source, origin, managed_by, semantic_key) VALUES (?, '禮儀', '小費', 'c', 1, 'general-tips', 'ai', 'ai', 'tips:禮儀小費') RETURNING id`).bind(trip).first<{ id: number }>();
     const del = await call('DELETE', '/{section}/{rowId}'.replace('{section}', 'pretrip'), `/api/trips/${trip}/notes/pretrip/${ai!.id}`);
     expect(del.status).toBe(200);
     const dbody = await del.json();
-    expectContract(S.Notes_DeleteResult, dbody);
-    expect((dbody as { excluded: boolean }).excluded).toBe(true);
-
-    const ex = `/api/trips/${trip}/notes/tips/exclusions`;
-    const list = await call('GET', '/{type}/exclusions', ex);
-    expect(list.status).toBe(200);
-    const lb = await list.json() as { items: { id: number }[] };
-    expectContract(S.listOf(S.Notes_Exclusion), lb);
-    expect(lb.items.length).toBeGreaterThan(0);
-    expect((await call('GET', '/{type}/exclusions', `/api/trips/${trip}/notes/bogus/exclusions`)).status).toBe(400);
-    expect((await call('GET', '/{type}/exclusions', ex, { as: null })).status).toBe(401);
-    const denied = await call('GET', '/{type}/exclusions', ex, { as: stranger });
-    expect(denied.status).toBe(403);
-    expectContract(ApiError, await denied.json());
-
-    const XT = '/{type}/exclusions/{exclusionId}';
-    const id = lb.items[0]!.id;
-    expect((await call('DELETE', XT, `${ex}/abc`)).status).toBe(400);
-    expect((await call('DELETE', XT, `${ex}/${id}`, { as: null })).status).toBe(401);
-    const d403 = await call('DELETE', XT, `${ex}/${id}`, { as: stranger });
-    expect(d403.status).toBe(403);
-    expectContract(ApiError, await d403.json());
-    const ok = await call('DELETE', XT, `${ex}/${id}`);
-    expect(ok.status).toBe(200);
-    expectContract(S.Notes_Ok, await ok.json());
-    const gone = await call('DELETE', XT, `${ex}/${id}`);
-    expect(gone.status).toBe(404);
-    expectContract(ApiError, await gone.json());
+    expectContract(S.Notes_Ok, dbody);
+    expect(dbody).toEqual({ ok: true });
   });
 });
 
@@ -307,7 +239,6 @@ type Op = { requestBody?: unknown; security?: unknown[]; responses?: Record<stri
 const sectionNames = SECTIONS.map((s) => s.name);
 const EXPECTED: { method: string; path: string; body: boolean }[] = [
   { method: 'get', path: BASE, body: false },
-  { method: 'get', path: `${BASE}/ai-state`, body: false },
   ...sectionNames.flatMap((n) => [
     { method: 'get', path: `${BASE}/${n}`, body: false },
     { method: 'post', path: `${BASE}/${n}`, body: true },
@@ -316,9 +247,6 @@ const EXPECTED: { method: string; path: string; body: boolean }[] = [
     { method: 'delete', path: `${BASE}/${n}/{rowId}`, body: false },
   ]),
   { method: 'patch', path: `${BASE}/{section}/{rowId}/maintenance`, body: true },
-  { method: 'get', path: `${BASE}/{type}/exclusions`, body: false },
-  { method: 'delete', path: `${BASE}/{type}/exclusions/{exclusionId}`, body: false },
-  { method: 'post', path: `${BASE}/{type}/generate`, body: false },
 ];
 
 describe('/openapi.json 對每條 notes 路由都有完整文件', () => {
@@ -328,8 +256,10 @@ describe('/openapi.json 對每條 notes 路由都有完整文件', () => {
     paths = ((await res.json()) as { paths: typeof paths }).paths;
   });
 
-  it('31 條路由（方法＋路徑）都存在、security 與 auth: required 一致', () => {
-    expect(EXPECTED.length).toBe(31);
+  it('27 條路由（方法＋路徑）都存在、security 與 auth: required 一致；排除項路由不在文件中', () => {
+    expect(EXPECTED.length).toBe(27);
+    expect(paths[`${BASE}/{type}/exclusions`]).toBeUndefined();
+    expect(paths[`${BASE}/{type}/exclusions/{exclusionId}`]).toBeUndefined();
     for (const e of EXPECTED) {
       const op = paths[e.path]?.[e.method];
       expect(op, `${e.method} ${e.path} 缺文件`).toBeDefined();

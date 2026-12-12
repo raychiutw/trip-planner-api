@@ -191,73 +191,16 @@ describe('寫入工具', () => {
     await client.close();
   });
 
-  it('工具清單含讀寫工具；刪除與移除類工具都需要 trips:delete／trips:manage／favorites:write（#110）', async () => {
+  it('工具清單含讀寫工具、不含已退場的請求類工具；刪除與移除類工具都需要 trips:delete／trips:manage／favorites:write（#110）', async () => {
     const client = await connect((await createToken(WRITE)).token);
     const names = (await client.listTools()).tools.map((t) => t.name);
-    expect(names).toEqual(expect.arrayContaining(['listMyTrips', 'getTrip', 'getDay', 'poiSearch', 'addEntry', 'patchEntry', 'createRequest', 'runHealthCheck', 'generateNotes']));
+    expect(names).toEqual(expect.arrayContaining(['listMyTrips', 'getTrip', 'getDay', 'poiSearch', 'addEntry', 'patchEntry', 'getHealthCheck', 'saveHealthReport', 'getTripNotes']));
+    for (const retired of ['createRequest', 'runHealthCheck', 'generateNotes', 'listRequests']) expect(names).not.toContain(retired);
     // trips:write 的權杖看得到刪除類工具，但呼叫會被存取範圍擋下
     const r = await client.callTool({ name: 'deleteTrip', arguments: { tripId: TRIP } });
     expect(r.isError).toBe(true);
     expect(text(r)).toContain('trips:delete');
     await client.close();
-  });
-});
-
-describe('受管制入口：AI 資料同意（ADR-0012）', () => {
-  async function withdrawOwnerConsent(): Promise<void> {
-    await db.prepare("INSERT INTO ai_data_consent_events (user_id, version, event) SELECT user_id, version, 'withdrawn' FROM ai_data_consent_events WHERE user_id = ? ORDER BY id DESC LIMIT 1").bind(userIdFor(OWNER)).run();
-  }
-  async function restoreOwnerConsent(): Promise<void> {
-    await db.prepare("INSERT INTO ai_data_consent_events (user_id, version, event) SELECT user_id, version, 'accepted' FROM ai_data_consent_events WHERE user_id = ? ORDER BY id DESC LIMIT 1").bind(userIdFor(OWNER)).run();
-  }
-
-  it('擁有者未同意：createRequest、runHealthCheck、generateNotes 都被擋，且不建立 request', async () => {
-    const { token } = await createToken(WRITE);
-    await seedEntry(db, await getDayId(db, TRIP, 1));
-    await withdrawOwnerConsent();
-    try {
-      const client = await connect(token);
-      const before = (await db.prepare('SELECT COUNT(*) AS n FROM trip_requests WHERE trip_id = ?').bind(TRIP).first<{ n: number }>())!.n;
-      for (const [name, args] of [
-        ['createRequest', { tripId: TRIP, message: '幫我排第二天' }],
-        ['runHealthCheck', { tripId: TRIP }],
-        ['generateNotes', { tripId: TRIP, type: 'tips' }],
-      ] as const) {
-        const r = await client.callTool({ name, arguments: args });
-        expect(r.isError, name).toBe(true);
-        expect(text(r), name).toContain('AI_CONSENT_REQUIRED');
-      }
-      const after = (await db.prepare('SELECT COUNT(*) AS n FROM trip_requests WHERE trip_id = ?').bind(TRIP).first<{ n: number }>())!.n;
-      expect(after).toBe(before);
-      await client.close();
-    } finally {
-      await restoreOwnerConsent();
-    }
-  });
-
-  it('擁有者已同意：createRequest 建立 request，audit_log.changedBy 標成 pat:<id>', async () => {
-    const { token, id } = await createToken(WRITE);
-    const client = await connect(token);
-    const r = await client.callTool({ name: 'createRequest', arguments: { tripId: TRIP, message: 'MCP 送出的請求' } });
-    expect(r.isError, text(r)).toBeFalsy();
-    const reqId = data<{ id: number }>(r).id;
-    const audit = await db.prepare("SELECT changed_by FROM audit_log WHERE record_id = ? AND table_name = 'trip_requests'").bind(reqId).first<{ changed_by: string }>();
-    expect(audit!.changed_by).toBe(`pat:${id}`);
-    await client.close();
-  });
-});
-
-describe('companion header 不外傳', () => {
-  it('外部帶 X-Request-Scope: companion 呼叫白名單外的工具（getTrip、createRequest）仍照一般權限處理，不被當成 companion', async () => {
-    const client = await connect((await createToken(WRITE)).token, { 'X-Request-Scope': 'companion' });
-    const r = await client.callTool({ name: 'getTrip', arguments: { tripId: TRIP } });
-    expect(r.isError, text(r)).toBeFalsy();
-    const c = await client.callTool({ name: 'createRequest', arguments: { tripId: TRIP, message: '帶 companion header 的請求' } });
-    expect(c.isError, text(c)).toBeFalsy();
-    await client.close();
-    // api_logs 的來源標成委派憑證，不是外部宣稱的 companion
-    const { results } = await db.prepare("SELECT DISTINCT source FROM api_logs WHERE path = '/mcp'").all<{ source: string }>();
-    expect(results.map((x) => x.source)).not.toContain('companion');
   });
 });
 

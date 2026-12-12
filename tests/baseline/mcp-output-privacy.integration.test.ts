@@ -72,24 +72,6 @@ describe('listMembers', () => {
   });
 });
 
-describe('listRequests', () => {
-  it('其他成員送出的請求不含 submittedBy email（留顯示名稱）；本人的照給', async () => {
-    await db.prepare("INSERT INTO trip_requests (trip_id, message, submitted_by, status) VALUES (?, '本人請求', ?, 'completed')").bind(TRIP, OWNER).run();
-    await db.prepare("INSERT INTO trip_requests (trip_id, message, submitted_by, status) VALUES (?, '旅伴請求', ?, 'completed')").bind(TRIP, MEMBER).run();
-    const client = await connect(['trips:read']);
-    const r = await client.callTool({ name: 'listRequests', arguments: { tripId: TRIP } });
-    expect(r.isError, text(r)).toBeFalsy();
-    const items = data<{ items: Array<Record<string, unknown>> }>(r).items;
-    const mine = items.find((i) => i.message === '本人請求');
-    const other = items.find((i) => i.message === '旅伴請求');
-    expect(mine?.submittedBy).toBe(OWNER);
-    expect(other).not.toHaveProperty('submittedBy');
-    expect(other?.submittedByDisplayName).toBe('mcp-pii-member');
-    expect(text(r)).not.toContain(MEMBER);
-    await client.close();
-  });
-});
-
 describe('getTripNotes', () => {
   it('緊急聯絡人的電話與 email 被遮罩，其他欄位照給', async () => {
     await db.prepare("INSERT INTO trip_emergency_contacts (trip_id, sort_order, name, relationship, phone, email, kind) VALUES (?, 1, '王小明', '父親', '0912-345-678', 'dad@example.com', 'personal')").bind(TRIP).run();
@@ -152,14 +134,13 @@ describe('listInvitations', () => {
 });
 
 describe('第一方 REST 不受影響', () => {
-  it('成員、請求、筆記、我的行程的 REST 回應仍含其他成員 email 與緊急聯絡人電話', async () => {
+  it('成員、筆記、我的行程的 REST 回應仍含其他成員 email 與緊急聯絡人電話', async () => {
     const get = async (path: string) => {
       const res = await api.request('GET', path, { as: OWNER });
       expect(res.status, path).toBe(200);
       return res.text();
     };
     expect(await get(`/api/permissions?tripId=${TRIP}`)).toContain(MEMBER);
-    expect(await get(`/api/requests?tripId=${TRIP}&limit=20`)).toContain(MEMBER);
     expect(await get(`/api/trips/${TRIP}/notes`)).toContain('0912-345-678');
     expect(await get('/api/my-trips')).toContain(MEMBER);
   });

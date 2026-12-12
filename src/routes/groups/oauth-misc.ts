@@ -8,7 +8,7 @@ import {
   OauthMisc_AuthRequestApproveBody,
   OauthMisc_AuthRequestInfo, OauthMisc_AuthRequestIntentBody, OauthMisc_AuthorizeQuery, OauthMisc_ClientInfo,
   OauthMisc_ClientInfoQuery, OauthMisc_DownscopeBody, OauthMisc_JwkSet,
-  OauthMisc_MintRestrictedBody, OauthMisc_OAuthError, OauthMisc_OpenIdConfiguration, OauthMisc_RedirectTo,
+  OauthMisc_OAuthError, OauthMisc_OpenIdConfiguration, OauthMisc_RedirectTo,
   OauthMisc_RestrictedToken, OauthMisc_RevokeBody, OauthMisc_UserInfo,
 } from '../../schemas/oauth-misc';
 import { onRequestGet as jwksGet } from '../handlers/oauth/.well-known/jwks.json';
@@ -19,7 +19,6 @@ import { onRequestGet as authRequestGet, onRequestPost as authRequestDecide, onR
 import { onRequestGet as clientInfoGet } from '../handlers/oauth/client-info';
 import { onRequestPost as downscopePost } from '../handlers/oauth/downscope';
 import { onRequestGet as logoutGet, onRequestPost as logoutPost } from '../handlers/oauth/logout';
-import { onRequestPost as mintRestrictedPost } from '../handlers/oauth/mint-restricted';
 import { onRequestPost as revokePost } from '../handlers/oauth/revoke';
 import { onRequestGet as userinfoGet } from '../handlers/oauth/userinfo';
 
@@ -27,7 +26,6 @@ import { onRequestGet as userinfoGet } from '../handlers/oauth/userinfo';
  * OAuth 雜項端點。auth 模式對照舊 _middleware：`/api/oauth/*` 全部公開（端點自管認證），
  * 例外是 downscope（舊版也走 middleware 認證）。新增的 authorize requests 與 logout、userinfo 需要 bearer。
  * - revoke：client 認證（client_secret／public client_id）由 handler 自己做。
- * - mint-restricted：只收 TRIPLINE_API_SECRET，由 handler 自己做（不是 user bearer）。
  * `_id_token` 只是 lib（token endpoint 之後接），不登記路由。
  */
 export function registerOauthMiscRoutes(app: OpenAPIHono<AppEnv>): void {
@@ -89,14 +87,6 @@ export function registerOauthMiscRoutes(app: OpenAPIHono<AppEnv>): void {
       400: err('trip_id 必填（DATA_VALIDATION）'),
       401: err('沒有有效 bearer'),
       403: err('service token、已受限 token，或對該行程無寫入權限（PERM_DENIED）'),
-    } } });
-  legacyRoute(app, { method: 'post', path: '/api/oauth/mint-restricted', auth: 'none', handler: mintRestrictedPost, summary: '（內部）由 request_id 簽發受限 token',
-    docs: { body: OauthMisc_MintRestrictedBody, responses: {
-      200: { description: '以 owner 身份簽發的受限 access token（2 小時）', schema: OauthMisc_RestrictedToken },
-      400: err('request_id 必填（DATA_VALIDATION）'),
-      401: err('Authorization 不是 TRIPLINE_API_SECRET（AUTH_REQUIRED）'),
-      403: err('request 狀態不可 mint，或 owner 未授權（無 Consent）（PERM_DENIED）'),
-      404: err('request 或 trip owner 不存在（DATA_NOT_FOUND）'),
     } } });
   legacyRoute(app, { method: 'post', path: '/api/oauth/revoke', auth: 'none', handler: revokePost, summary: 'RFC 7009 token revocation',
     docs: { body: OauthMisc_RevokeBody, responses: {

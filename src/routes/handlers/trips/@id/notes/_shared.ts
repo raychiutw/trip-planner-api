@@ -5,7 +5,7 @@
  * 5 個 section 共用：auth check + SELECT * / INSERT / UPDATE / DELETE / reorder。
  * 抽出來避免 5 個 file 各寫一次。
  */
-import { hasPermission, requireAuth, requireTripWrite } from '../../../../../lib/permissions';
+import { hasPermission, requireAuth, requireTripRoleWrite, requireTripWrite } from '../../../../../lib/permissions';
 import { logAudit, computeDiff, auditActor } from '../../../../../lib/audit';
 import { AppError } from '../../../../../errors';
 import {
@@ -13,15 +13,10 @@ import {
   semanticKeyForPretrip,
   type NoteAiDocType,
 } from '../../../../../lib/note-ai';
+import { botSourceFromAuth, type BotSource } from '../../../../../lib/bot-source';
+import { isBotManaged, isDuplicateNote, noteSemanticKey, type NotesTable } from '../../../../../lib/note-bot';
 import { buildUpdateClause, json, parseIntParam, parseJsonBody } from '../../../../../lib/utils';
-import type { Env } from '../../../../../env';
-
-export type NotesTable =
-  | 'trip_flights'
-  | 'trip_lodgings'
-  | 'trip_reservations'
-  | 'trip_pretrip_notes'
-  | 'trip_emergency_contacts';
+import type { AuthData, Env } from '../../../../../env';
 
 export function getNoteAiIdentity(
   table: NotesTable,
@@ -75,7 +70,7 @@ function getHumanNoteSemanticKey(
     if (!name && !phone && kind === 'other') return null;
     return semanticKeyForEmergency(kind, name, phone);
   }
-  return null;
+  return noteSemanticKey(table, row);
 }
 
 // Per-section writable fields whitelist。snake_case 對齊 DB column + 對齊 entries
@@ -110,6 +105,14 @@ const KIND_ENUMS: Partial<Record<NotesTable, readonly string[]>> = {
 };
 
 const AI_SOURCE_ENUM = ['lodging-tips', 'general-tips'] as const;
+
+const CONTENT_FIELDS: Record<NotesTable, readonly string[]> = {
+  trip_flights: ALLOWED_FIELDS.trip_flights.filter((f) => f !== 'sort_order'),
+  trip_lodgings: ALLOWED_FIELDS.trip_lodgings.filter((f) => f !== 'sort_order'),
+  trip_reservations: ALLOWED_FIELDS.trip_reservations.filter((f) => f !== 'sort_order'),
+  trip_pretrip_notes: ['section', 'title', 'content'],
+  trip_emergency_contacts: ['name', 'relationship', 'phone', 'email', 'kind'],
+};
 
 // ============================================================================
 // READ (GET) — 既有 PR2 endpoint
@@ -152,6 +155,9 @@ export async function createNotesRow(
   const body = await parseJsonBody<Record<string, unknown>>(context.request);
   validateEnums(table, body);
 
+  const bot = botSourceFromAuth(auth);
+  if (bot) return createBotNotesRow(env, auth, bot, tripId, table, body);
+
   // Auto-assign sort_order = MAX+1 if not provided（保持新 row 排最後）
   if (!('sort_order' in body)) {
     const max = await env.DB
@@ -193,6 +199,93 @@ export async function createNotesRow(
   return json(row, 201);
 }
 
+async function createBotNotesRow(
+  env: Env,
+  auth: AuthData,
+  bot: BotSource,
+  tripId: string,
+  table: NotesTable,
+  body: Record<string, unknown>,
+): Promise<Response> {
+  const allowed = ALLOWED_FIELDS[table] as readonly string[];
+  const fields = Object.keys(body).filter((k) => allowed.includes(k));
+  const cols = ['trip_id', ...fields, 'origin', 'managed_by', 'bot_name'];
+  const values: unknown[] = [tripId, ...fields.map((f) => body[f]), 'ai', 'ai', bot.name];
+  const candidate: Record<string, unknown> = Object.fromEntries(fields.map((f) => [f, body[f]]));
+  if (table === 'trip_pretrip_notes') {
+    const aiSource = typeof body.ai_source === 'string' ? body.ai_source : 'general-tips';
+    candidate.ai_source = aiSource;
+    cols.push('ai_source', 'ai_generated');
+    values.push(aiSource, 1);
+  } else if (table === 'trip_emergency_contacts') {
+    cols.push('ai_generated');
+    values.push(1);
+  }
+
+  const semanticKey = noteSemanticKey(table, candidate);
+  const findDuplicate = () => findDuplicateNote(env, table, tripId, semanticKey);
+  const existing = await findDuplicate();
+  if (existing) return json({ ...existing, duplicate: true });
+
+  if (!fields.includes('sort_order')) {
+    const max = await env.DB
+      .prepare(`SELECT COALESCE(MAX(sort_order), -1) AS m FROM ${table} WHERE trip_id = ?`)
+      .bind(tripId)
+      .first<{ m: number }>();
+    cols.push('sort_order');
+    values.push((max?.m ?? -1) + 1);
+  }
+  cols.push('semantic_key');
+  values.push(semanticKey);
+
+  const placeholders = cols.map(() => '?').join(', ');
+  const row = await env.DB
+    .prepare(
+      `INSERT INTO ${table} (${cols.join(', ')}, bot_written_at)
+       SELECT ${placeholders}, datetime('now')
+       WHERE ? IS NULL OR NOT EXISTS (SELECT 1 FROM ${table} WHERE trip_id = ? AND semantic_key = ?)
+       RETURNING *`,
+    )
+    .bind(...values, semanticKey, tripId, semanticKey)
+    .first<Record<string, unknown>>();
+  if (!row) {
+    const raced = await findDuplicate();
+    if (raced) return json({ ...raced, duplicate: true });
+    throw new AppError('SYS_INTERNAL');
+  }
+
+  await logAudit(env.DB, {
+    tripId,
+    tableName: table,
+    recordId: row.id as number,
+    action: 'insert',
+    changedBy: auditActor(auth),
+    diffJson: JSON.stringify(row),
+  });
+  return json(row, 201);
+}
+
+async function findDuplicateNote(
+  env: Env,
+  table: NotesTable,
+  tripId: string,
+  semanticKey: string | null,
+  excludeId?: number,
+): Promise<Record<string, unknown> | null> {
+  if (!semanticKey) return null;
+  const { results } = await env.DB
+    .prepare(`SELECT * FROM ${table} WHERE trip_id = ? ORDER BY sort_order ASC, id ASC`)
+    .bind(tripId)
+    .all<Record<string, unknown>>();
+  return (results ?? []).find((row) => row.id !== excludeId && isDuplicateNote(table, semanticKey, row)) ?? null;
+}
+
+function botAllowedToModify(auth: AuthData, row: Record<string, unknown>): BotSource | null {
+  const bot = botSourceFromAuth(auth);
+  if (bot && !isBotManaged(row)) throw new AppError('NOTES_HUMAN_MANAGED');
+  return bot;
+}
+
 // ============================================================================
 // UPDATE (PATCH) — body snake_case + optional expectedVersion OCC
 // ============================================================================
@@ -219,6 +312,7 @@ export async function updateNotesRow(
     .first<Record<string, unknown>>();
   if (!oldRow) throw new AppError('DATA_NOT_FOUND');
   if (oldRow.trip_id !== tripId) throw new AppError('PERM_DENIED', '此 row 不屬於該 trip');
+  const bot = botAllowedToModify(auth, oldRow);
 
   const body = await parseJsonBody<Record<string, unknown>>(context.request);
   validateEnums(table, body);
@@ -237,22 +331,27 @@ export async function updateNotesRow(
 
   let row;
   try {
-    const contentFields: Partial<Record<NotesTable, readonly string[]>> = {
-      trip_pretrip_notes: ['section', 'title', 'content'],
-      trip_emergency_contacts: ['name', 'relationship', 'phone', 'email', 'kind'],
-    };
-    const editsNoteContent = update.fields.some((field) => contentFields[table]?.includes(field));
-    const editsAiContent = oldRow.origin === 'ai' && editsNoteContent;
-    const transfersToHuman = editsAiContent && oldRow.managed_by === 'ai';
-    const aiIdentity = editsAiContent
-      ? getNoteAiIdentity(table, { ...oldRow, ...body, semantic_key: null })
-      : null;
-    const semanticKey = aiIdentity?.semanticKey
-      ?? (editsNoteContent ? getHumanNoteSemanticKey(table, { ...oldRow, ...body }) : undefined);
-    const maintenanceClause = semanticKey !== undefined
-      ? `${transfersToHuman ? ", managed_by = 'human'" : ''}, semantic_key = ?`
-      : '';
-    const maintenanceValues = semanticKey !== undefined ? [semanticKey] : [];
+    const editsNoteContent = update.fields.some((field) => CONTENT_FIELDS[table].includes(field));
+    let maintenanceClause = '';
+    let maintenanceValues: unknown[] = [];
+    if (bot) {
+      const semanticKey = noteSemanticKey(table, { ...oldRow, ...body });
+      if (await findDuplicateNote(env, table, tripId, semanticKey, id)) throw new AppError('DATA_CONFLICT');
+      maintenanceClause = ", semantic_key = ?, bot_name = ?, bot_written_at = datetime('now')";
+      maintenanceValues = [semanticKey, bot.name];
+    } else {
+      const editsAiContent = oldRow.origin === 'ai' && editsNoteContent;
+      const transfersToHuman = editsAiContent && oldRow.managed_by === 'ai';
+      const aiIdentity = editsAiContent
+        ? getNoteAiIdentity(table, { ...oldRow, ...body, semantic_key: null })
+        : null;
+      const semanticKey = aiIdentity?.semanticKey
+        ?? (editsNoteContent ? getHumanNoteSemanticKey(table, { ...oldRow, ...body }) : undefined);
+      if (semanticKey !== undefined) {
+        maintenanceClause = `${transfersToHuman ? ", managed_by = 'human'" : ''}, semantic_key = ?`;
+        maintenanceValues = [semanticKey];
+      }
+    }
     const setClausesWithVersion = `${update.setClauses}${maintenanceClause}, version = version + 1, updated_at = datetime('now')`;
     if (expectedVersion !== null) {
       row = await env.DB
@@ -321,7 +420,7 @@ export async function deleteNotesRow(
   const id = parseIntParam(params.rowId as string);
   if (!id) throw new AppError('DATA_VALIDATION', 'rowId 必須是正整數');
 
-  await requireTripWrite(env.DB, auth, tripId);
+  await requireTripRoleWrite(env.DB, auth, tripId, 'trips:delete');
 
   const oldRow = await env.DB
     .prepare(`SELECT * FROM ${table} WHERE id = ?`)
@@ -329,59 +428,9 @@ export async function deleteNotesRow(
     .first<Record<string, unknown>>();
   if (!oldRow) throw new AppError('DATA_NOT_FOUND');
   if (oldRow.trip_id !== tripId) throw new AppError('PERM_DENIED', '此 row 不屬於該 trip');
+  botAllowedToModify(auth, oldRow);
 
-  let excluded = false;
-  const aiIdentity = getNoteAiIdentity(table, oldRow);
-  if (aiIdentity) {
-    const deleteStatement = table === 'trip_pretrip_notes'
-      ? env.DB.prepare(
-        `DELETE FROM trip_pretrip_notes
-         WHERE trip_id = ?
-           AND (
-             id = ?
-             OR (
-               origin = 'ai'
-               AND managed_by = 'ai'
-               AND ai_source = ?
-               AND semantic_key = ?
-             )
-           )`,
-      ).bind(
-        tripId,
-        id,
-        aiIdentity.docType === 'lodging-tips' ? 'lodging-tips' : 'general-tips',
-        aiIdentity.semanticKey,
-      )
-      : env.DB.prepare(
-         `DELETE FROM trip_emergency_contacts
-         WHERE trip_id = ?
-           AND (
-             id = ?
-             OR (origin = 'ai' AND managed_by = 'ai' AND semantic_key = ?)
-           )`,
-      ).bind(tripId, id, aiIdentity.semanticKey);
-    await env.DB.batch([
-      env.DB.prepare(
-        `INSERT INTO trip_note_ai_exclusions
-           (trip_id, doc_type, semantic_key, label, deleted_by)
-         VALUES (?, ?, ?, ?, ?)
-         ON CONFLICT(trip_id, doc_type, semantic_key)
-         DO UPDATE SET label = excluded.label,
-                       deleted_by = excluded.deleted_by,
-                       deleted_at = datetime('now')`,
-      ).bind(
-        tripId,
-        aiIdentity.docType,
-        aiIdentity.semanticKey,
-        aiIdentity.label,
-        auth.email,
-      ),
-      deleteStatement,
-    ]);
-    excluded = true;
-  } else {
-    await env.DB.prepare(`DELETE FROM ${table} WHERE id = ?`).bind(id).run();
-  }
+  await env.DB.prepare(`DELETE FROM ${table} WHERE id = ?`).bind(id).run();
 
   // PR26: audit log for delete
   await logAudit(env.DB, {
@@ -393,7 +442,7 @@ export async function deleteNotesRow(
     diffJson: JSON.stringify(oldRow),
   });
 
-  return json({ ok: true, excluded });
+  return json({ ok: true });
 }
 
 // ============================================================================

@@ -36,7 +36,7 @@ function parseAuthorization(header: string): { scheme: 'Bearer' | 'DPoP'; token:
   return { scheme: m[1]!.toLowerCase() === 'dpop' ? 'DPoP' : 'Bearer', token };
 }
 
-interface TokenRow { payload: string; expires_at: number; u_email: string | null; u_status: string | null; ca_first_party: number | null }
+interface TokenRow { payload: string; expires_at: number; u_email: string | null; u_status: string | null; ca_first_party: number | null; ca_status: string | null }
 
 /**
  * 一次 D1 往返解出 token → 使用者 → client（原本是 token、users 兩次循序查詢，requireAccountUser 還要再查一次 client_apps）。
@@ -50,7 +50,7 @@ async function resolveToken(
 ): Promise<{ auth: AuthData; boundJkt: string | null; jtiFresh: boolean } | 'mcp_audience' | null> {
   const select = db
     .prepare(
-      `SELECT m.payload, m.expires_at, u.email AS u_email, u.status AS u_status, ca.first_party AS ca_first_party
+      `SELECT m.payload, m.expires_at, u.email AS u_email, u.status AS u_status, ca.first_party AS ca_first_party, ca.status AS ca_status
          FROM oauth_models m
          LEFT JOIN users u ON u.id = json_extract(m.payload, '$.user_id')
          LEFT JOIN client_apps ca ON ca.client_id = json_extract(m.payload, '$.client_id')
@@ -68,6 +68,7 @@ async function resolveToken(
   }
   const found = rows[0];
   if (!found || found.expires_at < Date.now()) return null; // 過期視為不存在（同 D1Adapter.find）
+  if ((found.ca_status ?? 'active') !== 'active') return null;
   const row = JSON.parse(found.payload) as AdapterPayload;
   if (!row || typeof row !== 'object' || typeof row.client_id !== 'string' || !('user_id' in row)) return null;
   // MCP OAuth token（payload 帶 aud，#113）只能用在 /mcp，不能打 REST（ADR-0014、RFC 8707）

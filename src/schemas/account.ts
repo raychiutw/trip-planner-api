@@ -20,7 +20,7 @@ export const Account_ConnectedApp = z.object({
   app_description: z.string().nullable(),
   app_logo_url: z.string().nullable(),
   homepage_url: z.string().nullable(),
-  status: z.string().openapi({ description: 'client_apps.status，例如 active／pending_review／suspended' }),
+  status: z.string().openapi({ description: 'client_apps.status；清單只列 active 的應用，恆為 active' }),
   scopes: z.array(z.string()),
   granted_at: z.number().openapi({ description: '授權時間（epoch 毫秒）' }),
   kind: z.enum(['oauth', 'mcp_oauth']).openapi({ description: 'oauth＝預先註冊的 client；mcp_oauth＝以 CIMD 註冊、只能用在公開 MCP 的 client（client_id 是網址，撤銷時要 encodeURIComponent）' }),

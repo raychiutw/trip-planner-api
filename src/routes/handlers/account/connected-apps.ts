@@ -70,7 +70,7 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
        WHERE om.name = 'Consent'
          AND json_extract(om.payload, '$.user_id') = ?
          AND (om.expires_at > ? OR om.expires_at IS NULL)
-         AND (ca.client_id IS NOT NULL OR json_extract(om.payload, '$.resource') IS NOT NULL)
+         AND (ca.status = 'active' OR (ca.client_id IS NULL AND json_extract(om.payload, '$.resource') IS NOT NULL))
        ORDER BY json_extract(om.payload, '$.grantedAt') DESC`,
     )
     .bind(session.uid, Date.now())

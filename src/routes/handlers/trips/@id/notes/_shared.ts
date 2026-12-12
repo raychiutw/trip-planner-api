@@ -428,60 +428,9 @@ export async function deleteNotesRow(
     .first<Record<string, unknown>>();
   if (!oldRow) throw new AppError('DATA_NOT_FOUND');
   if (oldRow.trip_id !== tripId) throw new AppError('PERM_DENIED', '此 row 不屬於該 trip');
-  const bot = botAllowedToModify(auth, oldRow);
+  botAllowedToModify(auth, oldRow);
 
-  let excluded = false;
-  const aiIdentity = bot ? null : getNoteAiIdentity(table, oldRow);
-  if (aiIdentity) {
-    const deleteStatement = table === 'trip_pretrip_notes'
-      ? env.DB.prepare(
-        `DELETE FROM trip_pretrip_notes
-         WHERE trip_id = ?
-           AND (
-             id = ?
-             OR (
-               origin = 'ai'
-               AND managed_by = 'ai'
-               AND ai_source = ?
-               AND semantic_key = ?
-             )
-           )`,
-      ).bind(
-        tripId,
-        id,
-        aiIdentity.docType === 'lodging-tips' ? 'lodging-tips' : 'general-tips',
-        aiIdentity.semanticKey,
-      )
-      : env.DB.prepare(
-         `DELETE FROM trip_emergency_contacts
-         WHERE trip_id = ?
-           AND (
-             id = ?
-             OR (origin = 'ai' AND managed_by = 'ai' AND semantic_key = ?)
-           )`,
-      ).bind(tripId, id, aiIdentity.semanticKey);
-    await env.DB.batch([
-      env.DB.prepare(
-        `INSERT INTO trip_note_ai_exclusions
-           (trip_id, doc_type, semantic_key, label, deleted_by)
-         VALUES (?, ?, ?, ?, ?)
-         ON CONFLICT(trip_id, doc_type, semantic_key)
-         DO UPDATE SET label = excluded.label,
-                       deleted_by = excluded.deleted_by,
-                       deleted_at = datetime('now')`,
-      ).bind(
-        tripId,
-        aiIdentity.docType,
-        aiIdentity.semanticKey,
-        aiIdentity.label,
-        auth.email,
-      ),
-      deleteStatement,
-    ]);
-    excluded = true;
-  } else {
-    await env.DB.prepare(`DELETE FROM ${table} WHERE id = ?`).bind(id).run();
-  }
+  await env.DB.prepare(`DELETE FROM ${table} WHERE id = ?`).bind(id).run();
 
   // PR26: audit log for delete
   await logAudit(env.DB, {
@@ -493,7 +442,7 @@ export async function deleteNotesRow(
     diffJson: JSON.stringify(oldRow),
   });
 
-  return json({ ok: true, excluded });
+  return json({ ok: true });
 }
 
 // ============================================================================

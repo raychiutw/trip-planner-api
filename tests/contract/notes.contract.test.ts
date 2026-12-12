@@ -136,7 +136,7 @@ describe('五個區段：list／create／patch／reorder／delete', () => {
         const mine = ((await (await call('GET', t, url)).json()) as { items: { id: number }[] }).items[0]!;
         const d = await call('DELETE', `${t}/{rowId}`, `${url}/${mine.id}`);
         expect(d.status).toBe(200);
-        expectContract(S.Notes_DeleteResult, await d.json());
+        expectContract(S.Notes_Ok, await d.json());
       });
 
       it('401（沒帶 token）與 403（無權限者）：所有方法', async () => {
@@ -179,7 +179,7 @@ describe('彙整', () => {
   });
 });
 
-describe('AI 列：maintenance 與排除項', () => {
+describe('AI 列：maintenance 與刪除', () => {
   let aiRow: { id: number; version: number };
   beforeAll(async () => {
     const r = await db.prepare(`INSERT INTO trip_pretrip_notes (trip_id, section, title, content, ai_generated, ai_source, origin, managed_by, semantic_key) VALUES (?, '通訊', 'SIM', 'c', 1, 'general-tips', 'ai', 'ai', 'tips:通訊sim') RETURNING id, version`).bind(trip).first<{ id: number; version: number }>();
@@ -225,39 +225,13 @@ describe('AI 列：maintenance 與排除項', () => {
     expectContract(ApiError, await denied.json());
   });
 
-  it('刪除 AI 列 → excluded:true 並出現在排除項列表；刪除排除項 200／404／400／401／403', async () => {
+  it('刪除 AI 列 → 200 Notes_Ok，不帶 excluded', async () => {
     const ai = await db.prepare(`INSERT INTO trip_pretrip_notes (trip_id, section, title, content, ai_generated, ai_source, origin, managed_by, semantic_key) VALUES (?, '禮儀', '小費', 'c', 1, 'general-tips', 'ai', 'ai', 'tips:禮儀小費') RETURNING id`).bind(trip).first<{ id: number }>();
     const del = await call('DELETE', '/{section}/{rowId}'.replace('{section}', 'pretrip'), `/api/trips/${trip}/notes/pretrip/${ai!.id}`);
     expect(del.status).toBe(200);
     const dbody = await del.json();
-    expectContract(S.Notes_DeleteResult, dbody);
-    expect((dbody as { excluded: boolean }).excluded).toBe(true);
-
-    const ex = `/api/trips/${trip}/notes/tips/exclusions`;
-    const list = await call('GET', '/{type}/exclusions', ex);
-    expect(list.status).toBe(200);
-    const lb = await list.json() as { items: { id: number }[] };
-    expectContract(S.listOf(S.Notes_Exclusion), lb);
-    expect(lb.items.length).toBeGreaterThan(0);
-    expect((await call('GET', '/{type}/exclusions', `/api/trips/${trip}/notes/bogus/exclusions`)).status).toBe(400);
-    expect((await call('GET', '/{type}/exclusions', ex, { as: null })).status).toBe(401);
-    const denied = await call('GET', '/{type}/exclusions', ex, { as: stranger });
-    expect(denied.status).toBe(403);
-    expectContract(ApiError, await denied.json());
-
-    const XT = '/{type}/exclusions/{exclusionId}';
-    const id = lb.items[0]!.id;
-    expect((await call('DELETE', XT, `${ex}/abc`)).status).toBe(400);
-    expect((await call('DELETE', XT, `${ex}/${id}`, { as: null })).status).toBe(401);
-    const d403 = await call('DELETE', XT, `${ex}/${id}`, { as: stranger });
-    expect(d403.status).toBe(403);
-    expectContract(ApiError, await d403.json());
-    const ok = await call('DELETE', XT, `${ex}/${id}`);
-    expect(ok.status).toBe(200);
-    expectContract(S.Notes_Ok, await ok.json());
-    const gone = await call('DELETE', XT, `${ex}/${id}`);
-    expect(gone.status).toBe(404);
-    expectContract(ApiError, await gone.json());
+    expectContract(S.Notes_Ok, dbody);
+    expect(dbody).toEqual({ ok: true });
   });
 });
 
@@ -273,8 +247,6 @@ const EXPECTED: { method: string; path: string; body: boolean }[] = [
     { method: 'delete', path: `${BASE}/${n}/{rowId}`, body: false },
   ]),
   { method: 'patch', path: `${BASE}/{section}/{rowId}/maintenance`, body: true },
-  { method: 'get', path: `${BASE}/{type}/exclusions`, body: false },
-  { method: 'delete', path: `${BASE}/{type}/exclusions/{exclusionId}`, body: false },
 ];
 
 describe('/openapi.json 對每條 notes 路由都有完整文件', () => {
@@ -284,8 +256,10 @@ describe('/openapi.json 對每條 notes 路由都有完整文件', () => {
     paths = ((await res.json()) as { paths: typeof paths }).paths;
   });
 
-  it('29 條路由（方法＋路徑）都存在、security 與 auth: required 一致', () => {
-    expect(EXPECTED.length).toBe(29);
+  it('27 條路由（方法＋路徑）都存在、security 與 auth: required 一致；排除項路由不在文件中', () => {
+    expect(EXPECTED.length).toBe(27);
+    expect(paths[`${BASE}/{type}/exclusions`]).toBeUndefined();
+    expect(paths[`${BASE}/{type}/exclusions/{exclusionId}`]).toBeUndefined();
     for (const e of EXPECTED) {
       const op = paths[e.path]?.[e.method];
       expect(op, `${e.method} ${e.path} 缺文件`).toBeDefined();

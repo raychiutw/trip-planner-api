@@ -4,8 +4,6 @@ import { legacyRoute } from '../../legacy';
 import * as S from '../../schemas/notes';
 import { onRequestGet as notesAggregateGet } from '../handlers/trips/@id/notes';
 import { onRequestPatch as maintenancePatch } from '../handlers/trips/@id/notes/@section/@rowId/maintenance';
-import { onRequestGet as exclusionsGet } from '../handlers/trips/@id/notes/@type/exclusions/index';
-import { onRequestDelete as exclusionDelete } from '../handlers/trips/@id/notes/@type/exclusions/@exclusionId';
 import * as emergency from '../handlers/trips/@id/notes/emergency';
 import * as emergencyRow from '../handlers/trips/@id/notes/emergency/@rowId';
 import * as emergencyReorder from '../handlers/trips/@id/notes/emergency/reorder';
@@ -35,7 +33,7 @@ const SECTIONS = [
   { name: 'reservations', label: '訂位', row_: S.Notes_Reservation, input: S.Notes_ReservationInput, patch: S.Notes_ReservationPatch, list: reservations, row: reservationsRow, reorder: reservationsReorder },
 ] as const;
 
-/** 這一組的路由登記：行程筆記（五個區段 + 排除項／維護）。 */
+/** 這一組的路由登記：行程筆記（五個區段 + 維護）。 */
 export function registerNotesRoutes(app: OpenAPIHono<AppEnv>): void {
   const base = '/api/trips/:id/notes';
   const { responsesOf: R } = S;
@@ -55,13 +53,9 @@ export function registerNotesRoutes(app: OpenAPIHono<AppEnv>): void {
     legacyRoute(app, { method: 'patch', path: `${p}/:rowId`, auth: 'required', handler: s.row.onRequestPatch, summary: `${s.label}：更新`,
       docs: { body: s.patch, responses: R({ 200: { description: '更新後的列', schema: s.row_ } }, 400, 401, 403, 404, 409) } });
     legacyRoute(app, { method: 'delete', path: `${p}/:rowId`, auth: 'required', handler: s.row.onRequestDelete, summary: `${s.label}：刪除`,
-      docs: { responses: R({ 200: { description: '刪除結果', schema: S.Notes_DeleteResult } }, 400, 401, 403, 404) } });
+      docs: { responses: R({ 200: { description: '刪除結果', schema: S.Notes_Ok } }, 400, 401, 403, 404) } });
   }
 
   legacyRoute(app, { method: 'patch', path: `${base}/:section/:rowId/maintenance`, auth: 'required', handler: maintenancePatch, summary: '行程筆記：切換 AI／人工維護',
     docs: { body: S.Notes_MaintenanceInput, responses: R({ 200: { description: '更新後的列（section 為 pretrip 或 emergency，其餘 400）', schema: S.Notes_MaintenanceRow } }, 400, 401, 403, 404, 409) } });
-  legacyRoute(app, { method: 'get', path: `${base}/:type/exclusions`, auth: 'required', handler: exclusionsGet, summary: '行程筆記：AI 排除項列表',
-    docs: { responses: R({ 200: { description: '該文件類型的排除項（type 為 lodging-tips／tips／emergency，其餘 400）', schema: S.listOf(S.Notes_Exclusion) } }, 400, 401, 403) } });
-  legacyRoute(app, { method: 'delete', path: `${base}/:type/exclusions/:exclusionId`, auth: 'required', handler: exclusionDelete, summary: '行程筆記：移除 AI 排除項',
-    docs: { responses: R({ 200: { description: '已移除', schema: S.Notes_Ok } }, 400, 401, 403, 404) } });
 }

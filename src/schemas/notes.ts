@@ -164,21 +164,8 @@ export const Notes_Aggregate = z.object({
 
 export const listOf = <T extends z.ZodTypeAny>(row: T) => z.object({ items: z.array(row) });
 
-export const Notes_DeleteResult = z.object({
-  ok: z.boolean(),
-  excluded: z.boolean().openapi({ description: '刪除的是 AI 產生且仍由 AI 維護的列時為 true（同時寫入排除項，避免重新生成又長回來）。' }),
-}).openapi('Notes_DeleteResult');
-
 export const Notes_ReorderResult = z.object({ ok: z.boolean(), updated: z.number().int() }).openapi('Notes_ReorderResult');
 export const Notes_Ok = z.object({ ok: z.boolean() }).openapi('Notes_Ok');
-
-export const Notes_Exclusion = z.object({
-  id: Id,
-  docType: z.enum(['lodging-tips', 'tips', 'emergency']),
-  semanticKey: z.string(),
-  label: z.string(),
-  deletedAt: z.string(),
-}).openapi('Notes_Exclusion');
 
 export const Notes_MaintenanceInput = z.object({
   managedBy: z.enum(['ai', 'human']),

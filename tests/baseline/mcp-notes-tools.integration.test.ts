@@ -29,7 +29,7 @@ beforeAll(async () => {
 beforeEach(async () => {
   await db.prepare('DELETE FROM access_tokens').run();
   await db.prepare('DELETE FROM rate_limit_buckets').run();
-  for (const t of ['trip_flights', 'trip_lodgings', 'trip_reservations', 'trip_pretrip_notes', 'trip_emergency_contacts']) {
+  for (const t of ['trip_flights', 'trip_lodgings', 'trip_reservations', 'trip_pretrip_notes', 'trip_emergency_contacts', 'trip_note_ai_exclusions']) {
     await db.prepare(`DELETE FROM ${t}`).run();
   }
 });
@@ -182,6 +182,23 @@ describe('去重', () => {
     expect(data(police)).toMatchObject({ duplicate: true, origin: 'human' });
     expect(await db.prepare('SELECT COUNT(*) AS n FROM trip_pretrip_notes WHERE trip_id = ?').bind(TRIP).first()).toEqual({ n: 1 });
     expect(await db.prepare('SELECT COUNT(*) AS n FROM trip_emergency_contacts WHERE trip_id = ?').bind(TRIP).first()).toEqual({ n: 1 });
+    await client.close();
+  });
+
+  it('已有排除紀錄的主題，Bot 仍可新增', async () => {
+    await db.prepare(
+      `INSERT INTO trip_note_ai_exclusions (trip_id, doc_type, semantic_key, label)
+       VALUES (?, 'emergency', 'emergency:police', '警察'), (?, 'tips', 'tips:currency', '貨幣')`,
+    ).bind(TRIP, TRIP).run();
+    const client = await bot(['trips:write']);
+    const police = await client.callTool({ name: 'addEmergencyContact', arguments: { tripId: TRIP, name: '警察', kind: 'police', phone: '110' } });
+    expect(police.isError, text(police)).toBeFalsy();
+    expect(data(police)).not.toHaveProperty('duplicate');
+    const tip = await client.callTool({ name: 'addPretripNote', arguments: { tripId: TRIP, section: '貨幣', title: '匯率', content: '先換日圓' } });
+    expect(tip.isError, text(tip)).toBeFalsy();
+    expect(data(tip)).not.toHaveProperty('duplicate');
+    expect(await db.prepare('SELECT COUNT(*) AS n FROM trip_emergency_contacts WHERE trip_id = ?').bind(TRIP).first()).toEqual({ n: 1 });
+    expect(await db.prepare('SELECT COUNT(*) AS n FROM trip_pretrip_notes WHERE trip_id = ?').bind(TRIP).first()).toEqual({ n: 1 });
     await client.close();
   });
 

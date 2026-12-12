@@ -41,7 +41,3 @@ export function semanticKeyForEmergency(kind: string, name: string, phone = ''):
   }
   return `emergency:${compact(name)}:${compact(phone)}`;
 }
-
-export function isNoteAiDocType(value: string): value is NoteAiDocType {
-  return (NOTE_AI_DOC_TYPES as readonly string[]).includes(value);
-}

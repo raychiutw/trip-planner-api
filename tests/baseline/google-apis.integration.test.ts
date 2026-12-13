@@ -246,8 +246,9 @@ describe('GET /api/poi-search — validation + rate limit + Google 請求', () =
     try {
       const res = await callPoiSearch('q=s10-locked');
       expect(res.status).toBe(503);
-      const body = await res.json() as { error: { code: string } };
+      const body = await res.json() as { error: { code: string; message: string } };
       expect(body.error.code).toBe('MAPS_LOCKED');
+      expect(body.error.message).toBe('地圖查詢暫停中，請稍後再試');
       expect(google.calls).toHaveLength(0);
     } finally {
       await db.prepare("DELETE FROM app_settings WHERE key = 'google_maps_locked'").run();

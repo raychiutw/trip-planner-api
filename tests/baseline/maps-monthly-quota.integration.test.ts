@@ -271,7 +271,9 @@ describe('POST /api/maps/load（網頁地圖載入登記）', () => {
     try {
       const res = await mapLoad();
       expect(res.status).toBe(503);
-      expect(((await res.json()) as QuotaError).error.code).toBe('MAPS_LOCKED');
+      const body = (await res.json()) as QuotaError;
+      expect(body.error.code).toBe('MAPS_LOCKED');
+      expect(body.error.message).toBe('地圖查詢暫停中，請稍後再試');
       expect(await usedOf('MapLoad')).toBe(0);
     } finally {
       await db.prepare("DELETE FROM app_settings WHERE key = 'google_maps_locked'").run();

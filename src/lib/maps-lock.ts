@@ -14,7 +14,7 @@
  *
  * ## Lock semantics
  *
- * - locked=true → throw MAPS_LOCKED (503)；client 顯示「服務暫停，月初恢復」
+ * - locked=true → throw MAPS_LOCKED (503)；client 顯示「地圖查詢暫停中，請稍後再試」
  * - locked=false → noop
  * - app_settings 表不存在或 row 不存在 → fail-open（不鎖）；migration 0051 未 apply 時
  *   舊 code path 走 OSM 不會碰到此 helper

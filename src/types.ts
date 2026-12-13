@@ -103,7 +103,7 @@ export const ERROR_MESSAGES: Record<ErrorCodeType, string> = {
   SYS_DB_ERROR: '資料庫忙碌中，請稍後再試',
   SYS_RATE_LIMIT: '操作太頻繁，請稍等',
   SYS_UPSTREAM_UNAVAILABLE: '伺服器暫時無法回應，請稍後重試',
-  MAPS_LOCKED: '本月 Google API 已達配額，月初恢復',
+  MAPS_LOCKED: '地圖查詢暫停中，請稍後再試',
   MAPS_UPSTREAM_FAILED: 'Google Maps 服務暫時無法回應，請稍後再試',
   MAPS_QUOTA_EXHAUSTED: '本月查詢額度已用完',
   MAPS_CONFIG: 'Google Maps API 設定錯誤，請聯絡管理員',

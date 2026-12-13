@@ -23,6 +23,7 @@ import { logAudit, auditActor } from '../../../../lib/audit';
 import { AppError } from '../../../../errors';
 import { json, parseIntParam } from '../../../../lib/utils';
 import { assertGoogleAvailable } from '../../../../lib/maps-lock';
+import { consumeMapsQuota } from '../../../../lib/maps-quota';
 import { getPlaceDetails } from '../../../../lib/maps/google-client';
 import type { Env } from '../../../../env';
 
@@ -61,6 +62,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     );
   }
 
+  await consumeMapsQuota(db, 'GetPlace');
   const details = await getPlaceDetails(apiKey, poi.place_id);
   const now = new Date().toISOString();
 

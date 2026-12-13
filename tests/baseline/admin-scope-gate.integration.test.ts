@@ -31,6 +31,7 @@ const ENDPOINTS: Array<{ method: string; path: string; scope: string; okStatus?:
   { method: 'GET', path: '/api/admin/maps-settings', scope: 'ops:maps', okStatus: 200 },
   { method: 'POST', path: '/api/admin/maps-lock', scope: 'ops:maps', okStatus: 200 },
   { method: 'POST', path: '/api/admin/maps-unlock', scope: 'ops:maps', okStatus: 200 },
+  { method: 'GET', path: '/api/admin/maps-usage', scope: 'ops:maps', okStatus: 200 },
   { method: 'GET', path: '/api/admin/quota-estimate', scope: 'ops:maps' }, // 200 路徑需 GCP stub，見 quota-estimate-gcp.test.ts
   { method: 'GET', path: '/api/admin/backfill-status', scope: 'ops:poi', okStatus: 200 },
   { method: 'GET', path: '/api/admin/pois-due-refresh', scope: 'ops:poi', okStatus: 200 },

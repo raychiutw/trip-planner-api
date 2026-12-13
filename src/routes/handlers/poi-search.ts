@@ -13,6 +13,7 @@
  */
 import { AppError, buildRateLimitResponse } from '../../errors';
 import { assertGoogleAvailable } from '../../lib/maps-lock';
+import { consumeMapsQuota } from '../../lib/maps-quota';
 import { bumpRateLimit, clientIp, RATE_LIMITS } from '../../lib/rate-limit';
 import { searchPlacesPage, type PlacesSearchTextResult } from '../../lib/maps/google-client';
 import { getCachedSearch, setCachedSearch } from '../../lib/maps/cache';
@@ -82,6 +83,7 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
     }
   }
 
+  await consumeMapsQuota(context.env.DB, 'SearchText');
   const page = await searchPlacesPage(apiKey, q, region, limit, cityBias, pageToken);
 
   // Fire-and-forget cache write — don't block response。同上：只快取第一頁。

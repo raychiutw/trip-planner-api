@@ -281,6 +281,8 @@ export const Pois_RouteResponse = z.object({
   distance: z.number().openapi({ description: '公尺' }),
 }).openapi('Pois_RouteResponse');
 
+export const Maps_LoadResponse = z.object({ allowed: z.literal(true) }).openapi('Maps_LoadResponse');
+
 export const Pois_PublicConfigResponse = z.object({
   providers: z.object({ google: z.literal(false).openapi({ description: '已棄用的相容欄位（Google 登入已移除），恆為 false；舊 web 登入頁仍會讀它' }) }),
   features: z.object({

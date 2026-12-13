@@ -9,3 +9,14 @@ export const ApiError = z.object({
     detail: z.string().optional(),
   }),
 }).openapi('ApiError');
+
+export const MapsQuotaExhaustedError = z.object({
+  error: z.object({
+    code: z.literal('MAPS_QUOTA_EXHAUSTED'),
+    message: z.string(),
+    resumeAt: z.string().describe('恢復時間（ISO 8601，UTC）：下個計費月份開始，即太平洋時間每月 1 日 00:00'),
+    resumeDate: z.string().describe('恢復日期（台灣日期，YYYY-MM-DD）'),
+  }),
+}).openapi('MapsQuotaExhaustedError');
+
+export const MapsUnavailableError = z.union([MapsQuotaExhaustedError, ApiError]).openapi('MapsUnavailableError');

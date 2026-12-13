@@ -1,7 +1,7 @@
 import type { OpenAPIHono } from '@hono/zod-openapi';
 import type { AppEnv } from '../../env';
 import { legacyRoute } from '../../legacy';
-import { ApiError } from '../../schemas/common';
+import { ApiError, MapsUnavailableError } from '../../schemas/common';
 import * as S from '../../schemas/trips-core';
 import { onRequestGet as myTripsGet } from '../handlers/my-trips';
 import { onRequestGet as tripsGet, onRequestPost as tripsPost } from '../handlers/trips';
@@ -169,7 +169,7 @@ export function registerTripsCoreRoutes(app: OpenAPIHono<AppEnv>): void {
       403: { description: '沒有此行程的寫入權限', schema: ApiError },
       429: { description: '單一帳號重算交通超過頻率上限（SYS_RATE_LIMIT，帶 Retry-After 等待秒數）', schema: ApiError },
       502: { description: '伺服器未設定 GOOGLE_MAPS_API_KEY（MAPS_UPSTREAM_FAILED）', schema: ApiError },
-      503: { description: '本月 Google API 配額已用完（MAPS_LOCKED）', schema: ApiError },
+      503: { description: 'Google Maps 已被 kill switch 鎖定（MAPS_LOCKED），或路線本月額度不足整趟重算所需（MAPS_QUOTA_EXHAUSTED，附 resumeAt／resumeDate）', schema: MapsUnavailableError },
     } },
   });
 

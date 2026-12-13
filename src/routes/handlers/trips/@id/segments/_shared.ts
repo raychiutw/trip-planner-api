@@ -28,6 +28,7 @@ import { computeRoute } from '../../../../../lib/maps/google-client';
 import { computeYuiTravel } from '../../../../../lib/yuiRail';
 import { haversineMeters } from '../../../../../lib/geo';
 import { assertGoogleAvailable } from '../../../../../lib/maps-lock';
+import { consumeMapsQuota } from '../../../../../lib/maps-quota';
 import { AppError } from '../../../../../errors';
 import type { Env } from '../../../../../env';
 
@@ -173,6 +174,7 @@ async function computeGoogle(
   try {
     // MAPS_LOCKED kill-switch parity（對齊 recompute-travel）。
     await assertGoogleAvailable(db);
+    await consumeMapsQuota(db, 'ComputeRoutes');
     const result = await computeRoute(env.GOOGLE_MAPS_API_KEY, from, to, apiMode);
     return {
       ok: true,

@@ -378,6 +378,12 @@ describe('交通段 segments', () => {
     await err('PATCH', st, `/api/trips/${PUB}/segments/999999`, 404, { as: OWNER, json: { mode: 'walking' } });
     await err('PATCH', st, p, 409, { as: OWNER, json: good(S.Trips_SegmentPatchBody, { mode: 'walking', expectedVersion: 99999 }) });
   });
+  it('POST／PATCH 503：需要重算交通時間時 Google Maps 已被停用', async () => {
+    vi.mocked(assertGoogleAvailable).mockRejectedValueOnce(new AppError('MAPS_LOCKED'));
+    await err('POST', lt, `/api/trips/${PUB}/segments`, 503, { as: OWNER, json: { from_entry_id: e1, to_entry_id: e2, mode: 'driving' } });
+    vi.mocked(assertGoogleAvailable).mockRejectedValueOnce(new AppError('MAPS_LOCKED'));
+    await err('PATCH', st, `/api/trips/${PUB}/segments/${sid}`, 503, { as: OWNER, json: { mode: 'walking' } });
+  });
   it('POST／PATCH 429：帳號重算交通段超過頻率上限', async () => {
     const key = `segment-travel:user:${userIdFor(OWNER)}`;
     await db.prepare('INSERT OR REPLACE INTO rate_limit_buckets (bucket_key, count, window_start, locked_until) VALUES (?, 60, ?, NULL)').bind(key, Date.now()).run();

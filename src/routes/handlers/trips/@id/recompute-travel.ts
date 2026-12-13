@@ -122,6 +122,15 @@ function planPage(input: PlanInput, cap: number): PagePlan {
       }
       const from = { lat: prev.lat, lng: prev.lng };
       const to = { lat: curr.lat, lng: curr.lng };
+      const pos = `${day.day_num}-${i}`;
+      const enqueue = (job: Omit<RouteJob, 'pos' | 'entryId' | 'from' | 'to'>): boolean => {
+        if (plan.jobs.length >= cap) {
+          plan.nextFrom = pos;
+          return false;
+        }
+        plan.jobs.push({ pos, entryId: curr.id, from, to, ...job });
+        return true;
+      };
 
       const existing = existingMap.get(pairKey);
       // 一律不覆寫：使用者手填/覆寫鎖定（source='manual'）或標記「同一地點/免交通」（no_travel=1）。
@@ -149,14 +158,7 @@ function planPage(input: PlanInput, cap: number): PagePlan {
         // 其餘 transit（bus/metro/train/hsr/自由文字/null）→ v2.55.72 起一律預設 Google DRIVE
         // 估（同 _shared resolveSegmentTravel）。submode 原樣保留當 label。手填鎖定
         // （source='manual'）已於上方 skip，不會到這。
-        if (plan.jobs.length >= cap) {
-          plan.nextFrom = `${day.day_num}-${i}`;
-          return plan;
-        }
-        plan.jobs.push({
-          pos: `${day.day_num}-${i}`, entryId: curr.id, from, to, apiMode: 'DRIVE',
-          target: { kind: 'transit', id: existing.id, submode: existing.submode },
-        });
+        if (!enqueue({ apiMode: 'DRIVE', target: { kind: 'transit', id: existing.id, submode: existing.submode } })) return plan;
         continue;
       }
 
@@ -164,14 +166,10 @@ function planPage(input: PlanInput, cap: number): PagePlan {
       const distHaversine = haversineMeters(from, to);
       const chosenMode: 'walking' | 'driving' = distHaversine <= WALK_GATE_M ? 'walking' : 'driving';
 
-      if (plan.jobs.length >= cap) {
-        plan.nextFrom = `${day.day_num}-${i}`;
-        return plan;
-      }
-      plan.jobs.push({
-        pos: `${day.day_num}-${i}`, entryId: curr.id, from, to, apiMode: chosenMode === 'walking' ? 'WALK' : 'DRIVE',
+      if (!enqueue({
+        apiMode: chosenMode === 'walking' ? 'WALK' : 'DRIVE',
         target: { kind: 'segment', existingId: existing?.id ?? null, fromEntryId: prev.id, toEntryId: curr.id, mode: chosenMode },
-      });
+      })) return plan;
     }
   }
   return plan;
@@ -308,10 +306,10 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   const modeBreakdown: Record<string, number> = {};
   const errorsDetail: Array<{ entryId: number; message: string }> = [];
   const bump = (rec: Record<string, number>, key: string) => { rec[key] = (rec[key] ?? 0) + 1; };
-  for (const _ of plan.monorailUpdates) {
+  plan.monorailUpdates.forEach(() => {
     bump(sourceBreakdown, 'haversine');
     bump(modeBreakdown, 'transit');
-  }
+  });
 
   // 收集 batch statements 最後一次 db.batch 寫入（單一 subrequest）
   const segmentInserts: Array<{ tripId: string; from: number; to: number; mode: string; min: number; distM: number; now: number }> = [];

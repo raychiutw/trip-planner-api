@@ -90,6 +90,24 @@ describe('每人每日上限', () => {
     for (let i = 0; i < 200; i++) expect((await search(`daily-${i}`, { as: user, ip: `10.141.1.${i % 250}` })).status).toBe(200);
     expect((await search('daily-201', { as: user })).status).toBe(429);
   });
+
+  it('命中快取不計入：已達上限時快取命中照常回應', async () => {
+    await setCachedSearch(db, '快取命中', undefined, []);
+    await lockBucket(`poi-search:user-${userIdFor(user)}`);
+    const res = await search('快取命中', { as: user });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('X-Cache')).toBe('HIT');
+  });
+
+  it('命中快取不計入：用掉 199 次後連續命中快取，第 200 次仍可呼叫 Google', async () => {
+    await setCachedSearch(db, '快取命中', undefined, []);
+    await db.prepare('INSERT INTO rate_limit_buckets (bucket_key, count, window_start, locked_until) VALUES (?, ?, ?, NULL)')
+      .bind(`poi-search:user-${userIdFor(user)}`, 199, Date.now()).run();
+    for (let i = 0; i < 3; i++) expect((await search('快取命中', { as: user })).status).toBe(200);
+    expect((await search('第兩百次', { as: user })).status).toBe(200);
+    expect((await search('第兩百零一次', { as: user })).status).toBe(429);
+    expect(google.calls).toHaveLength(1);
+  });
 });
 
 describe('不向 Google 要評分', () => {

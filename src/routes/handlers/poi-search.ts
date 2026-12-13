@@ -55,12 +55,6 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
   }
   const limit = Math.min(Math.max(parseInt(limitParam ?? '10', 10) || 10, 1), 20);
 
-  const caller = auth.userId ? `user-${auth.userId}` : `client-${auth.clientId ?? 'unknown'}`;
-  const rl = await bumpRateLimit(context.env.DB, `poi-search:${caller}`, RATE_LIMITS.POI_SEARCH_PER_USER);
-  if (!rl.ok) {
-    return buildRateLimitResponse(rl.retryAfter ?? 60, { error: { code: 'RATE_LIMITED', message: '今日搜尋次數已達上限，請明日再試' } });
-  }
-
   const apiKey = context.env.GOOGLE_MAPS_API_KEY;
   if (!apiKey) {
     // Misconfiguration is treated as upstream failure — operations sees 502 + alert.
@@ -80,6 +74,12 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
         { 'Cache-Control': 'private, max-age=300', 'X-Cache': 'HIT' },
       );
     }
+  }
+
+  const caller = auth.userId ? `user-${auth.userId}` : `client-${auth.clientId ?? 'unknown'}`;
+  const rl = await bumpRateLimit(context.env.DB, `poi-search:${caller}`, RATE_LIMITS.POI_SEARCH_PER_USER);
+  if (!rl.ok) {
+    return buildRateLimitResponse(rl.retryAfter ?? 60, { error: { code: 'RATE_LIMITED', message: '今日搜尋次數已達上限，請明日再試' } });
   }
 
   const page = await withMapsQuota(context.env.DB, 'SearchText', () =>

@@ -87,7 +87,7 @@ afterEach(() => {
 
 describe('搜尋地點（SearchText）', () => {
   it('本月用量達上限：不呼叫 Google，回 503 MAPS_QUOTA_EXHAUSTED 與恢復日期', async () => {
-    await seedUsage('2026-12', 'SearchText', 1000);
+    await seedUsage('2026-12', 'SearchText', 5000);
     const res = await search('quota-full');
     expect(res.status).toBe(503);
     const body = (await res.json()) as QuotaError;
@@ -100,10 +100,10 @@ describe('搜尋地點（SearchText）', () => {
   });
 
   it('未達上限：照常呼叫 Google，本月用量加一', async () => {
-    await seedUsage('2026-12', 'SearchText', 998);
+    await seedUsage('2026-12', 'SearchText', 4998);
     expect((await search('quota-ok')).status).toBe(200);
     expect(google.calls).toHaveLength(1);
-    expect(await usedOf('SearchText')).toBe(999);
+    expect(await usedOf('SearchText')).toBe(4999);
   });
 
   it('命中快取不計入', async () => {
@@ -116,7 +116,7 @@ describe('搜尋地點（SearchText）', () => {
 
 describe('計費月份（太平洋時間）', () => {
   it('台灣已是 1 月 1 日但太平洋時間仍在 12 月：仍擋；太平洋時間月初自動恢復', async () => {
-    await seedUsage('2026-12', 'SearchText', 1000);
+    await seedUsage('2026-12', 'SearchText', 5000);
     vi.setSystemTime(new Date('2027-01-01T07:59:59Z'));
     await expectQuotaExhausted(await search('month-edge-1'));
     expect(google.calls).toHaveLength(0);
@@ -140,7 +140,7 @@ describe('計費月份（太平洋時間）', () => {
 
 describe('各方法分開計數', () => {
   it('SearchText 用完不影響其他方法', async () => {
-    await seedUsage('2026-12', 'SearchText', 1000);
+    await seedUsage('2026-12', 'SearchText', 5000);
     await expectQuotaExhausted(await search('sep-1'));
     expect((await autocomplete('tokyo')).status).toBe(200);
     expect((await resolve('ChIJ_142')).status).toBe(200);
@@ -148,7 +148,7 @@ describe('各方法分開計數', () => {
     expect(google.calls).toHaveLength(3);
     const u = await usage();
     expect(u.methods).toEqual([
-      { method: 'SearchText', used: 1000, limit: 1000 },
+      { method: 'SearchText', used: 5000, limit: 5000 },
       { method: 'GetPlace', used: 1, limit: 1000 },
       { method: 'Autocomplete', used: 1, limit: 10_000 },
       { method: 'ComputeRoutes', used: 1, limit: 10_000 },
@@ -180,12 +180,12 @@ describe('地點詳情只查名稱（mode=name）', () => {
 
 describe('並行請求', () => {
   it('剩 3 次額度時同時送 10 個請求，只有 3 個呼叫 Google', async () => {
-    await seedUsage('2026-12', 'SearchText', 997);
+    await seedUsage('2026-12', 'SearchText', 4997);
     const results = await Promise.all(Array.from({ length: 10 }, (_, i) => search(`parallel-${i}`)));
     expect(results.filter((r) => r.status === 200)).toHaveLength(3);
     expect(results.filter((r) => r.status === 503)).toHaveLength(7);
     expect(google.calls).toHaveLength(3);
-    expect(await usedOf('SearchText')).toBe(1000);
+    expect(await usedOf('SearchText')).toBe(5000);
   });
 });
 

@@ -1,7 +1,7 @@
 import { mapsQuotaExhausted } from './maps/quota-error';
 
 export const MAPS_MONTHLY_LIMITS = {
-  SearchText: 1_000,
+  SearchText: 5_000,
   GetPlace: 1_000,
   Autocomplete: 10_000,
   ComputeRoutes: 10_000,

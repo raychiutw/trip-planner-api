@@ -163,13 +163,13 @@ export function registerTripsCoreRoutes(app: OpenAPIHono<AppEnv>): void {
   legacyRoute(app, {
     method: 'post', path: '/api/trips/:id/recompute-travel', auth: 'required', handler: recomputePost, summary: '重算交通',
     docs: { query: S.Trips_RecomputeQuery, responses: {
-      200: { description: '重算完成（個別段落失敗記在 errorsDetail，不影響整體 200）', schema: S.Trips_RecomputeResult },
+      200: { description: '本次重算完成（個別段落失敗記在 errorsDetail，不影響整體 200）；有 nextFrom 代表還沒算完，要帶 from 續算', schema: S.Trips_RecomputeResult },
       400: E.badRequest,
       401: E.unauthorized,
       403: { description: '沒有此行程的寫入權限', schema: ApiError },
       429: { description: '單一帳號重算交通超過頻率上限（SYS_RATE_LIMIT，帶 Retry-After 等待秒數）', schema: ApiError },
       502: { description: '伺服器未設定 GOOGLE_MAPS_API_KEY（MAPS_UPSTREAM_FAILED）', schema: ApiError },
-      503: { description: 'Google Maps 已被 kill switch 鎖定（MAPS_LOCKED），或路線本月額度不足整趟重算所需（MAPS_QUOTA_EXHAUSTED，附 reason／resumeAt／resumeDate）', schema: MapsUnavailableError },
+      503: { description: 'Google Maps 已被 kill switch 鎖定（MAPS_LOCKED），或路線本月額度不足本次重算所需（MAPS_QUOTA_EXHAUSTED，附 reason／resumeAt／resumeDate）', schema: MapsUnavailableError },
     } },
   });
 

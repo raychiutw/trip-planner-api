@@ -150,6 +150,7 @@ describe('各方法分開計數', () => {
     expect(u.methods).toEqual([
       { method: 'SearchText', used: 5000, limit: 5000 },
       { method: 'GetPlace', used: 1, limit: 1000 },
+      { method: 'GetPlaceName', used: 0, limit: 5000 },
       { method: 'Autocomplete', used: 1, limit: 10_000 },
       { method: 'ComputeRoutes', used: 1, limit: 10_000 },
       { method: 'MapLoad', used: 0, limit: 10_000 },
@@ -168,13 +169,36 @@ describe('各方法分開計數', () => {
 });
 
 describe('地點詳情只查名稱（mode=name）', () => {
-  it('同樣計入 GetPlace，用完回 503 且不呼叫 Google', async () => {
-    await seedUsage('2026-12', 'GetPlace', 999);
-    const nameOnly = () => api.get('/api/places/resolve?placeId=ChIJ_142&mode=name', { as: user });
+  const nameOnly = (qs = '') => api.get(`/api/places/resolve?placeId=ChIJ_142&mode=name${qs}`, { as: user });
+
+  it('計入獨立的 GetPlaceName（上限 5,000），不計入 GetPlace', async () => {
     expect((await nameOnly()).status).toBe(200);
-    expect(await usedOf('GetPlace')).toBe(1000);
+    const u = await usage();
+    expect(u.methods.find((m) => m.method === 'GetPlaceName')).toEqual({ method: 'GetPlaceName', used: 1, limit: 5000 });
+    expect(u.methods.find((m) => m.method === 'GetPlace')?.used).toBe(0);
+  });
+
+  it('GetPlace 用完時名稱模式照常可用；完整模式仍回 503', async () => {
+    await seedUsage('2026-12', 'GetPlace', 1000);
+    expect((await nameOnly()).status).toBe(200);
+    await expectQuotaExhausted(await resolve('ChIJ_142'));
+    expect(google.calls).toHaveLength(1);
+  });
+
+  it('GetPlaceName 用完回 503 且不呼叫 Google；完整模式不受影響', async () => {
+    await seedUsage('2026-12', 'GetPlaceName', 4999);
+    expect((await nameOnly()).status).toBe(200);
+    expect(await usedOf('GetPlaceName')).toBe(5000);
     await expectQuotaExhausted(await nameOnly());
     expect(google.calls).toHaveLength(1);
+    expect((await resolve('ChIJ_142')).status).toBe(200);
+    expect(await usedOf('GetPlace')).toBe(1);
+  });
+
+  it('帶 sessionToken 時 Google 依 Enterprise 計費，計入 GetPlace', async () => {
+    expect((await nameOnly('&sessionToken=sess-name')).status).toBe(200);
+    expect(await usedOf('GetPlace')).toBe(1);
+    expect(await usedOf('GetPlaceName')).toBe(0);
   });
 });
 

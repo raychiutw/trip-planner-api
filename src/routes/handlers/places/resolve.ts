@@ -87,7 +87,7 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
     );
   }
 
-  await consumeMapsQuota(context.env.DB, 'GetPlace');
+  await consumeMapsQuota(context.env.DB, mode === 'name' && !sessionToken ? 'GetPlaceName' : 'GetPlace');
 
   if (mode === 'name') {
     const place = await getPlaceName(apiKey, placeId, sessionToken);

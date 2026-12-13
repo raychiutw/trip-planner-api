@@ -3,6 +3,7 @@ import { mapsQuotaExhausted } from './maps/quota-error';
 export const MAPS_MONTHLY_LIMITS = {
   SearchText: 5_000,
   GetPlace: 1_000,
+  GetPlaceName: 5_000,
   Autocomplete: 10_000,
   ComputeRoutes: 10_000,
   MapLoad: 10_000,

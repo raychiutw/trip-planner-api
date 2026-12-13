@@ -123,7 +123,7 @@ export const onRequestPatch: PagesFunction<Env> = async (context) => {
       .bind(mode, travel.submode, travel.min, travel.distanceM, travel.source, travel.computedAt, now, sid)
       .first();
   } else {
-    // 軟失敗（缺 coords / API key / Routes error / quota lock）→ 改 mode + submode，保留舊
+    // 軟失敗（缺 coords / API key / Routes error）→ 改 mode + submode，保留舊
     // min/distance，computed_at=NULL 標 stale（不阻擋切換）。
     // source=NULL：軟失敗只發生在「自動」嘗試（手填路徑必 ok:true 或 throw），故清掉舊的
     // 'manual' 鎖定，否則 recompute 的 `source IS NOT 'manual'` guard 會永遠跳過 → 不自癒

@@ -274,6 +274,64 @@ describe('重新檢查與重算交通也計入', () => {
   });
 });
 
+describe('交通段編輯（PATCH／POST segments）', () => {
+  async function seedPair(tripId: string) {
+    await seedTrip(db, { id: tripId, owner: user });
+    const day1 = await getDayId(db, tripId, 1);
+    const entries: number[] = [];
+    for (const [i, [lat, lng]] of ([[26.4937, 127.9202], [26.5687, 127.8826]] as const).entries()) {
+      const poiId = await seedPoi(db, { name: `${tripId}-p${i}` });
+      await db.prepare('UPDATE pois SET lat = ?, lng = ? WHERE id = ?').bind(lat, lng, poiId).run();
+      entries.push(await seedEntry(db, day1, { sortOrder: i + 1, poiId }));
+    }
+    const now = Date.now();
+    const seg = await db.prepare(
+      `INSERT INTO trip_segments (trip_id, from_entry_id, to_entry_id, mode, min, distance_m, source, computed_at, updated_at)
+       VALUES (?, ?, ?, 'driving', 18, 9300, 'google', ?, ?) RETURNING id`,
+    ).bind(tripId, entries[0], entries[1], now, now).first<{ id: number }>();
+    return { from: entries[0]!, to: entries[1]!, sid: seg!.id };
+  }
+  const patchSeg = (tripId: string, sid: number) =>
+    api.request('PATCH', `/api/trips/${tripId}/segments/${sid}`, { as: user, json: { mode: 'walking' } });
+  const postSeg = (tripId: string, from: number, to: number) =>
+    api.request('POST', `/api/trips/${tripId}/segments`, { as: user, json: { from_entry_id: from, to_entry_id: to, mode: 'walking' } });
+  const segRow = (sid: number) =>
+    db.prepare('SELECT mode, "min", source FROM trip_segments WHERE id = ?').bind(sid).first<{ mode: string; min: number; source: string | null }>();
+
+  it('每月額度用完：PATCH 與 POST 回 503 MAPS_QUOTA_EXHAUSTED，不呼叫 Google、不改交通段', async () => {
+    const { from, to, sid } = await seedPair('quota-seg-full');
+    await seedUsage('2026-12', 'ComputeRoutes', 10_000);
+    await expectQuotaExhausted(await patchSeg('quota-seg-full', sid));
+    await expectQuotaExhausted(await postSeg('quota-seg-full', from, to));
+    expect(google.calls).toHaveLength(0);
+    expect(await segRow(sid)).toEqual({ mode: 'driving', min: 18, source: 'google' });
+  });
+
+  it('手動停用開關啟用：PATCH 回 503 MAPS_LOCKED', async () => {
+    const { sid } = await seedPair('quota-seg-locked');
+    await db.prepare("INSERT OR REPLACE INTO app_settings (key, value) VALUES ('google_maps_locked', 'true')").run();
+    invalidateLockCache();
+    try {
+      const res = await patchSeg('quota-seg-locked', sid);
+      expect(res.status).toBe(503);
+      expect(((await res.json()) as QuotaError).error.code).toBe('MAPS_LOCKED');
+      expect(google.calls).toHaveLength(0);
+    } finally {
+      await db.prepare("DELETE FROM app_settings WHERE key = 'google_maps_locked'").run();
+      invalidateLockCache();
+    }
+  });
+
+  it('Google 其他失敗（5xx）：維持保留舊值，PATCH 回 200', async () => {
+    const { sid } = await seedPair('quota-seg-5xx');
+    google.respond(() => new Response('{}', { status: 500 }));
+    const res = await patchSeg('quota-seg-5xx', sid);
+    expect(res.status).toBe(200);
+    expect(await segRow(sid)).toEqual({ mode: 'walking', min: 18, source: null });
+    expect(await usedOf('ComputeRoutes')).toBe(0);
+  });
+});
+
 describe('重算整趟交通遇到額度錯誤', () => {
   it('Google 回額度錯誤時中止，不逐段繼續呼叫，回 503 MAPS_QUOTA_EXHAUSTED（upstream_rate_limit）', async () => {
     const tripId = 'quota-142-trip-abort';

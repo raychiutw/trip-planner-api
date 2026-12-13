@@ -22,7 +22,8 @@
  *   重送不帶 min → 走自動路徑、source 回 google/haversine。
  *
  * 硬錯誤（min_required / 單軌 too_far / same_station）throw DATA_VALIDATION → 400；
- * 軟失敗（缺 coords / API error / quota lock）回 ok:false → caller 保留舊值標 stale。
+ * 每月額度用完／手動停用 throw MAPS_QUOTA_EXHAUSTED／MAPS_LOCKED → 503；
+ * 軟失敗（缺 coords / 其他 API error）回 ok:false → caller 保留舊值標 stale。
  */
 import { computeRoute } from '../../../../../lib/maps/google-client';
 import { computeYuiTravel } from '../../../../../lib/yuiRail';
@@ -191,7 +192,8 @@ async function computeGoogle(
       submode,
       computedAt: now,
     };
-  } catch {
+  } catch (err) {
+    if (err instanceof AppError && (err.code === 'MAPS_QUOTA_EXHAUSTED' || err.code === 'MAPS_LOCKED')) throw err;
     return { ok: false };
   }
 }

@@ -49,6 +49,7 @@ export const Pois_AutocompleteResponse = z.object({
 export const Pois_ResolveQuery = z.object({
   placeId: z.string().min(1).max(256),
   sessionToken: z.string().max(128).optional().openapi({ description: '帶上 autocomplete 的 sessionToken，兩次呼叫合計為一個計費 session' }),
+  mode: z.enum(['full', 'name']).optional().openapi({ description: 'full（預設）：含營業時間與價位，Enterprise 計費；name：只查名稱、地址與座標，Pro 計費，hours／priceLevel 固定為 null' }),
 });
 
 export const Pois_ResolveResponse = z.object({

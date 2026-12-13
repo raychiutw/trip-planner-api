@@ -65,6 +65,29 @@ export async function consumeMapsQuota(db: D1Database, method: MapsMethod, units
   return month;
 }
 
+export async function reserveMapsQuota(
+  db: D1Database,
+  method: MapsMethod,
+  wanted: number,
+): Promise<{ month: string; granted: number }> {
+  let units = Math.min(wanted, MAPS_MONTHLY_LIMITS[method]);
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return { month: await consumeMapsQuota(db, method, units), granted: Math.max(units, 0) };
+    } catch (err) {
+      if (attempt >= 3) throw err;
+      const now = new Date();
+      const row = await db
+        .prepare('SELECT count FROM maps_monthly_usage WHERE month = ? AND method = ?')
+        .bind(billingMonth(now), method)
+        .first<{ count: number }>();
+      const remaining = MAPS_MONTHLY_LIMITS[method] - (row?.count ?? 0);
+      if (remaining <= 0) throw err;
+      units = Math.min(units, remaining);
+    }
+  }
+}
+
 export async function refundMapsQuota(db: D1Database, method: MapsMethod, month: string, units: number): Promise<void> {
   if (units <= 0) return;
   await db

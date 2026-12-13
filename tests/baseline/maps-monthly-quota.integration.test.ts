@@ -249,7 +249,7 @@ describe('重新檢查與重算交通也計入', () => {
     expect(google.calls).toHaveLength(1);
   });
 
-  it('重算整趟交通：每段計入 ComputeRoutes；剩餘額度不足整趟所需時回 503 且不呼叫 Google', async () => {
+  it('重算整趟交通：每段計入 ComputeRoutes；剩餘額度不足一頁時只算扣得到的段數並以 nextFrom 續算，剩 0 才回 503', async () => {
     const tripId = 'quota-142-trip';
     const { ownerUserId } = await seedTrip(db, { id: tripId, owner: user });
     expect(ownerUserId).toBeTruthy();
@@ -262,14 +262,25 @@ describe('重新檢查與重算交通也計入', () => {
     }
     const recompute = () => api.request('POST', `/api/trips/${tripId}/recompute-travel?day=all`, { as: user });
 
-    await seedUsage('2026-12', 'ComputeRoutes', 9_999);
+    await seedUsage('2026-12', 'ComputeRoutes', 10_000);
     await expectQuotaExhausted(await recompute());
     expect(google.calls).toHaveLength(0);
-    expect(await usedOf('ComputeRoutes')).toBe(9_999);
+    expect(await usedOf('ComputeRoutes')).toBe(10_000);
+
+    await seedUsage('2026-12', 'ComputeRoutes', 9_999);
+    const partial = await recompute();
+    expect(partial.status).toBe(200);
+    const page = (await partial.json()) as { pairsComputed: number; nextFrom?: string };
+    expect(page.pairsComputed).toBe(1);
+    expect(page.nextFrom).toBe('1-2');
+    expect(google.calls).toHaveLength(1);
+    expect(await usedOf('ComputeRoutes')).toBe(10_000);
 
     await seedUsage('2026-12', 'ComputeRoutes', 9_998);
-    expect((await recompute()).status).toBe(200);
-    expect(google.calls).toHaveLength(2);
+    const full = await recompute();
+    expect(full.status).toBe(200);
+    expect(((await full.json()) as { nextFrom?: string }).nextFrom).toBeUndefined();
+    expect(google.calls).toHaveLength(3);
     expect(await usedOf('ComputeRoutes')).toBe(10_000);
   });
 });
@@ -349,7 +360,39 @@ describe('重算整趟交通遇到額度錯誤', () => {
     const body = (await res.json()) as QuotaError;
     expect(body.error.code).toBe('MAPS_QUOTA_EXHAUSTED');
     expect(body.error.reason).toBe('upstream_rate_limit');
+    expect((body.error as { nextFrom?: string }).nextFrom).toBe('1-1');
     expect(google.calls).toHaveLength(1);
+    expect(await usedOf('ComputeRoutes')).toBe(0);
+  });
+
+  it('頁中途遇到 Google 429：已算好的段寫入、未用的額度退回，回 503 並帶 nextFrom 從遇錯的那段續算', async () => {
+    const tripId = 'quota-142-trip-midpage';
+    await seedTrip(db, { id: tripId, owner: user });
+    const day1 = await getDayId(db, tripId, 1);
+    const coords: Array<[number, number]> = [[26.3175, 127.7539], [26.196, 127.6458], [26.21, 127.68], [26.33, 127.80]];
+    for (const [i, [lat, lng]] of coords.entries()) {
+      const poiId = await seedPoi(db, { name: `quota-142-midpage-${i}` });
+      await db.prepare('UPDATE pois SET lat = ?, lng = ? WHERE id = ?').bind(lat, lng, poiId).run();
+      await seedEntry(db, day1, { sortOrder: i + 1, poiId });
+    }
+    google.respond(() => google.calls.length === 1
+      ? googleResponder(google.calls[0]!)
+      : new Response(JSON.stringify({ error: { code: 429, status: 'RESOURCE_EXHAUSTED' } }), { status: 429 }));
+    const res = await api.request('POST', `/api/trips/${tripId}/recompute-travel?day=all`, { as: user });
+    expect(res.status).toBe(503);
+    const body = (await res.json()) as QuotaError & { error: { nextFrom?: string } };
+    expect(body.error.reason).toBe('upstream_rate_limit');
+    expect(body.error.nextFrom).toBe('1-2');
+    expect(google.calls).toHaveLength(2);
+    expect(await usedOf('ComputeRoutes')).toBe(1);
+    const segs = await db.prepare('SELECT source, distance_m FROM trip_segments WHERE trip_id = ?').bind(tripId).all<{ source: string; distance_m: number }>();
+    expect(segs.results).toEqual([{ source: 'google', distance_m: 1500 }]);
+
+    google.respond(googleResponder);
+    const resumed = await api.request('POST', `/api/trips/${tripId}/recompute-travel?day=all&from=${body.error.nextFrom}`, { as: user });
+    expect(resumed.status).toBe(200);
+    expect(((await resumed.json()) as { pairsComputed: number }).pairsComputed).toBe(2);
+    expect(await usedOf('ComputeRoutes')).toBe(3);
   });
 });
 

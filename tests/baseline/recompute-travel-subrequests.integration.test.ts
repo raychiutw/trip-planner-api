@@ -15,6 +15,8 @@ import { sessionFor } from './account-session-helper';
 import { createApi } from './http';
 import { traceD1 } from '../support/d1-trace';
 import { computeRoute } from '../../src/lib/maps/google-client';
+import { billingMonth } from '../../src/lib/maps-quota';
+import { mapsQuotaExhausted } from '../../src/lib/maps/quota-error';
 import type { Env } from '../../src/env';
 
 const WORKERS_FREE_SUBREQUESTS = 50;
@@ -151,6 +153,27 @@ describe('POST /api/trips/:id/recompute-travel — 每次呼叫的子請求', ()
     const second = (await res2.json()) as RecomputePage;
     expect(await used()).toBe(54);
     expect(first.pairsComputed + second.pairsComputed).toBe(54);
+  });
+
+  it('本月剩餘額度不足一頁：只算扣得到的段數，回 nextFrom，子請求不超過 50 次', async () => {
+    await seedTripWithPairs('trip-sub-partial', 6, 10);
+    await db.prepare('INSERT INTO maps_monthly_usage (month, method, count) VALUES (?, ?, ?)').bind(billingMonth(), 'ComputeRoutes', 9_990).run();
+    const { res, subrequests } = await recomputeCountingSubrequests('trip-sub-partial', '?day=all');
+    expect(res.status).toBe(200);
+    const page = (await res.json()) as RecomputePage;
+    expect(page.pairsComputed).toBe(10);
+    expect(page.nextFrom).toBe('2-2');
+    expect(subrequests).toBeLessThanOrEqual(WORKERS_FREE_SUBREQUESTS);
+  });
+
+  it('頁中途 Google 429：回 503 帶 nextFrom，子請求不超過 50 次', async () => {
+    await seedTripWithPairs('trip-sub-429', 6, 10);
+    vi.mocked(computeRoute).mockImplementationOnce(async () => ({ polyline: 'mock', distance_meters: 1, duration_seconds: 60 }));
+    vi.mocked(computeRoute).mockRejectedValueOnce(mapsQuotaExhausted('upstream_rate_limit', new Date(Date.now() + 60_000)));
+    const { res, subrequests } = await recomputeCountingSubrequests('trip-sub-429', '?day=all');
+    expect(res.status).toBe(503);
+    expect(((await res.json()) as { error: { nextFrom?: string } }).error.nextFrom).toBe('1-2');
+    expect(subrequests).toBeLessThanOrEqual(WORKERS_FREE_SUBREQUESTS);
   });
 });
 

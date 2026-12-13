@@ -202,6 +202,30 @@ describe('地點詳情只查名稱（mode=name）', () => {
   });
 });
 
+describe('Google 呼叫失敗（未計費）', () => {
+  it('5xx、429、網路錯誤都退回已扣的次數', async () => {
+    google.respond(() => new Response('{}', { status: 500 }));
+    expect((await search('refund-5xx')).status).toBe(502);
+    google.respond(() => new Response(JSON.stringify({ error: { code: 429, status: 'RESOURCE_EXHAUSTED' } }), { status: 429 }));
+    expect((await resolve('ChIJ_142')).status).toBe(503);
+    google.respond(() => { throw new TypeError('network down'); });
+    expect((await route()).status).toBe(502);
+    expect(google.calls).toHaveLength(3);
+    expect(await usedOf('SearchText')).toBe(0);
+    expect(await usedOf('GetPlace')).toBe(0);
+    expect(await usedOf('ComputeRoutes')).toBe(0);
+  });
+
+  it('退回後額度可再使用：剩 1 次時失敗一次，下一次仍可呼叫', async () => {
+    await seedUsage('2026-12', 'Autocomplete', 9_999);
+    google.respond(() => new Response('{}', { status: 503 }));
+    expect((await autocomplete('refund-retry')).status).toBe(502);
+    google.respond(googleResponder);
+    expect((await autocomplete('refund-retry')).status).toBe(200);
+    expect(await usedOf('Autocomplete')).toBe(10_000);
+  });
+});
+
 describe('並行請求', () => {
   it('剩 3 次額度時同時送 10 個請求，只有 3 個呼叫 Google', async () => {
     await seedUsage('2026-12', 'SearchText', 4997);

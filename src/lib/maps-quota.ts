@@ -46,9 +46,10 @@ function quotaExhausted(now: Date) {
   return mapsQuotaExhausted('monthly_limit', nextBillingMonthStart(now));
 }
 
-export async function consumeMapsQuota(db: D1Database, method: MapsMethod, units = 1): Promise<void> {
-  if (units <= 0) return;
+export async function consumeMapsQuota(db: D1Database, method: MapsMethod, units = 1): Promise<string> {
   const now = new Date();
+  const month = billingMonth(now);
+  if (units <= 0) return month;
   const limit = MAPS_MONTHLY_LIMITS[method];
   if (units > limit) throw quotaExhausted(now);
   const row = await db
@@ -58,15 +59,29 @@ export async function consumeMapsQuota(db: D1Database, method: MapsMethod, units
        WHERE count + excluded.count <= ?
        RETURNING count`,
     )
-    .bind(billingMonth(now), method, units, now.toISOString(), limit)
+    .bind(month, method, units, now.toISOString(), limit)
     .first<{ count: number }>();
   if (!row) throw quotaExhausted(now);
+  return month;
+}
+
+export async function refundMapsQuota(db: D1Database, method: MapsMethod, month: string, units: number): Promise<void> {
+  if (units <= 0) return;
+  await db
+    .prepare('UPDATE maps_monthly_usage SET count = MAX(count - ?, 0), updated_at = ? WHERE month = ? AND method = ?')
+    .bind(units, new Date().toISOString(), month, method)
+    .run();
 }
 
 export async function withMapsQuota<T>(db: D1Database, method: MapsMethod, call: () => Promise<T>): Promise<T> {
   await assertGoogleAvailable(db);
-  await consumeMapsQuota(db, method);
-  return call();
+  const month = await consumeMapsQuota(db, method);
+  try {
+    return await call();
+  } catch (err) {
+    await refundMapsQuota(db, method, month, 1);
+    throw err;
+  }
 }
 
 export interface MapsUsage {

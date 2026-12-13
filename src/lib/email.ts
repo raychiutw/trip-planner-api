@@ -62,6 +62,10 @@ export class EmailError extends Error {
 
 const MAILER_TIMEOUT_MS = 10_000;
 
+export function isEmailConfigured(env: EmailEnv): boolean {
+  return Boolean(env.TRIPLINE_API_URL && (env.TRIPLINE_API_SECRET || env.AGENT_SIGNING_KEY_MAIL));
+}
+
 export async function sendEmail(
   env: EmailEnv,
   params: SendEmailParams,

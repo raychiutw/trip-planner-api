@@ -10,11 +10,14 @@ export const ApiError = z.object({
   }),
 }).openapi('ApiError');
 
-export const MapsUnavailableError = z.object({
+export const MapsQuotaExhaustedError = z.object({
   error: z.object({
-    code: z.enum(['MAPS_LOCKED', 'MAPS_QUOTA_EXHAUSTED']),
+    code: z.literal('MAPS_QUOTA_EXHAUSTED'),
     message: z.string(),
-    reason: z.enum(['upstream_rate_limit']).optional(),
-    resetAt: z.string().datetime().optional(),
+    reason: z.enum(['upstream_rate_limit', 'monthly_limit']).describe('upstream_rate_limit：Google 回額度錯誤，稍後即可再試；monthly_limit：本月額度用完'),
+    resumeAt: z.string().describe('恢復時間（ISO 8601，UTC）'),
+    resumeDate: z.string().describe('恢復日期（台灣日期，YYYY-MM-DD）'),
   }),
-}).openapi('MapsUnavailableError');
+}).openapi('MapsQuotaExhaustedError');
+
+export const MapsUnavailableError = z.union([MapsQuotaExhaustedError, ApiError]).openapi('MapsUnavailableError');

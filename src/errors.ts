@@ -72,7 +72,7 @@ export class AppError extends Error {
   readonly code: ErrorCodeType;
   readonly status: number;
   readonly detail?: string;
-  /** 額外欄位（與 code／message／detail 並列在 error 物件內），讓 client 依欄位分流；不分狀態碼都會輸出，不可放內部細節。 */
+  /** 額外欄位（與 code／message／detail 並列在 error 物件內），讓 client 依欄位分流；由程式明確組成，5xx 也輸出。 */
   readonly extra?: Record<string, unknown>;
 
   constructor(code: ErrorCodeType, detail?: string, extra?: Record<string, unknown>, message?: string) {
@@ -86,7 +86,7 @@ export class AppError extends Error {
 
 const JSON_HEADERS = { 'content-type': 'application/json' } as const;
 
-/** AppError → 巢狀錯誤回應。detail 只給 4xx（5xx 的 detail 可能含 SQL、路徑）。 */
+/** AppError → 巢狀錯誤回應。detail 只給 4xx（5xx 的 detail 可能含 SQL、路徑）；extra 不限。 */
 export function errorResponse(err: AppError): Response {
   const detail = err.status < 500 && err.detail ? err.detail : undefined;
   return new Response(JSON.stringify({ error: { ...err.extra, code: err.code, message: err.message, detail } }), {

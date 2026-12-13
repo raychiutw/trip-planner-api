@@ -175,15 +175,16 @@ describe('GET /api/poi-search — validation + rate limit + Google 請求', () =
     const before = Date.now();
     const res = await callPoiSearch('q=s10-quota-429&region=JP');
     expect(res.status).toBe(503);
-    const body = await res.json() as { error: { code: string; message: string; reason: string; resetAt: string } };
+    const body = await res.json() as { error: { code: string; message: string; reason: string; resumeAt: string; resumeDate: string } };
     expect(body.error).toMatchObject({
       code: 'MAPS_QUOTA_EXHAUSTED',
       message: '查詢額度暫時用完，請稍後再試',
       reason: 'upstream_rate_limit',
     });
-    const resetAt = Date.parse(body.error.resetAt);
-    expect(resetAt).toBeGreaterThanOrEqual(before + 60_000);
-    expect(resetAt).toBeLessThanOrEqual(Date.now() + 60_000);
+    const resumeAt = Date.parse(body.error.resumeAt);
+    expect(resumeAt).toBeGreaterThanOrEqual(before + 60_000);
+    expect(resumeAt).toBeLessThanOrEqual(Date.now() + 60_000);
+    expect(body.error.resumeDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
   });
 
   it('Google 回 429 帶 Retry-After → 恢復時間依 Retry-After', async () => {
@@ -191,10 +192,10 @@ describe('GET /api/poi-search — validation + rate limit + Google 請求', () =
     const before = Date.now();
     const res = await callPoiSearch('q=s10-quota-retry-after&region=JP');
     expect(res.status).toBe(503);
-    const body = await res.json() as { error: { resetAt: string } };
-    const resetAt = Date.parse(body.error.resetAt);
-    expect(resetAt).toBeGreaterThanOrEqual(before + 120_000);
-    expect(resetAt).toBeLessThanOrEqual(Date.now() + 120_000);
+    const body = await res.json() as { error: { resumeAt: string } };
+    const resumeAt = Date.parse(body.error.resumeAt);
+    expect(resumeAt).toBeGreaterThanOrEqual(before + 120_000);
+    expect(resumeAt).toBeLessThanOrEqual(Date.now() + 120_000);
   });
 
   it('Google 回 RESOURCE_EXHAUSTED（非 429 狀態碼）→ 503 MAPS_QUOTA_EXHAUSTED', async () => {

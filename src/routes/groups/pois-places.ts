@@ -24,7 +24,7 @@ const err = (description: string) => ({ description, schema: ApiError });
 const E401 = err('未登入或 token 無效（AUTH_REQUIRED）');
 const E429Flat = { description: '寫入過於頻繁（per-IP 或 per-user 限流）；帶 Retry-After 標頭，body 的 error 是字串', schema: S.Pois_RateLimitedFlat };
 const E502 = err('Google 上游失敗或金鑰未設定（MAPS_UPSTREAM_FAILED）');
-const E503 = { description: 'Google Maps 已被 kill switch 鎖定（MAPS_LOCKED），或查詢額度用完（MAPS_QUOTA_EXHAUSTED，附 reason 與 resetAt）', schema: MapsUnavailableError };
+const E503 = { description: 'Google Maps 已被 kill switch 鎖定（MAPS_LOCKED），或查詢額度用完（MAPS_QUOTA_EXHAUSTED，附 reason／resumeAt／resumeDate）', schema: MapsUnavailableError };
 
 export function registerPoisPlacesRoutes(app: OpenAPIHono<AppEnv>): void {
   legacyRoute(app, {

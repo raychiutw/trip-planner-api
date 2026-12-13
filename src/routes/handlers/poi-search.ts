@@ -12,8 +12,7 @@
  * Cache-Control: private, max-age=300 — 短 edge cache 因為 D1 cache 24h，edge 5min 即可。
  */
 import { AppError, buildRateLimitResponse } from '../../errors';
-import { assertGoogleAvailable } from '../../lib/maps-lock';
-import { consumeMapsQuota } from '../../lib/maps-quota';
+import { withMapsQuota } from '../../lib/maps-quota';
 import { requireAuth } from '../../lib/permissions';
 import { bumpRateLimit, RATE_LIMITS } from '../../lib/rate-limit';
 import { searchPlacesPage, type PlacesSearchTextResult } from '../../lib/maps/google-client';
@@ -68,8 +67,6 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
     throw new AppError('MAPS_UPSTREAM_FAILED', 'GOOGLE_MAPS_API_KEY not configured');
   }
 
-  await assertGoogleAvailable(context.env.DB);
-
   // D1 cache 只服務第一頁。cache key 是 (q, region)，第 2/3 頁的結果內容完全不同，
   // 讀或寫同一個 key 都會讓之後的首次搜尋拿到中間頁 —— 所以有 pageToken 時
   // 整個 cache 路徑跳過（不讀也不寫）。
@@ -85,8 +82,9 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
     }
   }
 
-  await consumeMapsQuota(context.env.DB, 'SearchText');
-  const page = await searchPlacesPage(apiKey, q, region, limit, cityBias, pageToken);
+  const page = await withMapsQuota(context.env.DB, 'SearchText', () =>
+    searchPlacesPage(apiKey, q, region, limit, cityBias, pageToken),
+  );
 
   // Fire-and-forget cache write — don't block response。同上：只快取第一頁。
   if (!pageToken) {

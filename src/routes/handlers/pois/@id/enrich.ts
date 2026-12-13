@@ -23,8 +23,7 @@ import { consumeUserBucket, RATE_LIMITS } from '../../../../lib/rate-limit';
 import { logAudit, auditActor } from '../../../../lib/audit';
 import { AppError } from '../../../../errors';
 import { json, parseIntParam } from '../../../../lib/utils';
-import { assertGoogleAvailable } from '../../../../lib/maps-lock';
-import { consumeMapsQuota } from '../../../../lib/maps-quota';
+import { withMapsQuota } from '../../../../lib/maps-quota';
 import { getPlaceDetails } from '../../../../lib/maps/google-client';
 import type { Env } from '../../../../env';
 
@@ -49,7 +48,6 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
 
   const apiKey = context.env.GOOGLE_MAPS_API_KEY;
   if (!apiKey) throw new AppError('MAPS_UPSTREAM_FAILED', 'GOOGLE_MAPS_API_KEY not configured');
-  await assertGoogleAvailable(db);
 
   const poi = await db
     .prepare('SELECT id, name, place_id FROM pois WHERE id = ?')
@@ -68,8 +66,8 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     if (limited) return limited;
   }
 
-  await consumeMapsQuota(db, 'GetPlace');
-  const details = await getPlaceDetails(apiKey, poi.place_id);
+  const placeId = poi.place_id;
+  const details = await withMapsQuota(db, 'GetPlace', () => getPlaceDetails(apiKey, placeId));
   const now = new Date().toISOString();
 
   let status: 'active' | 'closed' | 'missing';

@@ -1,3 +1,4 @@
+import { assertGoogleAvailable } from './maps-lock';
 import { mapsQuotaExhausted } from './maps/quota-error';
 
 export const MAPS_MONTHLY_LIMITS = {
@@ -60,6 +61,12 @@ export async function consumeMapsQuota(db: D1Database, method: MapsMethod, units
     .bind(billingMonth(now), method, units, now.toISOString(), limit)
     .first<{ count: number }>();
   if (!row) throw quotaExhausted(now);
+}
+
+export async function withMapsQuota<T>(db: D1Database, method: MapsMethod, call: () => Promise<T>): Promise<T> {
+  await assertGoogleAvailable(db);
+  await consumeMapsQuota(db, method);
+  return call();
 }
 
 export interface MapsUsage {

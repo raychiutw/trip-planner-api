@@ -12,15 +12,14 @@
  * One Place Details follow-up call after pick = one billable session.
  *
  * Failure modes:
- *   - kill switch active → 503 MAPS_LOCKED (via assertGoogleAvailable)
+ *   - kill switch active → 503 MAPS_LOCKED (via withMapsQuota)
  *   - GOOGLE_MAPS_API_KEY missing → 502 MAPS_UPSTREAM_FAILED
  *   - Google upstream 5xx / timeout / parse error → 502 MAPS_UPSTREAM_FAILED
  */
 import { AppError } from '../../../errors';
 import { requireAuth } from '../../../lib/permissions';
 import { json, parseJsonBody } from '../../../lib/utils';
-import { assertGoogleAvailable } from '../../../lib/maps-lock';
-import { consumeMapsQuota } from '../../../lib/maps-quota';
+import { withMapsQuota } from '../../../lib/maps-quota';
 import { bumpRateLimit } from '../../../lib/rate-limit';
 import { autocompletePlaces } from '../../../lib/maps/google-client';
 import type { Env } from '../../../env';
@@ -75,8 +74,6 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     throw new AppError('MAPS_UPSTREAM_FAILED', 'GOOGLE_MAPS_API_KEY not configured');
   }
 
-  await assertGoogleAvailable(context.env.DB);
-
   // Per-user daily cap (1000 / 24h). Every call bumps regardless of outcome —
   // even cached / cheap requests count toward the user budget to prevent
   // drain attacks. This endpoint requires a user session (not a service token).
@@ -103,8 +100,9 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     );
   }
 
-  await consumeMapsQuota(context.env.DB, 'Autocomplete');
-  const predictions = await autocompletePlaces(apiKey, q, sessionToken, regionCode);
+  const predictions = await withMapsQuota(context.env.DB, 'Autocomplete', () =>
+    autocompletePlaces(apiKey, q, sessionToken, regionCode),
+  );
 
   return json({ predictions });
 };

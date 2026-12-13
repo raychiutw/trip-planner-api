@@ -3,7 +3,7 @@
  *
  * 工具一律以呼叫者的 AuthData（委派憑證）轉呼叫既有 REST handler（見 call-handler.ts），沿用 handler 裡全部的
  * 權限檢查（存取範圍、行程範圍、成員角色）；不直接查表，避免漏掉 handler 內的檢查。
- * 工具入口另外先檢查存取範圍：有些 handler 本身是公開端點（poi-search），不會自己檢查。
+ * 工具入口另外先檢查存取範圍：有些 handler 只要求登入、不檢查存取範圍（例如 poi-search），不會自己檢查。
  *
  * 範圍：讀取（trips:read）、寫入（trips:write）（#109）；刪除（trips:delete）、管理（trips:manage）、收藏（favorites:*）（#110）。
  * 建立行程（新建、匯入、從分享連結複製）與封存行程歸 trips:write（#118）；建立類只接受行程範圍為「全部行程」的憑證（assertCanCreateTrip）。

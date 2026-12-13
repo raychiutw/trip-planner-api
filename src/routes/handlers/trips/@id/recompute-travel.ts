@@ -24,10 +24,9 @@
  * Self-drive 窗內也吃 1km gate（短程仍 walking — 找停車位比走路慢）。
  *
  * Subrequest budget（CF Pages Free 50/invocation）：
- *   1 (assertGoogleAvailable) + 1 (trip) + 1 (days) + 1 (all-entries SELECT)
- *     + 1 (existing segments preload) + 47 (Routes calls per pair) + 1 (db.batch)
- *   ~52 for HuiYun 47 pairs；約莫擦邊。day filter recompute 永遠安全
- *   （trip-wide entries load 仍 1 query；Routes 只算 scoped day）。
+ *   每次呼叫最多 MAX_ROUTES_PER_REQUEST（30）次 Routes，其餘段回 nextFrom，呼叫端帶 from=nextFrom 續算；
+ *   加上權限、限流、停用開關、trip／days／entries／segments 查詢、額度預扣與退回、db.batch、audit，
+ *   每頁不超過 50（見 recompute-travel-subrequests 測試）。
  *
  * Auth: trip write permission.
  */

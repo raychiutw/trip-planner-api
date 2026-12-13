@@ -12,8 +12,8 @@
  *
  * ## Failure mode (autoplan C2 — no fallback per P11)
  *
- * 任何 upstream failure (timeout / 5xx / parse error / Google quota deny) 一律 throw
- * MAPS_UPSTREAM_FAILED (502)。**NO** OSM / Mapbox / ORS / Haversine fallback。Frontend
+ * 任何 upstream failure (timeout / 5xx / parse error) 一律 throw MAPS_UPSTREAM_FAILED (502)；
+ * Google 額度錯誤（429／RESOURCE_EXHAUSTED／403 配額）throw MAPS_QUOTA_EXHAUSTED (503)。**NO** OSM / Mapbox / ORS / Haversine fallback。Frontend
  * 顯示 PageErrorState 「服務暫停」+ 重試按鈕。
  *
  * ## Auth
@@ -29,6 +29,7 @@
  */
 import { AppError } from '../../errors';
 import { normalizePoiAddress } from './normalize-address';
+import { mapsQuotaExhausted } from './quota-error';
 
 const PLACES_BASE = 'https://places.googleapis.com';
 const DIRECTIONS_BASE = 'https://routes.googleapis.com';
@@ -38,6 +39,35 @@ const TIMEOUT_MS = 8_000;
 /** Throw MAPS_UPSTREAM_FAILED with a one-line detail. */
 function fail(detail: string): never {
   throw new AppError('MAPS_UPSTREAM_FAILED', detail);
+}
+
+const DEFAULT_QUOTA_RETRY_MS = 60_000;
+const QUOTA_REASON = /quota|ratelimit|limitexceeded/i;
+
+interface GoogleErrorBody {
+  error?: {
+    status?: string;
+    details?: Array<{ reason?: string; retryDelay?: string }>;
+    errors?: Array<{ reason?: string }>;
+  };
+}
+
+function quotaRetryMs(res: Response, details: Array<{ retryDelay?: string }> | undefined): number {
+  const header = Number(res.headers.get('Retry-After'));
+  if (Number.isFinite(header) && header > 0) return header * 1000;
+  const delay = details?.map((d) => parseFloat(d.retryDelay ?? '')).find((n) => Number.isFinite(n) && n > 0);
+  return delay ? delay * 1000 : DEFAULT_QUOTA_RETRY_MS;
+}
+
+async function failFromResponse(res: Response, label: string): Promise<never> {
+  const body = (await res.json().catch(() => null)) as GoogleErrorBody | null;
+  const error = body?.error;
+  const reasons = [...(error?.details ?? []), ...(error?.errors ?? [])].map((d) => (d.reason ?? '').replace(/_/g, ''));
+  const isQuota = res.status === 429
+    || error?.status === 'RESOURCE_EXHAUSTED'
+    || (res.status === 403 && reasons.some((r) => QUOTA_REASON.test(r)));
+  if (!isQuota) fail(`${label} ${res.status}`);
+  throw mapsQuotaExhausted('upstream_rate_limit', new Date(Date.now() + quotaRetryMs(res, error?.details)), `${label} ${res.status}`);
 }
 
 /** Google Places business_status enum (3 values per Places API spec). */
@@ -181,7 +211,7 @@ export async function searchPlacesPage(
     },
     body: JSON.stringify(body),
   });
-  if (!res.ok) fail(`Places searchText ${res.status}`);
+  if (!res.ok) await failFromResponse(res, 'Places searchText');
 
   const json = (await res.json().catch(() => null)) as PlacesSearchTextResponse | null;
   if (!json) fail('Places searchText invalid JSON');
@@ -293,7 +323,7 @@ export async function autocompletePlaces(
     },
     body: JSON.stringify(body),
   });
-  if (!res.ok) fail(`Places autocomplete ${res.status}`);
+  if (!res.ok) await failFromResponse(res, 'Places autocomplete');
 
   const json = (await res.json().catch(() => null)) as PlacesAutocompleteResponse | null;
   if (!json) fail('Places autocomplete invalid JSON');
@@ -379,7 +409,7 @@ export async function getPlaceDetails(
     },
   );
   if (res.status === 404) return null;
-  if (!res.ok) fail(`Place details ${res.status}`);
+  if (!res.ok) await failFromResponse(res, 'Place details');
 
   const json = (await res.json().catch(() => null)) as {
     id?: string;
@@ -474,7 +504,7 @@ export async function computeRoute(
     },
     body: JSON.stringify(body),
   });
-  if (!res.ok) fail(`Routes ${res.status}`);
+  if (!res.ok) await failFromResponse(res, 'Routes');
 
   const json = (await res.json().catch(() => null)) as {
     routes?: Array<{

@@ -9,3 +9,12 @@ export const ApiError = z.object({
     detail: z.string().optional(),
   }),
 }).openapi('ApiError');
+
+export const MapsUnavailableError = z.object({
+  error: z.object({
+    code: z.enum(['MAPS_LOCKED', 'MAPS_QUOTA_EXHAUSTED']),
+    message: z.string(),
+    reason: z.enum(['upstream_rate_limit']).optional(),
+    resetAt: z.string().datetime().optional(),
+  }),
+}).openapi('MapsUnavailableError');

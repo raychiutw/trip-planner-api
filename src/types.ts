@@ -32,6 +32,7 @@ export const ErrorCode = {
   // Google Maps Platform (v2.23.0 google-maps-migration)
   MAPS_LOCKED: 'MAPS_LOCKED',
   MAPS_UPSTREAM_FAILED: 'MAPS_UPSTREAM_FAILED',
+  MAPS_QUOTA_EXHAUSTED: 'MAPS_QUOTA_EXHAUSTED',
   // v2.33.58 round 12 I5: distinct from UPSTREAM_FAILED — config error not transient
   MAPS_CONFIG: 'MAPS_CONFIG',
   // Multi-POI per entry (v2.27.0)
@@ -104,6 +105,7 @@ export const ERROR_MESSAGES: Record<ErrorCodeType, string> = {
   SYS_UPSTREAM_UNAVAILABLE: '伺服器暫時無法回應，請稍後重試',
   MAPS_LOCKED: '本月 Google API 已達配額，月初恢復',
   MAPS_UPSTREAM_FAILED: 'Google Maps 服務暫時無法回應，請稍後再試',
+  MAPS_QUOTA_EXHAUSTED: '查詢額度暫時用完，請稍後再試',
   MAPS_CONFIG: 'Google Maps API 設定錯誤，請聯絡管理員',
   STALE_ENTRY: '資料已被其他操作更新，請重新整理',
   DUPLICATE_POI: '此景點已存在於這個停留點',

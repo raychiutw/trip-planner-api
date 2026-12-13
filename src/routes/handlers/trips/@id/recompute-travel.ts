@@ -232,7 +232,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
             sourceBreakdown['error'] = (sourceBreakdown['error'] ?? 0) + 1;
             const detail = err instanceof AppError ? (err.detail ?? err.message) : (err instanceof Error ? err.message : String(err));
             errorsDetail.push({ entryId: curr.id, message: detail.slice(0, 200) });
-            if (err instanceof AppError && err.code === 'MAPS_LOCKED') throw err;
+            if (err instanceof AppError && (err.code === 'MAPS_LOCKED' || err.code === 'MAPS_QUOTA_EXHAUSTED')) throw err;
           }
         });
         continue;
@@ -267,7 +267,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
           sourceBreakdown['error'] = (sourceBreakdown['error'] ?? 0) + 1;
           const detail = err instanceof AppError ? (err.detail ?? err.message) : (err instanceof Error ? err.message : String(err));
           errorsDetail.push({ entryId: curr.id, message: detail.slice(0, 200) });
-          if (err instanceof AppError && err.code === 'MAPS_LOCKED') throw err;
+          if (err instanceof AppError && (err.code === 'MAPS_LOCKED' || err.code === 'MAPS_QUOTA_EXHAUSTED')) throw err;
         }
       });
     }

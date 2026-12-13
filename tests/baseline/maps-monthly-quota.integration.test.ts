@@ -215,6 +215,27 @@ describe('重新檢查與重算交通也計入', () => {
   });
 });
 
+describe('重算整趟交通遇到額度錯誤', () => {
+  it('Google 回額度錯誤時中止，不逐段繼續呼叫，回 503 MAPS_QUOTA_EXHAUSTED（upstream_rate_limit）', async () => {
+    const tripId = 'quota-142-trip-abort';
+    await seedTrip(db, { id: tripId, owner: user });
+    const day1 = await getDayId(db, tripId, 1);
+    const coords: Array<[number, number]> = [[26.3175, 127.7539], [26.196, 127.6458], [26.21, 127.68], [26.33, 127.80]];
+    for (const [i, [lat, lng]] of coords.entries()) {
+      const poiId = await seedPoi(db, { name: `quota-142-abort-${i}` });
+      await db.prepare('UPDATE pois SET lat = ?, lng = ? WHERE id = ?').bind(lat, lng, poiId).run();
+      await seedEntry(db, day1, { sortOrder: i + 1, poiId });
+    }
+    google.respond(() => new Response(JSON.stringify({ error: { code: 429, status: 'RESOURCE_EXHAUSTED' } }), { status: 429 }));
+    const res = await api.request('POST', `/api/trips/${tripId}/recompute-travel?day=all`, { as: user });
+    expect(res.status).toBe(503);
+    const body = (await res.json()) as QuotaError;
+    expect(body.error.code).toBe('MAPS_QUOTA_EXHAUSTED');
+    expect(body.error.reason).toBe('upstream_rate_limit');
+    expect(google.calls).toHaveLength(1);
+  });
+});
+
 describe('POST /api/maps/load（網頁地圖載入登記）', () => {
   it('不需登入；額度內回 200 { allowed: true } 並計入 MapLoad', async () => {
     const res = await mapLoad();

@@ -54,10 +54,11 @@ async function expectQuotaExhausted(res: Response) {
   const body = (await res.json()) as QuotaError;
   expect(body.error.code).toBe('MAPS_QUOTA_EXHAUSTED');
   expect(body.error.message).toBe('本月查詢額度已用完');
+  expect(body.error.reason).toBe('monthly_limit');
   return body;
 }
 
-type QuotaError = { error: { code: string; message: string; resumeAt: string; resumeDate: string } };
+type QuotaError = { error: { code: string; message: string; reason: string; resumeAt: string; resumeDate: string } };
 
 beforeAll(async () => {
   db = await createTestDb();
@@ -91,6 +92,7 @@ describe('搜尋地點（SearchText）', () => {
     const body = (await res.json()) as QuotaError;
     expect(body.error.code).toBe('MAPS_QUOTA_EXHAUSTED');
     expect(body.error.message).toBe('本月查詢額度已用完');
+    expect(body.error.reason).toBe('monthly_limit');
     expect(body.error.resumeDate).toBe('2027-01-01');
     expect(body.error.resumeAt).toBe('2027-01-01T08:00:00.000Z');
     expect(google.calls).toHaveLength(0);

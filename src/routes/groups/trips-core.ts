@@ -169,7 +169,7 @@ export function registerTripsCoreRoutes(app: OpenAPIHono<AppEnv>): void {
       403: { description: '沒有此行程的寫入權限', schema: ApiError },
       429: { description: '單一帳號重算交通超過頻率上限（SYS_RATE_LIMIT，帶 Retry-After 等待秒數）', schema: ApiError },
       502: { description: '伺服器未設定 GOOGLE_MAPS_API_KEY（MAPS_UPSTREAM_FAILED）', schema: ApiError },
-      503: { description: 'Google Maps 已被 kill switch 鎖定（MAPS_LOCKED），或路線本月額度不足整趟重算所需（MAPS_QUOTA_EXHAUSTED，附 resumeAt／resumeDate）', schema: MapsUnavailableError },
+      503: { description: 'Google Maps 已被 kill switch 鎖定（MAPS_LOCKED），或路線本月額度不足整趟重算所需（MAPS_QUOTA_EXHAUSTED，附 reason／resumeAt／resumeDate）', schema: MapsUnavailableError },
     } },
   });
 

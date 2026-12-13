@@ -1,4 +1,4 @@
-import { AppError } from '../errors';
+import { mapsQuotaExhausted } from './maps/quota-error';
 
 export const MAPS_MONTHLY_LIMITS = {
   SearchText: 1_000,
@@ -40,10 +40,8 @@ export function nextBillingMonthStart(now: Date = new Date()): Date {
   return new Date(Date.UTC(nextYear, nextMonthIndex, 1, 8));
 }
 
-function quotaExhausted(now: Date): AppError {
-  const resumeAt = nextBillingMonthStart(now);
-  const resumeDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Taipei' }).format(resumeAt);
-  return new AppError('MAPS_QUOTA_EXHAUSTED', undefined, { resumeAt: resumeAt.toISOString(), resumeDate });
+function quotaExhausted(now: Date) {
+  return mapsQuotaExhausted('monthly_limit', nextBillingMonthStart(now));
 }
 
 export async function consumeMapsQuota(db: D1Database, method: MapsMethod, units = 1): Promise<void> {

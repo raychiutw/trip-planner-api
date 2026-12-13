@@ -73,3 +73,32 @@ export async function alertAdminTelegram(env: AlertEnv, message: string): Promis
     clearTimeout(timer);
   }
 }
+
+export interface ThrottledAlertEnv extends AlertEnv {
+  DB: D1Database;
+}
+
+export async function alertAdminTelegramThrottled(
+  env: ThrottledAlertEnv,
+  key: string,
+  windowMs: number,
+  message: (count: number) => string,
+): Promise<boolean> {
+  const now = Date.now();
+  const row = await env.DB
+    .prepare(
+      `INSERT INTO rate_limit_buckets (bucket_key, count, window_start, locked_until)
+       VALUES (?1, 1, 0, NULL)
+       ON CONFLICT(bucket_key) DO UPDATE SET count = count + 1
+       RETURNING count, window_start`,
+    )
+    .bind(key)
+    .first<{ count: number; window_start: number }>();
+  if (!row || row.window_start + windowMs > now) return false;
+  const claimed = await env.DB
+    .prepare('UPDATE rate_limit_buckets SET count = count - ?1, window_start = ?2 WHERE bucket_key = ?3 AND window_start = ?4')
+    .bind(row.count, now, key, row.window_start)
+    .run();
+  if (!claimed.meta.changes) return false;
+  return alertAdminTelegram(env, message(row.count));
+}

@@ -21,9 +21,9 @@
  *
  * ## 手動開關
  *
- * 只由 /api/admin/maps-lock、/api/admin/maps-unlock 手動切換，沒有自動鎖定或解鎖。
- * 自動停用由每月總額度負責（src/lib/maps-quota.ts：各計費方法用到免費額度就回
- * MAPS_QUOTA_EXHAUSTED，下個計費月份自動恢復）。
+ * 只由管理者透過 /api/admin/maps-lock、/api/admin/maps-unlock 切換，沒有任何程式會依用量自動上鎖或解鎖。
+ * 上限由 API 每月總額度負責（src/lib/maps-quota.ts：各計費方法用到免費額度就回
+ * MAPS_QUOTA_EXHAUSTED，下個計費月份自動恢復）；本 helper 只負責 enforce 當前 state。
  */
 import { AppError } from '../errors';
 

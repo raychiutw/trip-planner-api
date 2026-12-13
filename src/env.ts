@@ -28,8 +28,6 @@ export interface Env {
   DEV_MOCK_EMAIL?: string;
   /** auth_audit_log／session 的 IP 雜湊用 HMAC key。 */
   OAUTH_SIGNING_PRIVATE_KEY?: string;
-  RESEND_API_KEY?: string;
-  EMAIL_FROM?: string;
   TELEGRAM_BOT_TOKEN?: string;
   TELEGRAM_CHAT_ID?: string;
   GOOGLE_CLOUD_PROJECT_ID?: string;

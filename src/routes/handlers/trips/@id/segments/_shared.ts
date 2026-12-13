@@ -30,7 +30,8 @@ import { haversineMeters } from '../../../../../lib/geo';
 import { assertGoogleAvailable } from '../../../../../lib/maps-lock';
 import { consumeMapsQuota } from '../../../../../lib/maps-quota';
 import { AppError } from '../../../../../errors';
-import type { Env } from '../../../../../env';
+import { consumeUserBucket, RATE_LIMITS } from '../../../../../lib/rate-limit';
+import type { Env, AuthData } from '../../../../../env';
 
 export const VALID_SEGMENT_MODES = ['driving', 'walking', 'transit'] as const;
 export type SegmentMode = (typeof VALID_SEGMENT_MODES)[number];
@@ -73,6 +74,15 @@ export function sanitizeSubmode(raw: unknown, mode: SegmentMode): string | null 
 
 export function isValidMin(v: unknown): v is number {
   return typeof v === 'number' && Number.isFinite(v) && v >= 1 && v <= MAX_SEGMENT_MIN;
+}
+
+export function needsRouteComputation(mode: SegmentMode, submode: string | null, manualMin: unknown): boolean {
+  if (isValidMin(manualMin)) return false;
+  return !(mode === 'transit' && submode === 'monorail');
+}
+
+export async function consumeSegmentTravelBucket(db: D1Database, auth: AuthData): Promise<Response | null> {
+  return consumeUserBucket(db, `segment-travel:user:${auth.userId ?? auth.clientId}`, RATE_LIMITS.SEGMENT_TRAVEL_PER_USER);
 }
 
 export type SegmentTravelResult =

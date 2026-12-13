@@ -194,6 +194,7 @@ export function registerAccountRoutes(app: OpenAPIHono<AppEnv>): void {
       400: E400('缺 email／tripId、role 不是 member／viewer，或 email 格式不正確'),
       401: E401, 403: E403_OWNER, 404: E404_TRIP,
       409: err('此 email 已有此行程的權限，或已有 pending 邀請（code: DATA_CONFLICT）'),
+      429: err('單一帳號寄邀請超過頻率上限（code: SYS_RATE_LIMIT，帶 Retry-After）'),
       500: err('伺服器沒有設定 SESSION_SECRET，無法簽發邀請 token（code: SYS_INTERNAL；5xx 不帶 detail）'),
     } },
   });

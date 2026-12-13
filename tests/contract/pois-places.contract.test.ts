@@ -369,6 +369,20 @@ describe('pois', () => {
     try { const locked = await req('POST', ENR, `/api/pois/${withPlace}/enrich`, { bearer: ops }); expect(locked.status).toBe(503); await apiErr(locked, 'MAPS_LOCKED'); } finally { await unlockMaps(); }
   });
 
+  it('enrich 429：帳號重新檢查超過頻率上限', async () => {
+    const withPlace = await seedTripPoi('enrich-rl', 'ChIJ_rl');
+    const key = `poi-enrich:user:${userIdFor(owner)}`;
+    await lockBucket(key);
+    try {
+      const limited = await req('POST', ENR, `/api/pois/${withPlace}/enrich?tripId=${TRIP}`, { as: owner });
+      expect(limited.status).toBe(429);
+      expect(limited.headers.get('Retry-After')).toBeTruthy();
+      await apiErr(limited, 'SYS_RATE_LIMIT');
+    } finally {
+      await db.prepare('DELETE FROM rate_limit_buckets WHERE bucket_key = ?').bind(key).run();
+    }
+  });
+
   it('find-or-create 200（新建與命中既有都回 200 + { id }）／400／401', async () => {
     const first = await req('POST', FOC, '/api/pois/find-or-create', { as: owner, json: { name: 'pp-foc', type: 'restaurant', lat: 25, lng: 121, place_id: 'ChIJ_foc' } });
     expect(first.status).toBe(200);

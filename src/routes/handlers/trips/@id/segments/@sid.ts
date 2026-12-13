@@ -22,7 +22,7 @@ import { requireAuth, requireTripWrite } from '../../../../../lib/permissions';
 import { AppError } from '../../../../../errors';
 import { json, parseJsonBody, parseIntParam } from '../../../../../lib/utils';
 import type { Env } from '../../../../../env';
-import { isSegmentMode, isValidMin, resolveSegmentTravel, sanitizeSubmode, SEGMENT_RETURNING_COLS } from './_shared';
+import { consumeSegmentTravelBucket, isSegmentMode, isValidMin, needsRouteComputation, resolveSegmentTravel, sanitizeSubmode, SEGMENT_RETURNING_COLS } from './_shared';
 
 interface PatchBody {
   mode?: string;
@@ -102,6 +102,10 @@ export const onRequestPatch: PagesFunction<Env> = async (context) => {
     throw new AppError('DATA_VALIDATION', 'min 須為 1–1440 分鐘');
   }
 
+  if (needsRouteComputation(mode, submode, body.min)) {
+    const limited = await consumeSegmentTravelBucket(db, auth);
+    if (limited) return limited;
+  }
   const now = Date.now();
   const travel = await resolveSegmentTravel(context.env, db, seg.from_entry_id, seg.to_entry_id, mode, submode, body.min, now);
 

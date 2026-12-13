@@ -8,7 +8,9 @@
 import type { Context, MiddlewareHandler } from 'hono';
 import { AppError } from '../errors';
 import type { AppEnv } from '../env';
-import { alertAdminTelegram } from '../lib/alert';
+import { alertAdminTelegramThrottled } from '../lib/alert';
+
+const UNHANDLED_ALERT_WINDOW_MS = 10 * 60_000;
 
 export type ApiLogSource = 'scheduler' | 'service_token' | 'user_jwt' | 'delegated' | 'anonymous';
 
@@ -78,10 +80,14 @@ export const apiLogs: MiddlewareHandler<AppEnv> = async (c, next) => {
 
   // 非預期例外（不是 AppError）→ 即時 Telegram 告警（舊 v2.33.129 G5）。訊息只含 method/path/source/錯誤摘要。
   if (err && !(err instanceof AppError)) {
+    const kind = `${c.req.method} ${c.req.routePath}`;
     defer(c, () =>
-      alertAdminTelegram(
+      alertAdminTelegramThrottled(
         c.env,
-        `🚨 Tripline API 5xx unhandled\n${c.req.method} ${pathname}\nsource=${getSource()} duration=${duration}ms\nerror: ${(errorText ?? '').slice(0, 200)}`,
+        `alert5xx:${kind}`,
+        UNHANDLED_ALERT_WINDOW_MS,
+        (count) =>
+          `🚨 Tripline API 5xx unhandled\n${kind}\n${c.req.method} ${pathname}\nsource=${getSource()} duration=${duration}ms\n次數：${count}（自上一則告警起）\nerror: ${(errorText ?? '').slice(0, 200)}`,
       ),
     );
   }

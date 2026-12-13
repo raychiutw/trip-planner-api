@@ -1,0 +1,87 @@
+import { mapsQuotaExhausted } from './maps/quota-error';
+
+export const MAPS_MONTHLY_LIMITS = {
+  SearchText: 1_000,
+  GetPlace: 1_000,
+  Autocomplete: 10_000,
+  ComputeRoutes: 10_000,
+  MapLoad: 10_000,
+} as const;
+
+export type MapsMethod = keyof typeof MAPS_MONTHLY_LIMITS;
+
+const BILLING_TZ = 'America/Los_Angeles';
+
+function pacificParts(at: Date): { year: number; month: number; hour: number } {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: BILLING_TZ,
+    year: 'numeric',
+    month: 'numeric',
+    hour: 'numeric',
+    hourCycle: 'h23',
+  }).formatToParts(at);
+  const get = (type: string) => Number(parts.find((p) => p.type === type)?.value);
+  return { year: get('year'), month: get('month'), hour: get('hour') };
+}
+
+export function billingMonth(now: Date = new Date()): string {
+  const { year, month } = pacificParts(now);
+  return `${year}-${String(month).padStart(2, '0')}`;
+}
+
+export function nextBillingMonthStart(now: Date = new Date()): Date {
+  const { year, month } = pacificParts(now);
+  const nextYear = month === 12 ? year + 1 : year;
+  const nextMonthIndex = month === 12 ? 0 : month;
+  for (const offsetHours of [8, 7]) {
+    const candidate = new Date(Date.UTC(nextYear, nextMonthIndex, 1, offsetHours));
+    if (pacificParts(candidate).hour === 0) return candidate;
+  }
+  return new Date(Date.UTC(nextYear, nextMonthIndex, 1, 8));
+}
+
+function quotaExhausted(now: Date) {
+  return mapsQuotaExhausted('monthly_limit', nextBillingMonthStart(now));
+}
+
+export async function consumeMapsQuota(db: D1Database, method: MapsMethod, units = 1): Promise<void> {
+  if (units <= 0) return;
+  const now = new Date();
+  const limit = MAPS_MONTHLY_LIMITS[method];
+  if (units > limit) throw quotaExhausted(now);
+  const row = await db
+    .prepare(
+      `INSERT INTO maps_monthly_usage (month, method, count, updated_at) VALUES (?, ?, ?, ?)
+       ON CONFLICT(month, method) DO UPDATE SET count = count + excluded.count, updated_at = excluded.updated_at
+       WHERE count + excluded.count <= ?
+       RETURNING count`,
+    )
+    .bind(billingMonth(now), method, units, now.toISOString(), limit)
+    .first<{ count: number }>();
+  if (!row) throw quotaExhausted(now);
+}
+
+export interface MapsUsage {
+  month: string;
+  resumeAt: string;
+  methods: Array<{ method: MapsMethod; used: number; limit: number }>;
+}
+
+export async function readMapsUsage(db: D1Database): Promise<MapsUsage> {
+  const now = new Date();
+  const month = billingMonth(now);
+  const { results } = await db
+    .prepare('SELECT method, count FROM maps_monthly_usage WHERE month = ?')
+    .bind(month)
+    .all<{ method: string; count: number }>();
+  const used = new Map(results.map((r) => [r.method, r.count]));
+  return {
+    month,
+    resumeAt: nextBillingMonthStart(now).toISOString(),
+    methods: (Object.keys(MAPS_MONTHLY_LIMITS) as MapsMethod[]).map((method) => ({
+      method,
+      used: used.get(method) ?? 0,
+      limit: MAPS_MONTHLY_LIMITS[method],
+    })),
+  };
+}

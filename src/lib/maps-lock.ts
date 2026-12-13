@@ -14,15 +14,16 @@
  *
  * ## Lock semantics
  *
- * - locked=true → throw MAPS_LOCKED (503)；client 顯示「服務暫停，月初恢復」
+ * - locked=true → throw MAPS_LOCKED (503)；client 顯示「地圖查詢暫停中，請稍後再試」
  * - locked=false → noop
  * - app_settings 表不存在或 row 不存在 → fail-open（不鎖）；migration 0051 未 apply 時
  *   舊 code path 走 OSM 不會碰到此 helper
  *
- * ## Hysteresis (autoplan C4 — kept per user direction)
+ * ## 手動開關
  *
- * 90% MTD lock / 50% MTD unlock — 由 daily-check `scripts/google-quota-monitor.ts`
- * 執行兩 transition；本 helper 只負責 enforce 當前 state。
+ * 只由管理者透過 /api/admin/maps-lock、/api/admin/maps-unlock 切換，沒有任何程式會依用量自動上鎖或解鎖。
+ * 上限由 API 每月總額度負責（src/lib/maps-quota.ts：各計費方法用到免費額度就回
+ * MAPS_QUOTA_EXHAUSTED，下個計費月份自動恢復）；本 helper 只負責 enforce 當前 state。
  */
 import { AppError } from '../errors';
 

@@ -557,6 +557,16 @@ describe('/api/permissions', () => {
     expect((errBody as { error: { detail?: string } }).error.detail).toBeUndefined();
   });
 
+  it('POST 429：帳號寄邀請超過頻率上限', async () => {
+    const key = `invitation:user:${userIdFor(OWNER)}`;
+    await db.prepare('INSERT OR REPLACE INTO rate_limit_buckets (bucket_key, count, window_start, locked_until) VALUES (?, 20, ?, NULL)').bind(key, Date.now()).run();
+    try {
+      await expectApiError(await hit('/api/permissions', 'post', '/api/permissions', { bearer: ownerBearer, json: { email: 'acct-limited@test.com', tripId: TRIP } }), 429, 'SYS_RATE_LIMIT');
+    } finally {
+      await db.prepare('DELETE FROM rate_limit_buckets WHERE bucket_key = ?').bind(key).run();
+    }
+  });
+
   /** 在 TRIP 上新增一個 member 並回傳 permission id。 */
   async function addMember(email: string, role: 'member' | 'viewer' = 'member'): Promise<number> {
     const uid = await seedUser(db, email);

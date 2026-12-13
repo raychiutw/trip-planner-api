@@ -170,6 +170,69 @@ describe('GET /api/poi-search — validation + rate limit + Google 請求', () =
     expect(body.error.code).toBe('MAPS_UPSTREAM_FAILED');
   });
 
+  it('Google 回 429 → 503 MAPS_QUOTA_EXHAUSTED，附中文訊息、原因與恢復時間', async () => {
+    google.respond(() => jsonOk({ error: { code: 429, status: 'RESOURCE_EXHAUSTED', message: 'Quota exceeded' } }, 429));
+    const before = Date.now();
+    const res = await callPoiSearch('q=s10-quota-429&region=JP');
+    expect(res.status).toBe(503);
+    const body = await res.json() as { error: { code: string; message: string; reason: string; resumeAt: string; resumeDate: string } };
+    expect(body.error).toMatchObject({
+      code: 'MAPS_QUOTA_EXHAUSTED',
+      message: '查詢額度暫時用完，請稍後再試',
+      reason: 'upstream_rate_limit',
+    });
+    const resumeAt = Date.parse(body.error.resumeAt);
+    expect(resumeAt).toBeGreaterThanOrEqual(before + 60_000);
+    expect(resumeAt).toBeLessThanOrEqual(Date.now() + 60_000);
+    expect(body.error.resumeDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+  });
+
+  it('Google 回 429 帶 Retry-After → 恢復時間依 Retry-After', async () => {
+    google.respond(() => new Response('{}', { status: 429, headers: { 'Retry-After': '120' } }));
+    const before = Date.now();
+    const res = await callPoiSearch('q=s10-quota-retry-after&region=JP');
+    expect(res.status).toBe(503);
+    const body = await res.json() as { error: { resumeAt: string } };
+    const resumeAt = Date.parse(body.error.resumeAt);
+    expect(resumeAt).toBeGreaterThanOrEqual(before + 120_000);
+    expect(resumeAt).toBeLessThanOrEqual(Date.now() + 120_000);
+  });
+
+  it('Google 回 RESOURCE_EXHAUSTED（非 429 狀態碼）→ 503 MAPS_QUOTA_EXHAUSTED', async () => {
+    google.respond(() => jsonOk({ error: { code: 400, status: 'RESOURCE_EXHAUSTED', message: 'Quota exceeded' } }, 400));
+    const res = await callPoiSearch('q=s10-quota-exhausted&region=JP');
+    expect(res.status).toBe(503);
+    expect((await res.json() as { error: { code: string } }).error.code).toBe('MAPS_QUOTA_EXHAUSTED');
+  });
+
+  it('Google 回 403 配額錯誤 → 503 MAPS_QUOTA_EXHAUSTED', async () => {
+    google.respond(() => jsonOk({
+      error: {
+        code: 403,
+        status: 'PERMISSION_DENIED',
+        message: 'Quota exceeded for quota metric',
+        details: [{ '@type': 'type.googleapis.com/google.rpc.ErrorInfo', reason: 'RATE_LIMIT_EXCEEDED' }],
+      },
+    }, 403));
+    const res = await callPoiSearch('q=s10-quota-403&region=JP');
+    expect(res.status).toBe(503);
+    expect((await res.json() as { error: { code: string } }).error.code).toBe('MAPS_QUOTA_EXHAUSTED');
+  });
+
+  it('Google 回 403 非配額錯誤（金鑰無效）→ 維持 502 MAPS_UPSTREAM_FAILED', async () => {
+    google.respond(() => jsonOk({
+      error: {
+        code: 403,
+        status: 'PERMISSION_DENIED',
+        message: 'API key not valid',
+        details: [{ '@type': 'type.googleapis.com/google.rpc.ErrorInfo', reason: 'API_KEY_INVALID' }],
+      },
+    }, 403));
+    const res = await callPoiSearch('q=s10-forbidden-403&region=JP');
+    expect(res.status).toBe(502);
+    expect((await res.json() as { error: { code: string } }).error.code).toBe('MAPS_UPSTREAM_FAILED');
+  });
+
   it('GOOGLE_MAPS_API_KEY 缺失 → 502，且不打 Google', async () => {
     const noKey = createApi({ env: mockEnv(db, { GOOGLE_MAPS_API_KEY: '' }) });
     const res = await noKey.get('/api/poi-search?q=s10-no-key', { headers: { 'CF-Connecting-IP': SEARCH_IP } });
@@ -183,8 +246,9 @@ describe('GET /api/poi-search — validation + rate limit + Google 請求', () =
     try {
       const res = await callPoiSearch('q=s10-locked');
       expect(res.status).toBe(503);
-      const body = await res.json() as { error: { code: string } };
+      const body = await res.json() as { error: { code: string; message: string } };
       expect(body.error.code).toBe('MAPS_LOCKED');
+      expect(body.error.message).toBe('地圖查詢暫停中，請稍後再試');
       expect(google.calls).toHaveLength(0);
     } finally {
       await db.prepare("DELETE FROM app_settings WHERE key = 'google_maps_locked'").run();
@@ -255,6 +319,14 @@ describe('GET /api/route — validation + Google 請求', () => {
       destination: { location: { latLng: { latitude: 35.7, longitude: 139.8 } } },
     });
     expect(JSON.stringify(body)).not.toContain(API_KEY);
+  });
+
+  it('Google 回 429 → 503 MAPS_QUOTA_EXHAUSTED', async () => {
+    google.respond(() => jsonOk({ error: { code: 429, status: 'RESOURCE_EXHAUSTED' } }, 429));
+    const res = await callRoute('from=139.71,35.61&to=139.81,35.71');
+    expect(res.status).toBe(503);
+    const body = await res.json() as { error: { code: string; reason: string } };
+    expect(body.error).toMatchObject({ code: 'MAPS_QUOTA_EXHAUSTED', reason: 'upstream_rate_limit' });
   });
 
   it('Google 回 503 → 502 MAPS_UPSTREAM_FAILED', async () => {

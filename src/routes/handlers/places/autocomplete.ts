@@ -20,6 +20,7 @@ import { AppError } from '../../../errors';
 import { requireAuth } from '../../../lib/permissions';
 import { json, parseJsonBody } from '../../../lib/utils';
 import { assertGoogleAvailable } from '../../../lib/maps-lock';
+import { consumeMapsQuota } from '../../../lib/maps-quota';
 import { bumpRateLimit } from '../../../lib/rate-limit';
 import { autocompletePlaces } from '../../../lib/maps/google-client';
 import type { Env } from '../../../env';
@@ -102,6 +103,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     );
   }
 
+  await consumeMapsQuota(context.env.DB, 'Autocomplete');
   const predictions = await autocompletePlaces(apiKey, q, sessionToken, regionCode);
 
   return json({ predictions });

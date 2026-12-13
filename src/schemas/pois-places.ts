@@ -49,6 +49,7 @@ export const Pois_AutocompleteResponse = z.object({
 export const Pois_ResolveQuery = z.object({
   placeId: z.string().min(1).max(256),
   sessionToken: z.string().max(128).optional().openapi({ description: '帶上 autocomplete 的 sessionToken，兩次呼叫合計為一個計費 session' }),
+  mode: z.enum(['full', 'name']).optional().openapi({ description: 'full（預設）：含營業時間與價位，Enterprise 計費；name：只查名稱、地址與座標，Pro 計費，hours／priceLevel 固定為 null' }),
 });
 
 export const Pois_ResolveResponse = z.object({
@@ -280,6 +281,8 @@ export const Pois_RouteResponse = z.object({
   duration: z.number().openapi({ description: '秒' }),
   distance: z.number().openapi({ description: '公尺' }),
 }).openapi('Pois_RouteResponse');
+
+export const Maps_LoadResponse = z.object({ allowed: z.literal(true) }).openapi('Maps_LoadResponse');
 
 export const Pois_PublicConfigResponse = z.object({
   providers: z.object({ google: z.literal(false).openapi({ description: '已棄用的相容欄位（Google 登入已移除），恆為 false；舊 web 登入頁仍會讀它' }) }),

@@ -1,6 +1,7 @@
 import { buildRateLimitResponse } from '../../../errors';
 import { bumpRateLimit, clientIp, RATE_LIMITS } from '../../../lib/rate-limit';
 import { withMapsQuota } from '../../../lib/maps-quota';
+import { json } from '../../../lib/utils';
 import type { Env } from '../../../env';
 
 export const onRequestPost: PagesFunction<Env> = async (context) => {
@@ -12,8 +13,5 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
 
   await withMapsQuota(context.env.DB, 'MapLoad', async () => {});
 
-  return new Response(JSON.stringify({ allowed: true }), {
-    status: 200,
-    headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
-  });
+  return json({ allowed: true });
 };

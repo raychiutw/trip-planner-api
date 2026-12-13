@@ -286,7 +286,7 @@ describe('poi-search', () => {
     await apiErr(await search('q=x'), 'DATA_VALIDATION');
     const anon = await search('q=pp-anon', null);
     expect(anon.status).toBe(401); await apiErr(anon, 'AUTH_REQUIRED');
-    await lockBucket(`poi-search:user-${userIdFor(stranger)}`);
+    await lockBucket(`poi-search:user:${userIdFor(stranger)}`);
     const limited = await search('q=pp-limited', stranger);
     expect(limited.status).toBe(429); await apiErr(limited, 'RATE_LIMITED');
     const noKey = await search('q=pp-nokey', other, noKeyApi()); expect(noKey.status).toBe(502); await apiErr(noKey, 'MAPS_UPSTREAM_FAILED');

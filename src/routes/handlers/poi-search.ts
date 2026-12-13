@@ -76,8 +76,7 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
     }
   }
 
-  const caller = auth.userId ? `user-${auth.userId}` : `client-${auth.clientId ?? 'unknown'}`;
-  const rl = await bumpRateLimit(context.env.DB, `poi-search:${caller}`, RATE_LIMITS.POI_SEARCH_PER_USER);
+  const rl = await bumpRateLimit(context.env.DB, `poi-search:user:${auth.userId ?? auth.clientId}`, RATE_LIMITS.POI_SEARCH_PER_USER);
   if (!rl.ok) {
     return buildRateLimitResponse(rl.retryAfter ?? 60, { error: { code: 'RATE_LIMITED', message: '今日搜尋次數已達上限，請明日再試' } });
   }

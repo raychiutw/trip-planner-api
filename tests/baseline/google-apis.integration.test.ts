@@ -37,7 +37,7 @@ beforeAll(async () => {
 afterAll(async () => {
   google.restore();
   await db.prepare("DELETE FROM pois_search_cache WHERE query_text LIKE 's10-%'").run();
-  await db.prepare("DELETE FROM rate_limit_buckets WHERE bucket_key LIKE 'poi-search:user-%' OR bucket_key LIKE 'route:ip:203.0.113.%'").run();
+  await db.prepare("DELETE FROM rate_limit_buckets WHERE bucket_key LIKE 'poi-search:user:%' OR bucket_key LIKE 'route:ip:203.0.113.%'").run();
   await db.prepare("DELETE FROM app_settings WHERE key IN ('google_maps_locked', 'google_maps_locked_reason')").run();
   invalidateLockCache();
   await disposeMiniflare();
@@ -262,7 +262,7 @@ describe('GET /api/poi-search — validation + rate limit + Google 請求', () =
     await db.prepare(
       `INSERT INTO rate_limit_buckets (bucket_key, count, window_start, locked_until) VALUES (?, ?, ?, ?)
        ON CONFLICT(bucket_key) DO UPDATE SET count = excluded.count, locked_until = excluded.locked_until`,
-    ).bind(`poi-search:user-${userIdFor(limitedUser)}`, 1001, Date.now(), Date.now() + 3600_000).run();
+    ).bind(`poi-search:user:${userIdFor(limitedUser)}`, 1001, Date.now(), Date.now() + 3600_000).run();
     const res = await api.get('/api/poi-search?q=s10-rate', { as: limitedUser });
     expect(res.status).toBe(429);
     expect(res.headers.get('Retry-After')).toBeTruthy();

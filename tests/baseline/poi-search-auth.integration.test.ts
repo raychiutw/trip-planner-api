@@ -72,7 +72,7 @@ describe('需登入', () => {
 
 describe('每人每日上限', () => {
   it('到達上限回 429 RATE_LIMITED 與 Retry-After，不呼叫 Google', async () => {
-    await lockBucket(`poi-search:user-${userIdFor(user)}`);
+    await lockBucket(`poi-search:user:${userIdFor(user)}`);
     const res = await search('美麗海', { as: user });
     expect(res.status).toBe(429);
     expect(res.headers.get('Retry-After')).toBeTruthy();
@@ -81,7 +81,7 @@ describe('每人每日上限', () => {
   });
 
   it('上限以使用者計，不以 IP 計：同一 IP 的其他使用者不受影響', async () => {
-    await lockBucket(`poi-search:user-${userIdFor(user)}`);
+    await lockBucket(`poi-search:user:${userIdFor(user)}`);
     expect((await search('美麗海', { as: user, ip: '10.141.9.9' })).status).toBe(429);
     expect((await search('美麗海', { as: otherUser, ip: '10.141.9.9' })).status).toBe(200);
   });
@@ -93,7 +93,7 @@ describe('每人每日上限', () => {
 
   it('命中快取不計入：已達上限時快取命中照常回應', async () => {
     await setCachedSearch(db, '快取命中', undefined, []);
-    await lockBucket(`poi-search:user-${userIdFor(user)}`);
+    await lockBucket(`poi-search:user:${userIdFor(user)}`);
     const res = await search('快取命中', { as: user });
     expect(res.status).toBe(200);
     expect(res.headers.get('X-Cache')).toBe('HIT');
@@ -102,7 +102,7 @@ describe('每人每日上限', () => {
   it('命中快取不計入：用掉 199 次後連續命中快取，第 200 次仍可呼叫 Google', async () => {
     await setCachedSearch(db, '快取命中', undefined, []);
     await db.prepare('INSERT INTO rate_limit_buckets (bucket_key, count, window_start, locked_until) VALUES (?, ?, ?, NULL)')
-      .bind(`poi-search:user-${userIdFor(user)}`, 199, Date.now()).run();
+      .bind(`poi-search:user:${userIdFor(user)}`, 199, Date.now()).run();
     for (let i = 0; i < 3; i++) expect((await search('快取命中', { as: user })).status).toBe(200);
     expect((await search('第兩百次', { as: user })).status).toBe(200);
     expect((await search('第兩百零一次', { as: user })).status).toBe(429);

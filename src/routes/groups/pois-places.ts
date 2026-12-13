@@ -48,7 +48,7 @@ export function registerPoisPlacesRoutes(app: OpenAPIHono<AppEnv>): void {
       query: S.Pois_ResolveQuery,
       responses: {
         200: { description: '景點詳情', schema: S.Pois_ResolveResponse },
-        400: err('placeId 缺少或過長（DATA_VALIDATION）'),
+        400: err('placeId 缺少或過長、或 mode 不是 full／name（DATA_VALIDATION）'),
         401: E401,
         404: err('Google 找不到此景點（DATA_NOT_FOUND）'),
         429: { description: '每日 500 次上限；帶 Retry-After；body 沒有 message', schema: S.Pois_RateLimitedNoMessage },

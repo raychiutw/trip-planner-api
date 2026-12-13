@@ -101,6 +101,61 @@ describe('GET /api/places/resolve', () => {
     expect(call.headers.get('X-Goog-Api-Key')).toBe(API_KEY);
   });
 
+  it('完整模式（未帶 mode）送出含評分、營業時間、電話、價位的欄位組合', async () => {
+    google.respond(() => jsonOk(simplePlace()));
+    await get('?placeId=ChIJ_a');
+    const fields = google.calls[0]!.headers.get('X-Goog-FieldMask')!.split(',');
+    expect(fields).toEqual(expect.arrayContaining([
+      'displayName', 'rating', 'regularOpeningHours.weekdayDescriptions', 'internationalPhoneNumber', 'priceLevel',
+    ]));
+  });
+
+  it('mode=name 送出 Pro 欄位組合（不含 Enterprise 欄位）', async () => {
+    google.respond(() => jsonOk(simplePlace()));
+    await get('?placeId=ChIJ_a&mode=name');
+    expect(google.calls).toHaveLength(1);
+    const fields = google.calls[0]!.headers.get('X-Goog-FieldMask')!.split(',').sort();
+    expect(fields).toEqual(['displayName', 'formattedAddress', 'id', 'location']);
+  });
+
+  it('mode=name 回應含名稱與基本資料，hours／priceLevel 為 null', async () => {
+    google.respond(() => jsonOk(placeJson({
+      regularOpeningHours: { weekdayDescriptions: ['週一: 11:00 – 22:00'] },
+      priceLevel: 'PRICE_LEVEL_MODERATE',
+    })));
+    const res = await get('?placeId=ChIJ_a&mode=name');
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      placeId: 'ChIJ_a',
+      lat: 22.6724,
+      lng: 120.2932,
+      name: '高雄市左營區',
+      address: '高雄市左營區',
+      hours: null,
+      priceLevel: null,
+    });
+  });
+
+  it('mode=name 也轉送 sessionToken', async () => {
+    google.respond(() => jsonOk(simplePlace()));
+    await get('?placeId=ChIJ_a&mode=name&sessionToken=sess-1');
+    expect(new URL(google.calls[0]!.url).searchParams.get('sessionToken')).toBe('sess-1');
+  });
+
+  it('mode=full 與未帶 mode 相同', async () => {
+    google.respond(() => jsonOk(simplePlace()));
+    await get('?placeId=ChIJ_a');
+    await get('?placeId=ChIJ_a&mode=full');
+    expect(google.calls[1]!.headers.get('X-Goog-FieldMask')).toBe(google.calls[0]!.headers.get('X-Goog-FieldMask'));
+  });
+
+  it('不認得的 mode → 400 DATA_VALIDATION，且不打 Google', async () => {
+    const res = await get('?placeId=ChIJ_a&mode=cheap');
+    expect(res.status).toBe(400);
+    expect(await errCode(res)).toBe('DATA_VALIDATION');
+    expect(google.calls).toHaveLength(0);
+  });
+
   it('missing placeId → 400 DATA_VALIDATION', async () => {
     const res = await get('');
     expect(res.status).toBe(400);

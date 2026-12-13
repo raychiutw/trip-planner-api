@@ -167,6 +167,17 @@ describe('各方法分開計數', () => {
   });
 });
 
+describe('地點詳情只查名稱（mode=name）', () => {
+  it('同樣計入 GetPlace，用完回 503 且不呼叫 Google', async () => {
+    await seedUsage('2026-12', 'GetPlace', 999);
+    const nameOnly = () => api.get('/api/places/resolve?placeId=ChIJ_142&mode=name', { as: user });
+    expect((await nameOnly()).status).toBe(200);
+    expect(await usedOf('GetPlace')).toBe(1000);
+    await expectQuotaExhausted(await nameOnly());
+    expect(google.calls).toHaveLength(1);
+  });
+});
+
 describe('並行請求', () => {
   it('剩 3 次額度時同時送 10 個請求，只有 3 個呼叫 Google', async () => {
     await seedUsage('2026-12', 'SearchText', 997);

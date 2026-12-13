@@ -395,6 +395,50 @@ export async function getPlaceDetails(
    */
   sessionToken?: string,
 ): Promise<PlaceDetailsResult | null> {
+  const json = await fetchPlace(apiKey, placeId, PLACE_DETAILS_FIELD_MASK, sessionToken);
+  if (!json) return null;
+
+  return {
+    ...toPlaceName(json),
+    rating: json.rating,
+    business_status: (json.businessStatus as GoogleBusinessStatus | undefined) || 'OPERATIONAL',
+    weekday_descriptions: json.regularOpeningHours?.weekdayDescriptions,
+    phone: json.internationalPhoneNumber,
+    price_level: json.priceLevel,
+  };
+}
+
+export type PlaceNameResult = Pick<PlaceDetailsResult, 'place_id' | 'name' | 'address' | 'lat' | 'lng'>;
+
+const PLACE_NAME_FIELD_MASK = ['id', 'displayName', 'formattedAddress', 'location'].join(',');
+
+export async function getPlaceName(
+  apiKey: string,
+  placeId: string,
+  sessionToken?: string,
+): Promise<PlaceNameResult | null> {
+  const json = await fetchPlace(apiKey, placeId, PLACE_NAME_FIELD_MASK, sessionToken);
+  return json ? toPlaceName(json) : null;
+}
+
+interface PlaceDetailsJson {
+  id: string;
+  displayName: { text: string };
+  formattedAddress?: string;
+  location: { latitude: number; longitude: number };
+  rating?: number;
+  businessStatus?: string;
+  regularOpeningHours?: { weekdayDescriptions?: string[] };
+  internationalPhoneNumber?: string;
+  priceLevel?: string;
+}
+
+async function fetchPlace(
+  apiKey: string,
+  placeId: string,
+  fieldMask: string,
+  sessionToken?: string,
+): Promise<PlaceDetailsJson | null> {
   requireApiKey(apiKey);
   const params = new URLSearchParams({ languageCode: 'zh-TW' });
   if (sessionToken) params.set('sessionToken', sessionToken);
@@ -404,41 +448,30 @@ export async function getPlaceDetails(
       method: 'GET',
       headers: {
         'X-Goog-Api-Key': apiKey,
-        'X-Goog-FieldMask': PLACE_DETAILS_FIELD_MASK,
+        'X-Goog-FieldMask': fieldMask,
       },
     },
   );
   if (res.status === 404) return null;
   if (!res.ok) await failFromResponse(res, 'Place details');
 
-  const json = (await res.json().catch(() => null)) as {
-    id?: string;
-    displayName?: { text: string };
-    formattedAddress?: string;
-    location?: { latitude: number; longitude: number };
-    rating?: number;
-    businessStatus?: string;
-    regularOpeningHours?: { weekdayDescriptions?: string[] };
-    internationalPhoneNumber?: string;
-    priceLevel?: string;
-  } | null;
+  const json = (await res.json().catch(() => null)) as Partial<PlaceDetailsJson> | null;
 
   if (!json?.id || !json.location || !json.displayName?.text) {
     fail('Place details invalid JSON');
   }
 
+  return json as PlaceDetailsJson;
+}
+
+function toPlaceName(json: PlaceDetailsJson): PlaceNameResult {
   return {
     place_id: json.id,
-    name: json.displayName!.text,
+    name: json.displayName.text,
     // v2.31.36: normalize doubled admin suffix typo（同 searchPlaces）
     address: normalizePoiAddress(json.formattedAddress) ?? '',
-    lat: json.location!.latitude,
-    lng: json.location!.longitude,
-    rating: json.rating,
-    business_status: (json.businessStatus as GoogleBusinessStatus | undefined) || 'OPERATIONAL',
-    weekday_descriptions: json.regularOpeningHours?.weekdayDescriptions,
-    phone: json.internationalPhoneNumber,
-    price_level: json.priceLevel,
+    lat: json.location.latitude,
+    lng: json.location.longitude,
   };
 }
 

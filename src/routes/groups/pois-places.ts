@@ -1,7 +1,7 @@
 import type { OpenAPIHono } from '@hono/zod-openapi';
 import type { AppEnv } from '../../env';
 import { legacyRoute } from '../../legacy';
-import { ApiError, MapsQuotaExhaustedError, MapsUnavailableError } from '../../schemas/common';
+import { ApiError, MapsUnavailableError } from '../../schemas/common';
 import * as S from '../../schemas/pois-places';
 import { onRequestPost as placesAutocompletePost } from '../handlers/places/autocomplete';
 import { onRequestGet as placesResolveGet } from '../handlers/places/resolve';
@@ -193,7 +193,7 @@ export function registerPoisPlacesRoutes(app: OpenAPIHono<AppEnv>): void {
       responses: {
         200: { description: '已計入本月網頁地圖載入次數，可以載入 Google 地圖；Cache-Control no-store', schema: S.Maps_LoadResponse },
         429: err('per-IP 登記過於頻繁（RATE_LIMITED）；帶 Retry-After'),
-        503: { description: '本月網頁地圖載入額度已用完（MAPS_QUOTA_EXHAUSTED，reason=monthly_limit），不要載入地圖', schema: MapsQuotaExhaustedError },
+        503: { description: 'Google Maps 已被手動停用（MAPS_LOCKED），或本月網頁地圖載入額度已用完（MAPS_QUOTA_EXHAUSTED，reason=monthly_limit）；不要載入地圖', schema: MapsUnavailableError },
       },
     },
   });

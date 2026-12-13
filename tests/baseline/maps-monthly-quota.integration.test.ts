@@ -8,6 +8,7 @@ import { mockEnv, seedTrip, getDayId, seedEntry, seedPoi } from './helpers';
 import { createApi, type Api } from './http';
 import { stubGoogle, jsonOk, type GoogleCall } from './google-stub';
 import { serviceToken } from './service-token';
+import { invalidateLockCache } from '../../src/lib/maps-lock';
 
 let db: D1Database;
 let api: Api;
@@ -230,6 +231,20 @@ describe('POST /api/maps/load（網頁地圖載入登記）', () => {
     expect(body.error.resumeAt).toBe('2027-01-01T08:00:00.000Z');
     vi.setSystemTime(new Date('2027-01-01T08:00:00Z'));
     expect((await mapLoad()).status).toBe(200);
+  });
+
+  it('手動停用開關啟用時回 503 MAPS_LOCKED，不計入 MapLoad', async () => {
+    await db.prepare("INSERT OR REPLACE INTO app_settings (key, value) VALUES ('google_maps_locked', 'true')").run();
+    invalidateLockCache();
+    try {
+      const res = await mapLoad();
+      expect(res.status).toBe(503);
+      expect(((await res.json()) as QuotaError).error.code).toBe('MAPS_LOCKED');
+      expect(await usedOf('MapLoad')).toBe(0);
+    } finally {
+      await db.prepare("DELETE FROM app_settings WHERE key = 'google_maps_locked'").run();
+      invalidateLockCache();
+    }
   });
 
   it('同一 IP 登記過於頻繁回 429，不再計入', async () => {

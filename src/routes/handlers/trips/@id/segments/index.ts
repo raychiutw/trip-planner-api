@@ -14,7 +14,7 @@ import { requireAuth, requireTripReadAccess, requireTripWrite } from '../../../.
 import { AppError } from '../../../../../errors';
 import { json, getAuth, parseJsonBody, publicIfAnonymous } from '../../../../../lib/utils';
 import type { Env } from '../../../../../env';
-import { isSegmentMode, isValidMin, resolveSegmentTravel, sanitizeSubmode, SEGMENT_RETURNING_COLS } from './_shared';
+import { consumeSegmentTravelBucket, isSegmentMode, isValidMin, needsRouteComputation, resolveSegmentTravel, sanitizeSubmode, SEGMENT_RETURNING_COLS } from './_shared';
 
 interface SegmentRow {
   id: number;
@@ -159,6 +159,10 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     throw new AppError('DATA_VALIDATION', 'min 須為 1–1440 分鐘');
   }
 
+  if (needsRouteComputation(mode, submode, body.min)) {
+    const limited = await consumeSegmentTravelBucket(db, auth);
+    if (limited) return limited;
+  }
   const travel = await resolveSegmentTravel(context.env, db, fromEntryId, toEntryId, mode, submode, body.min, now);
 
   const min = travel.ok ? travel.min : null;

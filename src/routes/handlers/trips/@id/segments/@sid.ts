@@ -22,7 +22,7 @@ import { requireAuth, requireTripWrite } from '../../../../../lib/permissions';
 import { AppError } from '../../../../../errors';
 import { json, parseJsonBody, parseIntParam } from '../../../../../lib/utils';
 import type { Env } from '../../../../../env';
-import { isSegmentMode, isValidMin, resolveSegmentTravel, sanitizeSubmode, SEGMENT_RETURNING_COLS } from './_shared';
+import { consumeSegmentTravelBucket, isSegmentMode, isValidMin, needsRouteComputation, resolveSegmentTravel, sanitizeSubmode, SEGMENT_RETURNING_COLS } from './_shared';
 
 interface PatchBody {
   mode?: string;
@@ -102,6 +102,10 @@ export const onRequestPatch: PagesFunction<Env> = async (context) => {
     throw new AppError('DATA_VALIDATION', 'min 須為 1–1440 分鐘');
   }
 
+  if (needsRouteComputation(mode, submode, body.min)) {
+    const limited = await consumeSegmentTravelBucket(db, auth);
+    if (limited) return limited;
+  }
   const now = Date.now();
   const travel = await resolveSegmentTravel(context.env, db, seg.from_entry_id, seg.to_entry_id, mode, submode, body.min, now);
 
@@ -119,7 +123,7 @@ export const onRequestPatch: PagesFunction<Env> = async (context) => {
       .bind(mode, travel.submode, travel.min, travel.distanceM, travel.source, travel.computedAt, now, sid)
       .first();
   } else {
-    // 軟失敗（缺 coords / API key / Routes error / quota lock）→ 改 mode + submode，保留舊
+    // 軟失敗（缺 coords / API key / Routes error）→ 改 mode + submode，保留舊
     // min/distance，computed_at=NULL 標 stale（不阻擋切換）。
     // source=NULL：軟失敗只發生在「自動」嘗試（手填路徑必 ok:true 或 throw），故清掉舊的
     // 'manual' 鎖定，否則 recompute 的 `source IS NOT 'manual'` guard 會永遠跳過 → 不自癒

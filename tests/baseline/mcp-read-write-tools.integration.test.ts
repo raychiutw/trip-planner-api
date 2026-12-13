@@ -175,6 +175,17 @@ describe('寫入工具', () => {
     await client.close();
   });
 
+  it('新增地點的 rating 可以是 null（poiSearch 結果的 rating 一律是 null）', async () => {
+    const { token } = await createToken(WRITE);
+    const client = await connect(token);
+    const added = await client.callTool({ name: 'addEntry', arguments: { tripId: TRIP, dayNum: 3, name: '美麗海水族館', lat: 26.69, lng: 127.87, rating: null } });
+    expect(added.isError, text(added)).toBeFalsy();
+    const entryId = await seedEntry(db, await getDayId(db, TRIP, 3), { poiId: await seedPoi(db, { name: '原正選' }) });
+    const alt = await client.callTool({ name: 'addAlternate', arguments: { tripId: TRIP, entryId, poi: { name: '古宇利島', lat: 26.70, lng: 128.02, rating: null } } });
+    expect(alt.isError, text(alt)).toBeFalsy();
+    await client.close();
+  });
+
   it('patchPoi：POI 必須屬於該行程', async () => {
     const { token, id } = await createToken(WRITE);
     const mine = await seedPoi(db, { name: '我的 POI' });

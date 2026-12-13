@@ -60,4 +60,10 @@ export const Admin_PoisPendingPlaceId = z.object({
 }).openapi('Admin_PoisPendingPlaceId');
 
 /** 本月至今各 consumed_api method 的請求數（Google Cloud Monitoring）。 */
+export const Admin_MapsUsage = z.object({
+  month: z.string().openapi({ example: '2026-12' }).describe('計費月份（太平洋時間）'),
+  resumeAt: z.string().describe('下個計費月份開始的時間（ISO 8601，UTC）'),
+  methods: z.array(z.object({ method: z.string(), used: z.number(), limit: z.number() })),
+}).openapi('Admin_MapsUsage');
+
 export const Admin_QuotaEstimate = z.array(z.object({ method: z.string(), count: z.number() })).openapi('Admin_QuotaEstimate');

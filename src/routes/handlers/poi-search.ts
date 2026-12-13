@@ -12,14 +12,18 @@
  * Cache-Control: private, max-age=300 — 短 edge cache 因為 D1 cache 24h，edge 5min 即可。
  */
 import { AppError, buildRateLimitResponse } from '../../errors';
-import { assertGoogleAvailable } from '../../lib/maps-lock';
-import { bumpRateLimit, clientIp, RATE_LIMITS } from '../../lib/rate-limit';
+import { withMapsQuota } from '../../lib/maps-quota';
+import { requireAuth } from '../../lib/permissions';
+import { bumpRateLimit, RATE_LIMITS } from '../../lib/rate-limit';
 import { searchPlacesPage, type PlacesSearchTextResult } from '../../lib/maps/google-client';
 import { getCachedSearch, setCachedSearch } from '../../lib/maps/cache';
 import { regionToLocationBias } from '../../lib/maps/region';
 import type { Env } from '../../env';
 
-export type PoiSearchResult = PlacesSearchTextResult;
+export type PoiSearchResult = PlacesSearchTextResult & { rating: null };
+
+const withoutRating = (results: PlacesSearchTextResult[]): PoiSearchResult[] =>
+  results.map((r) => ({ ...r, rating: null }));
 
 function jsonResponse(data: unknown, status = 200, extraHeaders: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(data), {
@@ -29,6 +33,7 @@ function jsonResponse(data: unknown, status = 200, extraHeaders: Record<string, 
 }
 
 export const onRequestGet: PagesFunction<Env> = async (context) => {
+  const auth = requireAuth(context);
   const url = new URL(context.request.url);
   const q = url.searchParams.get('q')?.trim();
   const regionRaw = url.searchParams.get('region')?.trim() || undefined;
@@ -50,22 +55,11 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
   }
   const limit = Math.min(Math.max(parseInt(limitParam ?? '10', 10) || 10, 1), 20);
 
-  // v2.33.42 security audit: per-IP rate limit — public anonymous proxy 直接打
-  // Google Places Text Search ($32/1000)，cache miss 唯一鎖。auth'd users 走
-  // autocomplete 已有 1000/24h；本 endpoint 給 search box 用，200/24h/IP 夠。
-  const ip = clientIp(context.request);
-  const rl = await bumpRateLimit(context.env.DB, `poi-search:ip:${ip}`, RATE_LIMITS.POI_SEARCH_PER_IP);
-  if (!rl.ok) {
-    return buildRateLimitResponse(rl.retryAfter ?? 60, { error: { code: 'RATE_LIMITED', message: '搜尋過於頻繁，請稍後再試' } });
-  }
-
   const apiKey = context.env.GOOGLE_MAPS_API_KEY;
   if (!apiKey) {
     // Misconfiguration is treated as upstream failure — operations sees 502 + alert.
     throw new AppError('MAPS_UPSTREAM_FAILED', 'GOOGLE_MAPS_API_KEY not configured');
   }
-
-  await assertGoogleAvailable(context.env.DB);
 
   // D1 cache 只服務第一頁。cache key 是 (q, region)，第 2/3 頁的結果內容完全不同，
   // 讀或寫同一個 key 都會讓之後的首次搜尋拿到中間頁 —— 所以有 pageToken 時
@@ -75,14 +69,21 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
     if (cached) {
       return jsonResponse(
         // 命中快取時沒有 token 可給 —— 快取只存第一頁，續頁得靠 cache miss 那條路。
-        { results: cached.slice(0, limit), nextPageToken: null },
+        { results: withoutRating(cached.slice(0, limit)), nextPageToken: null },
         200,
         { 'Cache-Control': 'private, max-age=300', 'X-Cache': 'HIT' },
       );
     }
   }
 
-  const page = await searchPlacesPage(apiKey, q, region, limit, cityBias, pageToken);
+  const rl = await bumpRateLimit(context.env.DB, `poi-search:user:${auth.userId ?? auth.clientId}`, RATE_LIMITS.POI_SEARCH_PER_USER);
+  if (!rl.ok) {
+    return buildRateLimitResponse(rl.retryAfter ?? 60, { error: { code: 'RATE_LIMITED', message: '今日搜尋次數已達上限，請明日再試' } });
+  }
+
+  const page = await withMapsQuota(context.env.DB, 'SearchText', () =>
+    searchPlacesPage(apiKey, q, region, limit, cityBias, pageToken),
+  );
 
   // Fire-and-forget cache write — don't block response。同上：只快取第一頁。
   if (!pageToken) {
@@ -90,7 +91,7 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
   }
 
   return jsonResponse(
-    { results: page.results, nextPageToken: page.nextPageToken },
+    { results: withoutRating(page.results), nextPageToken: page.nextPageToken },
     200,
     { 'Cache-Control': 'private, max-age=300', 'X-Cache': 'MISS' },
   );

@@ -276,8 +276,9 @@ export const RATE_LIMITS = {
   REPORTS_PER_IP: { maxAttempts: 200, windowMs: 24 * 60 * 60 * 1000, lockoutMs: 60 * 60 * 1000 },
   // Google Routes API ~$5/1000 — 嚴一點。
   ROUTE_PER_IP: { maxAttempts: 100, windowMs: 24 * 60 * 60 * 1000, lockoutMs: 60 * 60 * 1000 },
-  // Google Places Text Search ~$32/1000 — 最嚴。auth'd user 不會打中（autocomplete 已有 1000/24h）。
-  POI_SEARCH_PER_IP: { maxAttempts: 200, windowMs: 24 * 60 * 60 * 1000, lockoutMs: 60 * 60 * 1000 },
+  // Google Places Text Search ~$32/1000 — 最嚴。每位登入使用者每日 200 次，只計真正呼叫 Google 的搜尋（命中快取不計）。
+  POI_SEARCH_PER_USER: { maxAttempts: 200, windowMs: 24 * 60 * 60 * 1000, lockoutMs: 60 * 60 * 1000 },
+  MAPS_LOAD_PER_IP: { maxAttempts: 300, windowMs: 24 * 60 * 60 * 1000, lockoutMs: 60 * 60 * 1000 },
   // v2.39.0: public share view GET /api/share/:token — anonymous, paid-quota +
   // write-amplification (view_count) DoS guard. 200/24h/IP：正常 recipient 完全
   // 打不中（不同 IP），但擋掉 single-IP 掃 token / 灌瀏覽數。
@@ -300,6 +301,9 @@ export const RATE_LIMITS = {
   // #1597：重算交通每帳號 — 整趟重算最多 ~47 次付費 Google Routes（~$5/1000）。30/hr 容得下連續編輯
   // 行程的自動重算，worst case 每帳號每小時約 1400 次呼叫；超過鎖 10 分鐘。與舊入口同值。
   RECOMPUTE_TRAVEL_PER_USER: { maxAttempts: 30, windowMs: 60 * 60 * 1000, lockoutMs: 10 * 60 * 1000 },
+  SEGMENT_TRAVEL_PER_USER: { maxAttempts: 60, windowMs: 60 * 60 * 1000, lockoutMs: 10 * 60 * 1000 },
+  POI_ENRICH_PER_USER: { maxAttempts: 20, windowMs: 60 * 60 * 1000, lockoutMs: 60 * 60 * 1000 },
+  INVITATION_PER_USER: { maxAttempts: 20, windowMs: 60 * 60 * 1000, lockoutMs: 60 * 60 * 1000 },
 } as const;
 
 /**

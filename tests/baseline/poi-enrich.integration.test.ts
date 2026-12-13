@@ -239,6 +239,16 @@ describe('POST /api/pois/:id/enrich (T-1)', () => {
     expect((await poiRow(poiId))?.rating).toBe(4.1);
   });
 
+  it('Google 回 429 → 503 MAPS_QUOTA_EXHAUSTED，POI 資料不變', async () => {
+    google.respond(() => jsonOk({ error: { code: 429, status: 'RESOURCE_EXHAUSTED' } }, 429));
+    const poiId = await seedPoiWithPlaceId('Quota', 'ChIJ_Quota');
+    const resp = await enrich(poiId, { ops: true });
+    expect(resp.status).toBe(503);
+    const body = await resp.json() as { error: { code: string; message: string } };
+    expect(body.error).toMatchObject({ code: 'MAPS_QUOTA_EXHAUSTED', message: '查詢額度暫時用完，請稍後再試' });
+    expect((await poiRow(poiId))?.status_checked_at).toBeNull();
+  });
+
   it('Google 回 503 → 502 MAPS_UPSTREAM_FAILED，POI 資料不變', async () => {
     google.respond(() => jsonOk(placeDetails(), 503));
     const poiId = await seedPoiWithPlaceId('Upstream', 'ChIJ_Upstream');

@@ -319,6 +319,7 @@ export const Trips_SegmentPatchBody = z.object({
 
 export const Trips_RecomputeQuery = z.object({
   day: z.string().optional().openapi({ description: '正整數（只重算該天）或 `all`；預設重算整個行程。其他值回 400。' }),
+  from: z.string().optional().openapi({ description: '續算位置：帶上一次回應的 `nextFrom`，其他值回 400。' }),
 });
 
 export const Trips_RecomputeResult = z.object({
@@ -334,4 +335,5 @@ export const Trips_RecomputeResult = z.object({
   /** 鍵為 `driving`／`walking`／`transit`，值為筆數；只含實際出現的方式。 */
   modeBreakdown: z.record(z.string(), z.number()),
   errorsDetail: z.array(z.object({ entryId: z.number().int(), message: z.string() })),
+  nextFrom: z.string().optional().openapi({ description: '還有段落沒算時才有：用同樣的 day 加上 `from=<nextFrom>` 再呼叫一次，直到回應沒有這個欄位。每次最多算 30 段 Google 路線。' }),
 }).openapi('Trips_RecomputeResult');

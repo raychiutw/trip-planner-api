@@ -8,6 +8,7 @@ import { onRequestPost as cacheCleanupPost } from '../handlers/admin/cache-clean
 import { onRequestPost as mapsLockPost } from '../handlers/admin/maps-lock';
 import { onRequestGet as mapsSettingsGet } from '../handlers/admin/maps-settings';
 import { onRequestPost as mapsUnlockPost } from '../handlers/admin/maps-unlock';
+import { onRequestGet as mapsUsageGet } from '../handlers/admin/maps-usage';
 import { onRequestGet as poisDueRefreshGet } from '../handlers/admin/pois-due-refresh';
 import { onRequestGet as poisPendingPlaceIdGet } from '../handlers/admin/pois-pending-place-id';
 import { onRequestGet as quotaEstimateGet } from '../handlers/admin/quota-estimate';
@@ -32,6 +33,7 @@ export function registerRequestsOpsRoutes(app: OpenAPIHono<AppEnv>): void {
   legacyRoute(app, { method: 'post', path: '/api/admin/maps-lock', auth: 'required', handler: mapsLockPost, summary: '手動啟用 Google Maps kill switch（需 ops:maps scope）', docs: { bodyRequired: false, body: S.Admin_MapsLockBody, responses: { 200: { description: '已鎖定', schema: S.Admin_MapsLock }, 401: E401, 403: opsScopeErr('ops:maps') } } });
   legacyRoute(app, { method: 'get', path: '/api/admin/maps-settings', auth: 'required', handler: mapsSettingsGet, summary: 'Google Maps kill switch 狀態（需 ops:maps scope）', docs: { responses: { 200: { description: '鎖定狀態', schema: S.Admin_MapsSettings }, 401: E401, 403: opsScopeErr('ops:maps') } } });
   legacyRoute(app, { method: 'post', path: '/api/admin/maps-unlock', auth: 'required', handler: mapsUnlockPost, summary: '手動解除 Google Maps kill switch（需 ops:maps scope）', docs: { responses: { 200: { description: '已解鎖', schema: S.Admin_MapsUnlock }, 401: E401, 403: opsScopeErr('ops:maps') } } });
+  legacyRoute(app, { method: 'get', path: '/api/admin/maps-usage', auth: 'required', handler: mapsUsageGet, summary: 'Google Maps 各計費方法本月已用次數與上限（需 ops:maps scope）', docs: { responses: { 200: { description: '本月用量', schema: S.Admin_MapsUsage }, 401: E401, 403: opsScopeErr('ops:maps') } } });
   legacyRoute(app, { method: 'get', path: '/api/admin/pois-due-refresh', auth: 'required', handler: poisDueRefreshGet, summary: '需要重新整理的 POI 清單（需 ops:poi scope）', docs: { query: S.Admin_PoisPendingPlaceIdQuery, responses: { 200: { description: 'POI 清單', schema: S.Admin_PoisDueRefresh }, 401: E401, 403: opsScopeErr('ops:poi') } } });
   legacyRoute(app, { method: 'get', path: '/api/admin/pois-pending-place-id', auth: 'required', handler: poisPendingPlaceIdGet, summary: '尚無 place_id 的 POI 清單（需 ops:poi scope）', docs: { query: S.Admin_PoisPendingPlaceIdQuery, responses: { 200: { description: 'POI 清單', schema: S.Admin_PoisPendingPlaceId }, 401: E401, 403: opsScopeErr('ops:poi') } } });
   legacyRoute(app, { method: 'get', path: '/api/admin/quota-estimate', auth: 'required', handler: quotaEstimateGet, summary: '本月 Google Maps 各 method 用量（需 ops:maps scope）', docs: { responses: { 200: { description: '各 method 本月至今請求數', schema: S.Admin_QuotaEstimate }, 401: E401, 403: opsScopeErr('ops:maps'), 502: err('Google Cloud Monitoring 無法取得用量（MAPS_UPSTREAM_FAILED）') } } });

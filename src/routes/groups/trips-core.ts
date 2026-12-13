@@ -1,7 +1,7 @@
 import type { OpenAPIHono } from '@hono/zod-openapi';
 import type { AppEnv } from '../../env';
 import { legacyRoute } from '../../legacy';
-import { ApiError } from '../../schemas/common';
+import { ApiError, MapsUnavailableError } from '../../schemas/common';
 import * as S from '../../schemas/trips-core';
 import { onRequestGet as myTripsGet } from '../handlers/my-trips';
 import { onRequestGet as tripsGet, onRequestPost as tripsPost } from '../handlers/trips';
@@ -163,13 +163,13 @@ export function registerTripsCoreRoutes(app: OpenAPIHono<AppEnv>): void {
   legacyRoute(app, {
     method: 'post', path: '/api/trips/:id/recompute-travel', auth: 'required', handler: recomputePost, summary: '重算交通',
     docs: { query: S.Trips_RecomputeQuery, responses: {
-      200: { description: '重算完成（個別段落失敗記在 errorsDetail，不影響整體 200）', schema: S.Trips_RecomputeResult },
+      200: { description: '本次重算完成（個別段落失敗記在 errorsDetail，不影響整體 200）；有 nextFrom 代表還沒算完，要帶 from 續算', schema: S.Trips_RecomputeResult },
       400: E.badRequest,
       401: E.unauthorized,
       403: { description: '沒有此行程的寫入權限', schema: ApiError },
       429: { description: '單一帳號重算交通超過頻率上限（SYS_RATE_LIMIT，帶 Retry-After 等待秒數）', schema: ApiError },
       502: { description: '伺服器未設定 GOOGLE_MAPS_API_KEY（MAPS_UPSTREAM_FAILED）', schema: ApiError },
-      503: { description: '本月 Google API 配額已用完（MAPS_LOCKED）', schema: ApiError },
+      503: { description: 'Google Maps 已被 kill switch 鎖定（MAPS_LOCKED）；本月路線額度已用完（MAPS_QUOTA_EXHAUSTED，reason=monthly_limit；剩餘額度不足一頁時不回 503，改只算扣得到的段數並回 nextFrom）；或頁中途 Google 回額度錯誤（MAPS_QUOTA_EXHAUSTED，reason=upstream_rate_limit，已算好的段照常寫入，帶 nextFrom 時於 resumeAt 後以 from=nextFrom 續算）', schema: MapsUnavailableError },
     } },
   });
 
@@ -190,6 +190,8 @@ export function registerTripsCoreRoutes(app: OpenAPIHono<AppEnv>): void {
       401: E.unauthorized,
       403: { description: '沒有此行程的寫入權限', schema: ApiError },
       404: { description: 'from／to entry 不屬於此行程', schema: ApiError },
+      429: { description: '需要重算交通時間時，單一帳號超過頻率上限（SYS_RATE_LIMIT，帶 Retry-After 等待秒數）；手填分鐘與 noTravel 不計', schema: ApiError },
+      503: { description: '需要重算交通時間時，Google Maps 已被手動停用（MAPS_LOCKED）或路線額度用完（MAPS_QUOTA_EXHAUSTED，附 reason／resumeAt／resumeDate）；交通段不變。其他 Google 失敗不回 503，改保留舊值', schema: MapsUnavailableError },
     } },
   });
   legacyRoute(app, {
@@ -201,6 +203,8 @@ export function registerTripsCoreRoutes(app: OpenAPIHono<AppEnv>): void {
       403: { description: '沒有此行程的寫入權限', schema: ApiError },
       404: { description: '找不到此 segment（或不屬於該行程）', schema: ApiError },
       409: { description: 'expectedVersion 與目前版本不符（STALE_ENTRY）', schema: ApiError },
+      429: { description: '需要重算交通時間時，單一帳號超過頻率上限（SYS_RATE_LIMIT，帶 Retry-After 等待秒數）；手填分鐘與 noTravel 不計', schema: ApiError },
+      503: { description: '需要重算交通時間時，Google Maps 已被手動停用（MAPS_LOCKED）或路線額度用完（MAPS_QUOTA_EXHAUSTED，附 reason／resumeAt／resumeDate）；交通段不變。其他 Google 失敗不回 503，改保留舊值', schema: MapsUnavailableError },
     } },
   });
 }

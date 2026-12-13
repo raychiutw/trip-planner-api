@@ -24,10 +24,9 @@
  * Self-drive 窗內也吃 1km gate（短程仍 walking — 找停車位比走路慢）。
  *
  * Subrequest budget（CF Pages Free 50/invocation）：
- *   1 (assertGoogleAvailable) + 1 (trip) + 1 (days) + 1 (all-entries SELECT)
- *     + 1 (existing segments preload) + 47 (Routes calls per pair) + 1 (db.batch)
- *   ~52 for HuiYun 47 pairs；約莫擦邊。day filter recompute 永遠安全
- *   （trip-wide entries load 仍 1 query；Routes 只算 scoped day）。
+ *   每次呼叫最多 MAX_ROUTES_PER_REQUEST（30）次 Routes，其餘段回 nextFrom，呼叫端帶 from=nextFrom 續算；
+ *   加上權限、限流、停用開關、trip／days／entries／segments 查詢、額度預扣與退回、db.batch、audit，
+ *   每頁不超過 50（見 recompute-travel-subrequests 測試）。
  *
  * Auth: trip write permission.
  */
@@ -38,12 +37,14 @@ import { AppError } from '../../../../errors';
 import { json } from '../../../../lib/utils';
 import { consumeUserBucket, RATE_LIMITS } from '../../../../lib/rate-limit';
 import { assertGoogleAvailable } from '../../../../lib/maps-lock';
+import { refundMapsQuota, reserveMapsQuota } from '../../../../lib/maps-quota';
 import { computeRoute } from '../../../../lib/maps/google-client';
 import { haversineMeters } from '../../../../lib/geo';
 import { computeYuiTravel } from '../../../../lib/yuiRail';
 import type { Env } from '../../../../env';
 
 const WALK_GATE_M = 1000;
+const MAX_ROUTES_PER_REQUEST = 30;
 
 interface EntryWithCoords {
   id: number;
@@ -67,6 +68,116 @@ interface ExistingSegment {
   source: string | null;
   /** v2.55.46: 1 = 同一地點/免交通 → recompute 跳過不覆寫（同 source='manual' lock）。 */
   no_travel: number | null;
+}
+
+type LatLng = { lat: number; lng: number };
+
+type TransitUpdate = { id: number; submode: string | null; min: number; distM: number | null; source: string; now: number };
+
+interface RouteJob {
+  pos: string;
+  entryId: number;
+  from: LatLng;
+  to: LatLng;
+  apiMode: 'WALK' | 'DRIVE';
+  target:
+    | { kind: 'transit'; id: number; submode: string | null }
+    | { kind: 'segment'; existingId: number | null; fromEntryId: number; toEntryId: number; mode: 'walking' | 'driving' };
+}
+
+interface PagePlan {
+  jobs: RouteJob[];
+  monorailUpdates: TransitUpdate[];
+  pairsSkippedTransit: number;
+  pairsSkippedMissingCoords: number;
+  daysProcessed: number;
+  nextFrom?: string;
+}
+
+interface PlanInput {
+  days: TripDay[];
+  entriesByDay: Map<number, EntryWithCoords[]>;
+  existingMap: Map<string, ExistingSegment>;
+  fromDay: number;
+  fromPair: number;
+  now: number;
+}
+
+function planPage(input: PlanInput, cap: number): PagePlan {
+  const { days, entriesByDay, existingMap, fromDay, fromPair, now } = input;
+  const plan: PagePlan = { jobs: [], monorailUpdates: [], pairsSkippedTransit: 0, pairsSkippedMissingCoords: 0, daysProcessed: 0 };
+  for (const day of days) {
+    if (day.day_num < fromDay) continue;
+    plan.daysProcessed++;
+    const list = entriesByDay.get(day.id) ?? [];
+    for (let i = day.day_num === fromDay ? fromPair : 1; i < list.length; i++) {
+      const prev = list[i - 1];
+      const curr = list[i];
+      if (!prev || !curr) continue;
+      const pairKey = `${prev.id}-${curr.id}`;
+      if (prev.lat == null || prev.lng == null || curr.lat == null || curr.lng == null) {
+        plan.pairsSkippedMissingCoords++;
+        continue;
+      }
+      const from = { lat: prev.lat, lng: prev.lng };
+      const to = { lat: curr.lat, lng: curr.lng };
+      const pos = `${day.day_num}-${i}`;
+      const enqueue = (job: Omit<RouteJob, 'pos' | 'entryId' | 'from' | 'to'>): boolean => {
+        if (plan.jobs.length >= cap) {
+          plan.nextFrom = pos;
+          return false;
+        }
+        plan.jobs.push({ pos, entryId: curr.id, from, to, ...job });
+        return true;
+      };
+
+      const existing = existingMap.get(pairKey);
+      // 一律不覆寫：使用者手填/覆寫鎖定（source='manual'）或標記「同一地點/免交通」（no_travel=1）。
+      // 兩個訊號都 load-bearing 非冗餘：no_travel 段 source 不設 'manual'（POST/PATCH 存 NULL），
+      // 且 import 可產生 no_travel=1 + 非 manual source → no_travel===1 是此類段唯一的 skip 訊號。
+      if (existing && (existing.source === 'manual' || existing.no_travel === 1)) {
+        plan.pairsSkippedTransit++;
+        continue;
+      }
+      // 自動算的 transit 方式：monorail（本地 Yui 估、0 API）/ bus（同駕車走 DRIVE）。
+      // NOTE：此 submode→策略 dispatch 與 segments/_shared.ts resolveSegmentTravel 概念重複，
+      // 但刻意 inline —— batch 情境已握有 prev/curr in-memory 座標，避免 per-pair 走 _shared 的
+      // 座標 DB 查詢（會爆 CF 50 subrequest 預算）。新增自動 submode 時兩處都要改。
+      if (existing && existing.mode === 'transit') {
+        if (existing.submode === 'monorail') {
+          const yui = computeYuiTravel(from, to);
+          if (yui.ok) {
+            plan.monorailUpdates.push({ id: existing.id, submode: 'monorail', min: yui.min, distM: yui.distanceM, source: 'haversine', now });
+          } else {
+            // 景點移動後兩端離站太遠 / 同站 → 無法重算，保留舊值不覆寫。
+            plan.pairsSkippedTransit++;
+          }
+          continue;
+        }
+        // 其餘 transit（bus/metro/train/hsr/自由文字/null）→ v2.55.72 起一律預設 Google DRIVE
+        // 估（同 _shared resolveSegmentTravel）。submode 原樣保留當 label。手填鎖定
+        // （source='manual'）已於上方 skip，不會到這。
+        if (!enqueue({ apiMode: 'DRIVE', target: { kind: 'transit', id: existing.id, submode: existing.submode } })) return plan;
+        continue;
+      }
+
+      // 1km gate（pure local Haversine — 0 API call）
+      const distHaversine = haversineMeters(from, to);
+      const chosenMode: 'walking' | 'driving' = distHaversine <= WALK_GATE_M ? 'walking' : 'driving';
+
+      if (!enqueue({
+        apiMode: chosenMode === 'walking' ? 'WALK' : 'DRIVE',
+        target: { kind: 'segment', existingId: existing?.id ?? null, fromEntryId: prev.id, toEntryId: curr.id, mode: chosenMode },
+      })) return plan;
+    }
+  }
+  return plan;
+}
+
+type RouteOutcome = { ok: true; min: number; distM: number } | { ok: false; message: string };
+
+function isUpstreamRateLimit(err: unknown): err is AppError {
+  return err instanceof AppError && err.code === 'MAPS_QUOTA_EXHAUSTED';
 }
 
 export const onRequestPost: PagesFunction<Env> = async (context) => {
@@ -98,6 +209,17 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     }
     dayNumFilter = n;
   }
+  const fromParam = url.searchParams.get('from');
+  let fromDay = 1;
+  let fromPair = 1;
+  if (fromParam !== null) {
+    const m = /^(\d+)-(\d+)$/.exec(fromParam);
+    if (!m || Number(m[1]) < 1 || Number(m[2]) < 1) {
+      throw new AppError('DATA_VALIDATION', 'from 必須是上一次回應的 nextFrom');
+    }
+    fromDay = Number(m[1]);
+    fromPair = Number(m[2]);
+  }
 
   const daysSql = dayNumFilter !== null
     ? 'SELECT id, day_num FROM trip_days WHERE trip_id = ? AND day_num = ? ORDER BY day_num'
@@ -114,21 +236,6 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   for (const s of existingRes.results) {
     existingMap.set(`${s.from_entry_id}-${s.to_entry_id}`, s);
   }
-
-  let pairsComputed = 0;
-  let pairsSkippedTransit = 0;
-  let pairsSkippedMissingCoords = 0;
-  const sourceBreakdown: Record<string, number> = {};
-  const modeBreakdown: Record<string, number> = {};
-  const errorsDetail: Array<{ entryId: number; message: string }> = [];
-
-  // 收集 batch statements 最後一次 db.batch 寫入（單一 subrequest）
-  const segmentInserts: Array<{ tripId: string; from: number; to: number; mode: string; min: number; distM: number; now: number }> = [];
-  const segmentUpdates: Array<{ id: number; mode: string; min: number; distM: number; now: number }> = [];
-  // v2.55.45: transit 自動方式的重算寫入（帶 submode + source，走獨立 UPDATE）。
-  // v2.55.72: submode 放寬為 string | null（bus/metro/train/hsr/自由文字/null 皆走 DRIVE 保留原 submode）。
-  const transitUpdates: Array<{ id: number; submode: string | null; min: number; distM: number | null; source: string; now: number }> = [];
-  // v2.29.0: trip_entries.travel_* DROPPED. trip_segments 為唯一 source.
 
   // v2.55.43: 載入「整個 trip」的 entries（不論 day filter）建 allTripPairKeys。
   // compute 只跑 scoped day（daysRes 已 filter），但 orphan prune 要 trip-wide —
@@ -169,106 +276,70 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   }
 
   const now = Date.now();
-  for (const day of daysRes.results) {
-    const list = entriesByDay.get(day.id) ?? [];
-    for (let i = 1; i < list.length; i++) {
-      const prev = list[i - 1];
-      const curr = list[i];
-      if (!prev || !curr) continue;
-      const pairKey = `${prev.id}-${curr.id}`;
-      if (prev.lat == null || prev.lng == null || curr.lat == null || curr.lng == null) {
-        pairsSkippedMissingCoords++;
-        continue;
+  const planInput: PlanInput = { days: daysRes.results, entriesByDay, existingMap, fromDay, fromPair, now };
+  let plan = planPage(planInput, MAX_ROUTES_PER_REQUEST);
+  const { month, granted } = await reserveMapsQuota(db, 'ComputeRoutes', plan.jobs.length);
+  if (granted < plan.jobs.length) plan = planPage(planInput, granted);
+
+  const outcomes: RouteOutcome[] = [];
+  let rateLimited: AppError | undefined;
+  for (const job of plan.jobs) {
+    try {
+      const result = await computeRoute(apiKey, job.from, job.to, job.apiMode);
+      outcomes.push({ ok: true, min: Math.round(result.duration_seconds / 60), distM: result.distance_meters });
+    } catch (err) {
+      if (isUpstreamRateLimit(err)) {
+        rateLimited = err;
+        break;
       }
-
-      const existing = existingMap.get(pairKey);
-      // 一律不覆寫：使用者手填/覆寫鎖定（source='manual'）或標記「同一地點/免交通」（no_travel=1）。
-      // 兩個訊號都 load-bearing 非冗餘：no_travel 段 source 不設 'manual'（POST/PATCH 存 NULL），
-      // 且 import 可產生 no_travel=1 + 非 manual source → no_travel===1 是此類段唯一的 skip 訊號。
-      if (existing && (existing.source === 'manual' || existing.no_travel === 1)) {
-        pairsSkippedTransit++;
-        continue;
-      }
-      // 自動算的 transit 方式：monorail（本地 Yui 估、0 API）/ bus（同駕車走 DRIVE）。
-      // NOTE：此 submode→策略 dispatch 與 segments/_shared.ts resolveSegmentTravel 概念重複，
-      // 但刻意 inline —— batch 情境已握有 prev/curr in-memory 座標，避免 per-pair 走 _shared 的
-      // 座標 DB 查詢（會爆 CF 50 subrequest 預算）。新增自動 submode 時兩處都要改。
-      if (existing && existing.mode === 'transit') {
-        if (existing.submode === 'monorail') {
-          const yui = computeYuiTravel({ lat: prev.lat, lng: prev.lng }, { lat: curr.lat, lng: curr.lng });
-          if (yui.ok) {
-            transitUpdates.push({ id: existing.id, submode: 'monorail', min: yui.min, distM: yui.distanceM, source: 'haversine', now });
-            sourceBreakdown['haversine'] = (sourceBreakdown['haversine'] ?? 0) + 1;
-            modeBreakdown['transit'] = (modeBreakdown['transit'] ?? 0) + 1;
-            pairsComputed++;
-          } else {
-            // 景點移動後兩端離站太遠 / 同站 → 無法重算，保留舊值不覆寫。
-            pairsSkippedTransit++;
-          }
-          continue;
-        }
-        // 其餘 transit（bus/metro/train/hsr/自由文字/null）→ v2.55.72 起一律預設 Google DRIVE
-        // 估（同 _shared resolveSegmentTravel）。submode 原樣保留當 label。手填鎖定
-        // （source='manual'）已於上方 skip，不會到這。
-        try {
-          const result = await computeRoute(apiKey, { lat: prev.lat, lng: prev.lng }, { lat: curr.lat, lng: curr.lng }, 'DRIVE');
-          transitUpdates.push({
-            id: existing.id,
-            submode: existing.submode,
-            min: Math.round(result.duration_seconds / 60),
-            distM: result.distance_meters,
-            source: 'google',
-            now,
-          });
-          sourceBreakdown['google'] = (sourceBreakdown['google'] ?? 0) + 1;
-          modeBreakdown['transit'] = (modeBreakdown['transit'] ?? 0) + 1;
-          pairsComputed++;
-        } catch (err) {
-          sourceBreakdown['error'] = (sourceBreakdown['error'] ?? 0) + 1;
-          const detail = err instanceof AppError ? (err.detail ?? err.message) : (err instanceof Error ? err.message : String(err));
-          errorsDetail.push({ entryId: curr.id, message: detail.slice(0, 200) });
-          if (err instanceof AppError && err.code === 'MAPS_LOCKED') throw err;
-        }
-        continue;
-      }
-
-      // 1km gate（pure local Haversine — 0 API call）
-      const distHaversine = haversineMeters(
-        { lat: prev.lat, lng: prev.lng },
-        { lat: curr.lat, lng: curr.lng },
-      );
-      const chosenMode: 'walking' | 'driving' = distHaversine <= WALK_GATE_M ? 'walking' : 'driving';
-      const apiMode: 'WALK' | 'DRIVE' = chosenMode === 'walking' ? 'WALK' : 'DRIVE';
-
-      try {
-        const result = await computeRoute(
-          apiKey,
-          { lat: prev.lat, lng: prev.lng },
-          { lat: curr.lat, lng: curr.lng },
-          apiMode,
-        );
-
-        const minutes = Math.round(result.duration_seconds / 60);
-        const distM = result.distance_meters;
-
-        if (existing) {
-          segmentUpdates.push({ id: existing.id, mode: chosenMode, min: minutes, distM, now });
-        } else {
-          segmentInserts.push({ tripId, from: prev.id, to: curr.id, mode: chosenMode, min: minutes, distM, now });
-        }
-        // v2.29.0: trip_entries.travel_* DROPPED, no dual-write to legacy cols.
-
-        sourceBreakdown['google'] = (sourceBreakdown['google'] ?? 0) + 1;
-        modeBreakdown[chosenMode] = (modeBreakdown[chosenMode] ?? 0) + 1;
-        pairsComputed++;
-      } catch (err) {
-        sourceBreakdown['error'] = (sourceBreakdown['error'] ?? 0) + 1;
-        const detail = err instanceof AppError ? (err.detail ?? err.message) : (err instanceof Error ? err.message : String(err));
-        errorsDetail.push({ entryId: curr.id, message: detail.slice(0, 200) });
-        if (err instanceof AppError && err.code === 'MAPS_LOCKED') throw err;
-      }
+      const detail = err instanceof AppError ? (err.detail ?? err.message) : (err instanceof Error ? err.message : String(err));
+      outcomes.push({ ok: false, message: detail.slice(0, 200) });
     }
   }
+  if (rateLimited) plan = planPage(planInput, outcomes.length);
+  await refundMapsQuota(db, 'ComputeRoutes', month, granted - outcomes.filter((o) => o.ok).length);
+
+  const { nextFrom, daysProcessed, pairsSkippedTransit, pairsSkippedMissingCoords } = plan;
+  let pairsComputed = plan.monorailUpdates.length;
+  const sourceBreakdown: Record<string, number> = {};
+  const modeBreakdown: Record<string, number> = {};
+  const errorsDetail: Array<{ entryId: number; message: string }> = [];
+  const bump = (rec: Record<string, number>, key: string) => { rec[key] = (rec[key] ?? 0) + 1; };
+  plan.monorailUpdates.forEach(() => {
+    bump(sourceBreakdown, 'haversine');
+    bump(modeBreakdown, 'transit');
+  });
+
+  // 收集 batch statements 最後一次 db.batch 寫入（單一 subrequest）
+  const segmentInserts: Array<{ tripId: string; from: number; to: number; mode: string; min: number; distM: number; now: number }> = [];
+  const segmentUpdates: Array<{ id: number; mode: string; min: number; distM: number; now: number }> = [];
+  // v2.55.45: transit 自動方式的重算寫入（帶 submode + source，走獨立 UPDATE）。
+  // v2.55.72: submode 放寬為 string | null（bus/metro/train/hsr/自由文字/null 皆走 DRIVE 保留原 submode）。
+  const transitUpdates: TransitUpdate[] = [...plan.monorailUpdates];
+  // v2.29.0: trip_entries.travel_* DROPPED. trip_segments 為唯一 source.
+
+  plan.jobs.forEach((job, idx) => {
+    const outcome = outcomes[idx];
+    if (!outcome) return;
+    if (!outcome.ok) {
+      bump(sourceBreakdown, 'error');
+      errorsDetail.push({ entryId: job.entryId, message: outcome.message });
+      return;
+    }
+    const t = job.target;
+    if (t.kind === 'transit') {
+      transitUpdates.push({ id: t.id, submode: t.submode, min: outcome.min, distM: outcome.distM, source: 'google', now });
+      bump(modeBreakdown, 'transit');
+    } else if (t.existingId !== null) {
+      segmentUpdates.push({ id: t.existingId, mode: t.mode, min: outcome.min, distM: outcome.distM, now });
+      bump(modeBreakdown, t.mode);
+    } else {
+      segmentInserts.push({ tripId, from: t.fromEntryId, to: t.toEntryId, mode: t.mode, min: outcome.min, distM: outcome.distM, now });
+      bump(modeBreakdown, t.mode);
+    }
+    bump(sourceBreakdown, 'google');
+    pairsComputed++;
+  });
 
   const staleSegmentDeletes = existingRes.results
     .filter((s) => !allTripPairKeys.has(`${s.from_entry_id}-${s.to_entry_id}`))
@@ -333,7 +404,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     changedBy: auditActor(auth),
     diffJson: JSON.stringify({
       op: 'recompute-travel',
-      daysProcessed: daysRes.results.length,
+      daysProcessed,
       pairsComputed,
       pairsSkippedTransit,
       pairsSkippedMissingCoords,
@@ -343,10 +414,14 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     }),
   });
 
+  if (rateLimited) {
+    throw new AppError(rateLimited.code, rateLimited.detail, { ...rateLimited.extra, ...(nextFrom ? { nextFrom } : {}) }, rateLimited.message);
+  }
+
   return json({
     ok: true,
     tripId,
-    daysProcessed: daysRes.results.length,
+    daysProcessed,
     pairsComputed,
     pairsSkippedTransit,
     pairsSkippedMissingCoords,
@@ -354,5 +429,6 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     sourceBreakdown,
     modeBreakdown,
     errorsDetail,
+    ...(nextFrom ? { nextFrom } : {}),
   });
 };

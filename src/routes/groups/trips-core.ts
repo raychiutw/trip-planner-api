@@ -190,6 +190,7 @@ export function registerTripsCoreRoutes(app: OpenAPIHono<AppEnv>): void {
       401: E.unauthorized,
       403: { description: '沒有此行程的寫入權限', schema: ApiError },
       404: { description: 'from／to entry 不屬於此行程', schema: ApiError },
+      429: { description: '需要重算交通時間時，單一帳號超過頻率上限（SYS_RATE_LIMIT，帶 Retry-After 等待秒數）；手填分鐘與 noTravel 不計', schema: ApiError },
     } },
   });
   legacyRoute(app, {
@@ -201,6 +202,7 @@ export function registerTripsCoreRoutes(app: OpenAPIHono<AppEnv>): void {
       403: { description: '沒有此行程的寫入權限', schema: ApiError },
       404: { description: '找不到此 segment（或不屬於該行程）', schema: ApiError },
       409: { description: 'expectedVersion 與目前版本不符（STALE_ENTRY）', schema: ApiError },
+      429: { description: '需要重算交通時間時，單一帳號超過頻率上限（SYS_RATE_LIMIT，帶 Retry-After 等待秒數）；手填分鐘與 noTravel 不計', schema: ApiError },
     } },
   });
 }

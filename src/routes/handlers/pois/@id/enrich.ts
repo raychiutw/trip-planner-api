@@ -18,7 +18,8 @@
  * Auth: 同 PATCH /pois/:id — ops:poi 維運 scope OR trip owner（requirePoiWrite；Phase 3 移除全域 admin）。
  */
 
-import { requireAuth, requirePoiWrite } from '../../../../lib/permissions';
+import { hasOpsScope, requireAuth, requirePoiWrite } from '../../../../lib/permissions';
+import { consumeUserBucket, RATE_LIMITS } from '../../../../lib/rate-limit';
 import { logAudit, auditActor } from '../../../../lib/audit';
 import { AppError } from '../../../../errors';
 import { json, parseIntParam } from '../../../../lib/utils';
@@ -59,6 +60,11 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       'DATA_VALIDATION',
       'POI 缺 place_id（migration 0051 backfill 未跑完）— 請等 backfill 或先 PATCH place_id',
     );
+  }
+
+  if (!hasOpsScope(auth, 'ops:poi')) {
+    const limited = await consumeUserBucket(db, `poi-enrich:user:${auth.userId ?? auth.clientId}`, RATE_LIMITS.POI_ENRICH_PER_USER);
+    if (limited) return limited;
   }
 
   const details = await getPlaceDetails(apiKey, poi.place_id);

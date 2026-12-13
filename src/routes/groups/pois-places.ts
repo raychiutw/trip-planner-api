@@ -157,6 +157,7 @@ export function registerPoisPlacesRoutes(app: OpenAPIHono<AppEnv>): void {
         401: E401,
         403: err('沒有該行程的寫入權限，或 POI 不屬於該行程（PERM_DENIED）'),
         404: err('找不到此 POI（DATA_NOT_FOUND）'),
+        429: err('單一帳號重新檢查超過頻率上限（SYS_RATE_LIMIT，帶 Retry-After）；ops:poi 維運 token 不計'),
         502: E502,
         503: E503,
       },

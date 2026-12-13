@@ -22,6 +22,7 @@ import { AppError } from '../../errors';
 import type { AuthData } from '../../types';
 import { json, parseJsonBody, getPublicOrigin } from '../../lib/utils';
 import { sendEmail, EmailError } from '../../lib/email';
+import { consumeUserBucket, RATE_LIMITS } from '../../lib/rate-limit';
 import { tripInvitation } from '../../lib/email-templates';
 import { normalizeEmail } from '../../lib/email-utils';
 import {
@@ -172,6 +173,9 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     throw new AppError('DATA_VALIDATION', 'email 格式不正確');
   }
+
+  const limited = await consumeUserBucket(context.env.DB, `invitation:user:${auth.userId}`, RATE_LIMITS.INVITATION_PER_USER);
+  if (limited) return limited;
 
   // v2.33.59 round 13: Unicode-correct (NFKC + casefold)
   const lowerEmail = normalizeEmail(email);

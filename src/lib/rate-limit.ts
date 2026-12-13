@@ -300,6 +300,9 @@ export const RATE_LIMITS = {
   // #1597：重算交通每帳號 — 整趟重算最多 ~47 次付費 Google Routes（~$5/1000）。30/hr 容得下連續編輯
   // 行程的自動重算，worst case 每帳號每小時約 1400 次呼叫；超過鎖 10 分鐘。與舊入口同值。
   RECOMPUTE_TRAVEL_PER_USER: { maxAttempts: 30, windowMs: 60 * 60 * 1000, lockoutMs: 10 * 60 * 1000 },
+  SEGMENT_TRAVEL_PER_USER: { maxAttempts: 60, windowMs: 60 * 60 * 1000, lockoutMs: 10 * 60 * 1000 },
+  POI_ENRICH_PER_USER: { maxAttempts: 20, windowMs: 60 * 60 * 1000, lockoutMs: 60 * 60 * 1000 },
+  INVITATION_PER_USER: { maxAttempts: 20, windowMs: 60 * 60 * 1000, lockoutMs: 60 * 60 * 1000 },
 } as const;
 
 /**

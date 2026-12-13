@@ -19,6 +19,7 @@ import { AppError } from '../../../errors';
 import { requireAuth } from '../../../lib/permissions';
 import { json } from '../../../lib/utils';
 import { assertGoogleAvailable } from '../../../lib/maps-lock';
+import { consumeMapsQuota } from '../../../lib/maps-quota';
 import { bumpRateLimit } from '../../../lib/rate-limit';
 import { getPlaceDetails } from '../../../lib/maps/google-client';
 import type { Env } from '../../../env';
@@ -82,6 +83,7 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
     );
   }
 
+  await consumeMapsQuota(context.env.DB, 'GetPlace');
   const details = await getPlaceDetails(apiKey, placeId, sessionToken);
   if (!details) {
     throw new AppError('DATA_NOT_FOUND', 'Google 找不到此景點');

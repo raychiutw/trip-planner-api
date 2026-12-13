@@ -38,6 +38,7 @@ import { AppError } from '../../../../errors';
 import { json } from '../../../../lib/utils';
 import { consumeUserBucket, RATE_LIMITS } from '../../../../lib/rate-limit';
 import { assertGoogleAvailable } from '../../../../lib/maps-lock';
+import { consumeMapsQuota } from '../../../../lib/maps-quota';
 import { computeRoute } from '../../../../lib/maps/google-client';
 import { haversineMeters } from '../../../../lib/geo';
 import { computeYuiTravel } from '../../../../lib/yuiRail';
@@ -169,6 +170,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   }
 
   const now = Date.now();
+  const googleJobs: Array<() => Promise<void>> = [];
   for (const day of daysRes.results) {
     const list = entriesByDay.get(day.id) ?? [];
     for (let i = 1; i < list.length; i++) {
@@ -180,6 +182,8 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
         pairsSkippedMissingCoords++;
         continue;
       }
+      const from = { lat: prev.lat, lng: prev.lng };
+      const to = { lat: curr.lat, lng: curr.lng };
 
       const existing = existingMap.get(pairKey);
       // 一律不覆寫：使用者手填/覆寫鎖定（source='manual'）或標記「同一地點/免交通」（no_travel=1）。
@@ -210,25 +214,27 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
         // 其餘 transit（bus/metro/train/hsr/自由文字/null）→ v2.55.72 起一律預設 Google DRIVE
         // 估（同 _shared resolveSegmentTravel）。submode 原樣保留當 label。手填鎖定
         // （source='manual'）已於上方 skip，不會到這。
-        try {
-          const result = await computeRoute(apiKey, { lat: prev.lat, lng: prev.lng }, { lat: curr.lat, lng: curr.lng }, 'DRIVE');
-          transitUpdates.push({
-            id: existing.id,
-            submode: existing.submode,
-            min: Math.round(result.duration_seconds / 60),
-            distM: result.distance_meters,
-            source: 'google',
-            now,
-          });
-          sourceBreakdown['google'] = (sourceBreakdown['google'] ?? 0) + 1;
-          modeBreakdown['transit'] = (modeBreakdown['transit'] ?? 0) + 1;
-          pairsComputed++;
-        } catch (err) {
-          sourceBreakdown['error'] = (sourceBreakdown['error'] ?? 0) + 1;
-          const detail = err instanceof AppError ? (err.detail ?? err.message) : (err instanceof Error ? err.message : String(err));
-          errorsDetail.push({ entryId: curr.id, message: detail.slice(0, 200) });
-          if (err instanceof AppError && err.code === 'MAPS_LOCKED') throw err;
-        }
+        googleJobs.push(async () => {
+          try {
+            const result = await computeRoute(apiKey, from, to, 'DRIVE');
+            transitUpdates.push({
+              id: existing.id,
+              submode: existing.submode,
+              min: Math.round(result.duration_seconds / 60),
+              distM: result.distance_meters,
+              source: 'google',
+              now,
+            });
+            sourceBreakdown['google'] = (sourceBreakdown['google'] ?? 0) + 1;
+            modeBreakdown['transit'] = (modeBreakdown['transit'] ?? 0) + 1;
+            pairsComputed++;
+          } catch (err) {
+            sourceBreakdown['error'] = (sourceBreakdown['error'] ?? 0) + 1;
+            const detail = err instanceof AppError ? (err.detail ?? err.message) : (err instanceof Error ? err.message : String(err));
+            errorsDetail.push({ entryId: curr.id, message: detail.slice(0, 200) });
+            if (err instanceof AppError && err.code === 'MAPS_LOCKED') throw err;
+          }
+        });
         continue;
       }
 
@@ -240,35 +246,35 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       const chosenMode: 'walking' | 'driving' = distHaversine <= WALK_GATE_M ? 'walking' : 'driving';
       const apiMode: 'WALK' | 'DRIVE' = chosenMode === 'walking' ? 'WALK' : 'DRIVE';
 
-      try {
-        const result = await computeRoute(
-          apiKey,
-          { lat: prev.lat, lng: prev.lng },
-          { lat: curr.lat, lng: curr.lng },
-          apiMode,
-        );
+      googleJobs.push(async () => {
+        try {
+          const result = await computeRoute(apiKey, from, to, apiMode);
 
-        const minutes = Math.round(result.duration_seconds / 60);
-        const distM = result.distance_meters;
+          const minutes = Math.round(result.duration_seconds / 60);
+          const distM = result.distance_meters;
 
-        if (existing) {
-          segmentUpdates.push({ id: existing.id, mode: chosenMode, min: minutes, distM, now });
-        } else {
-          segmentInserts.push({ tripId, from: prev.id, to: curr.id, mode: chosenMode, min: minutes, distM, now });
+          if (existing) {
+            segmentUpdates.push({ id: existing.id, mode: chosenMode, min: minutes, distM, now });
+          } else {
+            segmentInserts.push({ tripId, from: prev.id, to: curr.id, mode: chosenMode, min: minutes, distM, now });
+          }
+          // v2.29.0: trip_entries.travel_* DROPPED, no dual-write to legacy cols.
+
+          sourceBreakdown['google'] = (sourceBreakdown['google'] ?? 0) + 1;
+          modeBreakdown[chosenMode] = (modeBreakdown[chosenMode] ?? 0) + 1;
+          pairsComputed++;
+        } catch (err) {
+          sourceBreakdown['error'] = (sourceBreakdown['error'] ?? 0) + 1;
+          const detail = err instanceof AppError ? (err.detail ?? err.message) : (err instanceof Error ? err.message : String(err));
+          errorsDetail.push({ entryId: curr.id, message: detail.slice(0, 200) });
+          if (err instanceof AppError && err.code === 'MAPS_LOCKED') throw err;
         }
-        // v2.29.0: trip_entries.travel_* DROPPED, no dual-write to legacy cols.
-
-        sourceBreakdown['google'] = (sourceBreakdown['google'] ?? 0) + 1;
-        modeBreakdown[chosenMode] = (modeBreakdown[chosenMode] ?? 0) + 1;
-        pairsComputed++;
-      } catch (err) {
-        sourceBreakdown['error'] = (sourceBreakdown['error'] ?? 0) + 1;
-        const detail = err instanceof AppError ? (err.detail ?? err.message) : (err instanceof Error ? err.message : String(err));
-        errorsDetail.push({ entryId: curr.id, message: detail.slice(0, 200) });
-        if (err instanceof AppError && err.code === 'MAPS_LOCKED') throw err;
-      }
+      });
     }
   }
+
+  await consumeMapsQuota(db, 'ComputeRoutes', googleJobs.length);
+  for (const job of googleJobs) await job();
 
   const staleSegmentDeletes = existingRes.results
     .filter((s) => !allTripPairKeys.has(`${s.from_entry_id}-${s.to_entry_id}`))

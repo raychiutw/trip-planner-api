@@ -19,10 +19,11 @@
  * - app_settings 表不存在或 row 不存在 → fail-open（不鎖）；migration 0051 未 apply 時
  *   舊 code path 走 OSM 不會碰到此 helper
  *
- * ## Hysteresis (autoplan C4 — kept per user direction)
+ * ## 手動開關
  *
- * 90% MTD lock / 50% MTD unlock — 由 daily-check `scripts/google-quota-monitor.ts`
- * 執行兩 transition；本 helper 只負責 enforce 當前 state。
+ * 只由 /api/admin/maps-lock、/api/admin/maps-unlock 手動切換，沒有自動鎖定或解鎖。
+ * 自動停用由每月總額度負責（src/lib/maps-quota.ts：各計費方法用到免費額度就回
+ * MAPS_QUOTA_EXHAUSTED，下個計費月份自動恢復）。
  */
 import { AppError } from '../errors';
 

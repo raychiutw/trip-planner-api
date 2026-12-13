@@ -17,6 +17,7 @@
 
 import { AppError, buildRateLimitResponse } from '../../errors';
 import { assertGoogleAvailable } from '../../lib/maps-lock';
+import { consumeMapsQuota } from '../../lib/maps-quota';
 import { bumpRateLimit, clientIp, RATE_LIMITS } from '../../lib/rate-limit';
 import { computeRoute } from '../../lib/maps/google-client';
 import type { Env } from '../../env';
@@ -91,6 +92,7 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
 
   await assertGoogleAvailable(context.env.DB);
 
+  await consumeMapsQuota(context.env.DB, 'ComputeRoutes');
   const result = await computeRoute(apiKey, { lat: from.lat, lng: from.lng }, { lat: to.lat, lng: to.lng }, 'DRIVE');
 
   const polyline = decodePolyline(result.polyline);

@@ -113,8 +113,6 @@ export interface PlacesSearchTextResult {
   country?: string;
   /** Country localized name, e.g. "日本" */
   country_name?: string;
-  /** Google rating 1-5, optional */
-  rating?: number;
   business_status?: GoogleBusinessStatus;
 }
 
@@ -138,7 +136,6 @@ interface PlacesSearchTextResponse {
       longText?: string;
       types?: string[];
     }>;
-    rating?: number;
     businessStatus?: string;
   }>;
 }
@@ -155,7 +152,6 @@ const SEARCH_TEXT_FIELD_MASK = [
   'places.location',
   'places.primaryType',
   'places.addressComponents',
-  'places.rating',
   'places.businessStatus',
 ].join(',');
 
@@ -232,7 +228,6 @@ export async function searchPlacesPage(
         category: p.primaryType || '',
         country: country?.shortText?.toUpperCase(),
         country_name: country?.longText,
-        rating: p.rating,
         business_status: p.businessStatus as GoogleBusinessStatus | undefined,
       };
     });

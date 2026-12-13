@@ -36,7 +36,7 @@ const ROUTES: Array<{ method: string; path: string; auth: 'required' | 'none'; b
   { method: 'post', path: '/api/poi-favorites', auth: 'required', body: true },
   { method: 'delete', path: '/api/poi-favorites/{id}', auth: 'required', body: false },
   { method: 'post', path: '/api/poi-favorites/{id}/add-to-trip', auth: 'required', body: true },
-  { method: 'get', path: '/api/poi-search', auth: 'none', body: false },
+  { method: 'get', path: '/api/poi-search', auth: 'required', body: false },
   { method: 'patch', path: '/api/pois/{id}', auth: 'required', body: true },
   { method: 'delete', path: '/api/pois/{id}', auth: 'required', body: false },
   { method: 'post', path: '/api/pois/{id}/enrich', auth: 'required', body: false },
@@ -267,9 +267,8 @@ describe('poi-favorites', () => {
   });
 });
 
-describe('poi-search（公開）', () => {
-  const IP = '198.51.100.81';
-  const search = (qs: string, ip = IP, client: Api = api) => client.get(`${SEARCH}?${qs}`, { headers: { 'CF-Connecting-IP': ip } }).then((r) => hit(key('get', SEARCH), r));
+describe('poi-search', () => {
+  const search = (qs: string, as: string | null = owner, client: Api = api) => client.get(`${SEARCH}?${qs}`, as ? { as } : {}).then((r) => hit(key('get', SEARCH), r));
   const place = { id: 'ChIJ_pp_s', displayName: { text: 'PP 東京鐵塔' }, formattedAddress: '東京', location: { latitude: 35.6, longitude: 139.7 }, primaryType: 'tourist_attraction', rating: 4.4, businessStatus: 'OPERATIONAL', addressComponents: [{ shortText: 'JP', longText: '日本', types: ['country'] }] };
   it('200：未命中快取（含 nextPageToken）→ 再查一次命中快取', async () => {
     google.respond(() => jsonOk({ places: [place], nextPageToken: 'tok' }));
@@ -283,14 +282,16 @@ describe('poi-search（公開）', () => {
     const cb = await cached.json() as { nextPageToken: unknown };
     expectContract(S.Pois_SearchResponse, cb); expect(cb.nextPageToken).toBeNull();
   });
-  it('400／429／502／503', async () => {
+  it('400／401／429／502／503', async () => {
     await apiErr(await search('q=x'), 'DATA_VALIDATION');
-    await lockBucket(`poi-search:ip:${IP}2`);
-    const limited = await search('q=pp-limited', `${IP}2`);
+    const anon = await search('q=pp-anon', null);
+    expect(anon.status).toBe(401); await apiErr(anon, 'AUTH_REQUIRED');
+    await lockBucket(`poi-search:user-${userIdFor(stranger)}`);
+    const limited = await search('q=pp-limited', stranger);
     expect(limited.status).toBe(429); await apiErr(limited, 'RATE_LIMITED');
-    const noKey = await search('q=pp-nokey', `${IP}3`, noKeyApi()); expect(noKey.status).toBe(502); await apiErr(noKey, 'MAPS_UPSTREAM_FAILED');
+    const noKey = await search('q=pp-nokey', other, noKeyApi()); expect(noKey.status).toBe(502); await apiErr(noKey, 'MAPS_UPSTREAM_FAILED');
     await lockMaps();
-    try { const locked = await search('q=pp-locked', `${IP}4`); expect(locked.status).toBe(503); await apiErr(locked, 'MAPS_LOCKED'); } finally { await unlockMaps(); }
+    try { const locked = await search('q=pp-locked', other); expect(locked.status).toBe(503); await apiErr(locked, 'MAPS_LOCKED'); } finally { await unlockMaps(); }
   });
 });
 

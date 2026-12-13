@@ -18,7 +18,7 @@ import { onRequestGet as publicConfigGet } from '../handlers/public-config';
 
 /**
  * 這一組的路由登記。
- * 公開端點（對照舊 _middleware.ts）：GET /api/public-config、GET /api/route、GET /api/poi-search、POST /api/maps/load 完全公開（'none'）；
+ * 公開端點（對照舊 _middleware.ts）：GET /api/public-config、GET /api/route、POST /api/maps/load 完全公開（'none'）；
  * 其餘一律 'required'。
  */
 const err = (description: string) => ({ description, schema: ApiError });
@@ -111,13 +111,14 @@ export function registerPoisPlacesRoutes(app: OpenAPIHono<AppEnv>): void {
     },
   });
   legacyRoute(app, {
-    method: 'get', path: '/api/poi-search', auth: 'none', handler: poiSearchGet, summary: 'POI 搜尋（公開）',
+    method: 'get', path: '/api/poi-search', auth: 'required', handler: poiSearchGet, summary: 'POI 搜尋',
     docs: {
       query: S.Pois_SearchQuery,
       responses: {
         200: { description: '搜尋結果；回應標頭 X-Cache 為 HIT／MISS', schema: S.Pois_SearchResponse },
         400: err('q 太短或太長（DATA_VALIDATION）'),
-        429: err('per-IP 搜尋過於頻繁（RATE_LIMITED）；帶 Retry-After'),
+        401: E401,
+        429: err('每位使用者每日 200 次上限（RATE_LIMITED）；帶 Retry-After'),
         502: E502,
         503: E503,
       },

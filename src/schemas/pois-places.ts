@@ -150,7 +150,7 @@ export const Pois_SearchResult = z.object({
   category: z.string().openapi({ description: 'Google primaryType，例如 restaurant' }),
   country: z.string().optional(),
   country_name: z.string().optional(),
-  rating: z.number().optional(),
+  rating: z.null(),
   business_status: z.string().optional(),
 }).openapi('Pois_SearchResult');
 

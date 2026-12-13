@@ -277,7 +277,7 @@ export const RATE_LIMITS = {
   // Google Routes API ~$5/1000 — 嚴一點。
   ROUTE_PER_IP: { maxAttempts: 100, windowMs: 24 * 60 * 60 * 1000, lockoutMs: 60 * 60 * 1000 },
   // Google Places Text Search ~$32/1000 — 最嚴。auth'd user 不會打中（autocomplete 已有 1000/24h）。
-  POI_SEARCH_PER_IP: { maxAttempts: 200, windowMs: 24 * 60 * 60 * 1000, lockoutMs: 60 * 60 * 1000 },
+  POI_SEARCH_PER_USER: { maxAttempts: 200, windowMs: 24 * 60 * 60 * 1000, lockoutMs: 60 * 60 * 1000 },
   MAPS_LOAD_PER_IP: { maxAttempts: 300, windowMs: 24 * 60 * 60 * 1000, lockoutMs: 60 * 60 * 1000 },
   // v2.39.0: public share view GET /api/share/:token — anonymous, paid-quota +
   // write-amplification (view_count) DoS guard. 200/24h/IP：正常 recipient 完全

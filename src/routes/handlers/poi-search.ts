@@ -14,13 +14,17 @@
 import { AppError, buildRateLimitResponse } from '../../errors';
 import { assertGoogleAvailable } from '../../lib/maps-lock';
 import { consumeMapsQuota } from '../../lib/maps-quota';
-import { bumpRateLimit, clientIp, RATE_LIMITS } from '../../lib/rate-limit';
+import { requireAuth } from '../../lib/permissions';
+import { bumpRateLimit, RATE_LIMITS } from '../../lib/rate-limit';
 import { searchPlacesPage, type PlacesSearchTextResult } from '../../lib/maps/google-client';
 import { getCachedSearch, setCachedSearch } from '../../lib/maps/cache';
 import { regionToLocationBias } from '../../lib/maps/region';
 import type { Env } from '../../env';
 
-export type PoiSearchResult = PlacesSearchTextResult;
+export type PoiSearchResult = PlacesSearchTextResult & { rating: null };
+
+const withoutRating = (results: PlacesSearchTextResult[]): PoiSearchResult[] =>
+  results.map((r) => ({ ...r, rating: null }));
 
 function jsonResponse(data: unknown, status = 200, extraHeaders: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(data), {
@@ -30,6 +34,7 @@ function jsonResponse(data: unknown, status = 200, extraHeaders: Record<string, 
 }
 
 export const onRequestGet: PagesFunction<Env> = async (context) => {
+  const auth = requireAuth(context);
   const url = new URL(context.request.url);
   const q = url.searchParams.get('q')?.trim();
   const regionRaw = url.searchParams.get('region')?.trim() || undefined;
@@ -51,13 +56,10 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
   }
   const limit = Math.min(Math.max(parseInt(limitParam ?? '10', 10) || 10, 1), 20);
 
-  // v2.33.42 security audit: per-IP rate limit — public anonymous proxy 直接打
-  // Google Places Text Search ($32/1000)，cache miss 唯一鎖。auth'd users 走
-  // autocomplete 已有 1000/24h；本 endpoint 給 search box 用，200/24h/IP 夠。
-  const ip = clientIp(context.request);
-  const rl = await bumpRateLimit(context.env.DB, `poi-search:ip:${ip}`, RATE_LIMITS.POI_SEARCH_PER_IP);
+  const caller = auth.userId ? `user-${auth.userId}` : `client-${auth.clientId ?? 'unknown'}`;
+  const rl = await bumpRateLimit(context.env.DB, `poi-search:${caller}`, RATE_LIMITS.POI_SEARCH_PER_USER);
   if (!rl.ok) {
-    return buildRateLimitResponse(rl.retryAfter ?? 60, { error: { code: 'RATE_LIMITED', message: '搜尋過於頻繁，請稍後再試' } });
+    return buildRateLimitResponse(rl.retryAfter ?? 60, { error: { code: 'RATE_LIMITED', message: '今日搜尋次數已達上限，請明日再試' } });
   }
 
   const apiKey = context.env.GOOGLE_MAPS_API_KEY;
@@ -76,7 +78,7 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
     if (cached) {
       return jsonResponse(
         // 命中快取時沒有 token 可給 —— 快取只存第一頁，續頁得靠 cache miss 那條路。
-        { results: cached.slice(0, limit), nextPageToken: null },
+        { results: withoutRating(cached.slice(0, limit)), nextPageToken: null },
         200,
         { 'Cache-Control': 'private, max-age=300', 'X-Cache': 'HIT' },
       );
@@ -92,7 +94,7 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
   }
 
   return jsonResponse(
-    { results: page.results, nextPageToken: page.nextPageToken },
+    { results: withoutRating(page.results), nextPageToken: page.nextPageToken },
     200,
     { 'Cache-Control': 'private, max-age=300', 'X-Cache': 'MISS' },
   );

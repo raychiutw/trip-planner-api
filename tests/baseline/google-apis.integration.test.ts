@@ -12,7 +12,7 @@
  */
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import { createTestDb, disposeMiniflare } from './setup';
-import { mockEnv } from './helpers';
+import { mockEnv, userIdFor } from './helpers';
 import { createApi, type Api } from './http';
 import { stubGoogle, jsonOk } from './google-stub';
 import { invalidateLockCache } from '../../src/lib/maps-lock';
@@ -24,6 +24,7 @@ let api: Api;
 const google = stubGoogle();
 
 const SEARCH_IP = '203.0.113.101';
+const SEARCH_USER = 's10-search@example.test';
 const ROUTE_IP = '203.0.113.102';
 const API_KEY = 'test-api-key';
 
@@ -36,7 +37,7 @@ beforeAll(async () => {
 afterAll(async () => {
   google.restore();
   await db.prepare("DELETE FROM pois_search_cache WHERE query_text LIKE 's10-%'").run();
-  await db.prepare("DELETE FROM rate_limit_buckets WHERE bucket_key LIKE 'poi-search:ip:203.0.113.%' OR bucket_key LIKE 'route:ip:203.0.113.%'").run();
+  await db.prepare("DELETE FROM rate_limit_buckets WHERE bucket_key LIKE 'poi-search:user-%' OR bucket_key LIKE 'route:ip:203.0.113.%'").run();
   await db.prepare("DELETE FROM app_settings WHERE key IN ('google_maps_locked', 'google_maps_locked_reason')").run();
   invalidateLockCache();
   await disposeMiniflare();
@@ -47,7 +48,7 @@ beforeEach(() => {
 });
 
 function callPoiSearch(searchParams: string, ip = SEARCH_IP) {
-  return api.get(`/api/poi-search?${searchParams}`, { headers: { 'CF-Connecting-IP': ip } });
+  return api.get(`/api/poi-search?${searchParams}`, { as: SEARCH_USER, headers: { 'CF-Connecting-IP': ip } });
 }
 
 function callRoute(searchParams: string, ip = ROUTE_IP) {
@@ -235,7 +236,7 @@ describe('GET /api/poi-search — validation + rate limit + Google 請求', () =
 
   it('GOOGLE_MAPS_API_KEY 缺失 → 502，且不打 Google', async () => {
     const noKey = createApi({ env: mockEnv(db, { GOOGLE_MAPS_API_KEY: '' }) });
-    const res = await noKey.get('/api/poi-search?q=s10-no-key', { headers: { 'CF-Connecting-IP': SEARCH_IP } });
+    const res = await noKey.get('/api/poi-search?q=s10-no-key', { as: SEARCH_USER, headers: { 'CF-Connecting-IP': SEARCH_IP } });
     expect(res.status).toBe(502);
     expect(google.calls).toHaveLength(0);
   });
@@ -256,13 +257,13 @@ describe('GET /api/poi-search — validation + rate limit + Google 請求', () =
     }
   });
 
-  it('同一 IP 超過上限 → 429 RATE_LIMITED + Retry-After，且不打 Google', async () => {
-    const ip = '203.0.113.103';
+  it('同一使用者超過每日上限 → 429 RATE_LIMITED + Retry-After，且不打 Google', async () => {
+    const limitedUser = 's10-limited@example.test';
     await db.prepare(
       `INSERT INTO rate_limit_buckets (bucket_key, count, window_start, locked_until) VALUES (?, ?, ?, ?)
        ON CONFLICT(bucket_key) DO UPDATE SET count = excluded.count, locked_until = excluded.locked_until`,
-    ).bind(`poi-search:ip:${ip}`, 1001, Date.now(), Date.now() + 3600_000).run();
-    const res = await callPoiSearch('q=s10-rate', ip);
+    ).bind(`poi-search:user-${userIdFor(limitedUser)}`, 1001, Date.now(), Date.now() + 3600_000).run();
+    const res = await api.get('/api/poi-search?q=s10-rate', { as: limitedUser });
     expect(res.status).toBe(429);
     expect(res.headers.get('Retry-After')).toBeTruthy();
     expect(google.calls).toHaveLength(0);

@@ -346,10 +346,10 @@ export const TOOLS = [
   }),
   defineTool({
     name: 'recomputeTravel', title: '重算交通', scope: 'trips:write',
-    description: '調整行程項目後，重算指定那一天（或 all）的移動時間與距離。需要 trips:write。',
-    input: z.object({ tripId, day: z.union([dayNum, z.literal('all')]) }),
+    description: '調整行程項目後，重算指定那一天（或 all）的移動時間與距離。每次最多算 30 段；回應有 nextFrom 代表還沒算完，用同樣的 day 加上 from=nextFrom 再呼叫，直到回應沒有 nextFrom。需要 trips:write。',
+    input: z.object({ tripId, day: z.union([dayNum, z.literal('all')]), from: z.string().regex(/^\d+-\d+$/).optional() }),
     handler: h(recomputePost),
-    call: (a) => ({ method: 'POST', path: `/api/trips/${seg(a.tripId)}/recompute-travel`, params: { id: a.tripId }, query: { day: a.day } }),
+    call: (a) => ({ method: 'POST', path: `/api/trips/${seg(a.tripId)}/recompute-travel`, params: { id: a.tripId }, query: { day: a.day, from: a.from } }),
   }),
   defineTool({
     name: 'patchPoi', title: '更新 POI', scope: 'trips:write',

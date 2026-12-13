@@ -45,6 +45,7 @@ import { computeYuiTravel } from '../../../../lib/yuiRail';
 import type { Env } from '../../../../env';
 
 const WALK_GATE_M = 1000;
+const MAX_ROUTES_PER_REQUEST = 30;
 
 interface EntryWithCoords {
   id: number;
@@ -98,6 +99,17 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       throw new AppError('DATA_VALIDATION', 'day 必須為正整數或 all');
     }
     dayNumFilter = n;
+  }
+  const fromParam = url.searchParams.get('from');
+  let fromDay = 1;
+  let fromPair = 1;
+  if (fromParam !== null) {
+    const m = /^(\d+)-(\d+)$/.exec(fromParam);
+    if (!m || Number(m[1]) < 1 || Number(m[2]) < 1) {
+      throw new AppError('DATA_VALIDATION', 'from 必須是上一次回應的 nextFrom');
+    }
+    fromDay = Number(m[1]);
+    fromPair = Number(m[2]);
   }
 
   const daysSql = dayNumFilter !== null
@@ -171,9 +183,13 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
 
   const now = Date.now();
   const googleJobs: Array<() => Promise<void>> = [];
-  for (const day of daysRes.results) {
+  let nextFrom: string | undefined;
+  let daysProcessed = 0;
+  scan: for (const day of daysRes.results) {
+    if (day.day_num < fromDay) continue;
+    daysProcessed++;
     const list = entriesByDay.get(day.id) ?? [];
-    for (let i = 1; i < list.length; i++) {
+    for (let i = day.day_num === fromDay ? fromPair : 1; i < list.length; i++) {
       const prev = list[i - 1];
       const curr = list[i];
       if (!prev || !curr) continue;
@@ -214,6 +230,10 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
         // 其餘 transit（bus/metro/train/hsr/自由文字/null）→ v2.55.72 起一律預設 Google DRIVE
         // 估（同 _shared resolveSegmentTravel）。submode 原樣保留當 label。手填鎖定
         // （source='manual'）已於上方 skip，不會到這。
+        if (googleJobs.length >= MAX_ROUTES_PER_REQUEST) {
+          nextFrom = `${day.day_num}-${i}`;
+          break scan;
+        }
         googleJobs.push(async () => {
           try {
             const result = await computeRoute(apiKey, from, to, 'DRIVE');
@@ -246,6 +266,10 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       const chosenMode: 'walking' | 'driving' = distHaversine <= WALK_GATE_M ? 'walking' : 'driving';
       const apiMode: 'WALK' | 'DRIVE' = chosenMode === 'walking' ? 'WALK' : 'DRIVE';
 
+      if (googleJobs.length >= MAX_ROUTES_PER_REQUEST) {
+        nextFrom = `${day.day_num}-${i}`;
+        break scan;
+      }
       googleJobs.push(async () => {
         try {
           const result = await computeRoute(apiKey, from, to, apiMode);
@@ -339,7 +363,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     changedBy: auditActor(auth),
     diffJson: JSON.stringify({
       op: 'recompute-travel',
-      daysProcessed: daysRes.results.length,
+      daysProcessed,
       pairsComputed,
       pairsSkippedTransit,
       pairsSkippedMissingCoords,
@@ -352,7 +376,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   return json({
     ok: true,
     tripId,
-    daysProcessed: daysRes.results.length,
+    daysProcessed,
     pairsComputed,
     pairsSkippedTransit,
     pairsSkippedMissingCoords,
@@ -360,5 +384,6 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     sourceBreakdown,
     modeBreakdown,
     errorsDetail,
+    ...(nextFrom ? { nextFrom } : {}),
   });
 };

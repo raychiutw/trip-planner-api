@@ -115,6 +115,13 @@ describe('GET /api/places/resolve', () => {
     expect(await errCode(res)).toBe('DATA_NOT_FOUND');
   });
 
+  it('Google 回 429 → 503 MAPS_QUOTA_EXHAUSTED', async () => {
+    google.respond(() => jsonOk({ error: { code: 429, status: 'RESOURCE_EXHAUSTED' } }, 429));
+    const res = await get('?placeId=ChIJ_quota');
+    expect(res.status).toBe(503);
+    expect(await errCode(res)).toBe('MAPS_QUOTA_EXHAUSTED');
+  });
+
   it('API key missing → MAPS_UPSTREAM_FAILED', async () => {
     const noKey = createApi({ env: mockEnv(db, { GOOGLE_MAPS_API_KEY: '' }) });
     const res = await get('?placeId=ChIJ_a', noKey);

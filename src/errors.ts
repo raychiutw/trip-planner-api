@@ -75,8 +75,8 @@ export class AppError extends Error {
   /** 額外欄位（與 code／message／detail 並列在 error 物件內），讓 client 依欄位分流；由程式明確組成，5xx 也輸出。 */
   readonly extra?: Record<string, unknown>;
 
-  constructor(code: ErrorCodeType, detail?: string, extra?: Record<string, unknown>) {
-    super(ERROR_MESSAGES[code] || code);
+  constructor(code: ErrorCodeType, detail?: string, extra?: Record<string, unknown>, message?: string) {
+    super(message ?? (ERROR_MESSAGES[code] || code));
     this.code = code;
     this.status = STATUS_MAP[code] ?? 500;
     this.detail = detail;

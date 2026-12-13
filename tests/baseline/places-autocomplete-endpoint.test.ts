@@ -152,6 +152,20 @@ describe('POST /api/places/autocomplete', () => {
     expect(await errCode(res)).toBe('DATA_VALIDATION');
   });
 
+  it('Google 回 429 → 503 MAPS_QUOTA_EXHAUSTED', async () => {
+    google.respond(() => jsonOk({ error: { code: 429, status: 'RESOURCE_EXHAUSTED' } }, 429));
+    const res = await post({ q: 'tokyo', sessionToken: 'sess' });
+    expect(res.status).toBe(503);
+    expect(await errCode(res)).toBe('MAPS_QUOTA_EXHAUSTED');
+  });
+
+  it('Google 回 500 → 維持 502 MAPS_UPSTREAM_FAILED', async () => {
+    google.respond(() => jsonOk({ error: { code: 500, status: 'INTERNAL' } }, 500));
+    const res = await post({ q: 'tokyo', sessionToken: 'sess' });
+    expect(res.status).toBe(502);
+    expect(await errCode(res)).toBe('MAPS_UPSTREAM_FAILED');
+  });
+
   it('rejects when GOOGLE_MAPS_API_KEY missing → MAPS_UPSTREAM_FAILED', async () => {
     const noKey = createApi({ env: mockEnv(db, { GOOGLE_MAPS_API_KEY: '' }) });
     const res = await post({ q: 'tokyo', sessionToken: 'sess' }, noKey);

@@ -34,7 +34,11 @@ export const onRequestDelete: PagesFunction<Env> = async (context) => {
   const consentKey = `${session.uid}:${clientId}`;
   const consentAdapter = new D1Adapter(context.env.DB, 'Consent');
   const existing = await consentAdapter.find(consentKey);
-  if (!existing) {
+  const firstParty = await context.env.DB
+    .prepare('SELECT 1 FROM client_apps WHERE client_id = ? AND first_party = 1')
+    .bind(clientId)
+    .first();
+  if (!existing || firstParty) {
     return rawJson({ error: { code: 'CONSENT_NOT_FOUND', message: '此 app 未授權給你的帳號' } }, 404);
   }
 

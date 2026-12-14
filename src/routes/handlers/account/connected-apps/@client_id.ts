@@ -22,6 +22,14 @@ import { AppError } from '../../../../errors';
 import { rawJson } from '../../../../lib/utils';
 import type { Env } from '../../../../env';
 
+async function isFirstPartyClient(db: D1Database, clientId: string): Promise<boolean> {
+  const row = await db
+    .prepare('SELECT 1 FROM client_apps WHERE client_id = ? AND first_party = 1')
+    .bind(clientId)
+    .first();
+  return row !== null;
+}
+
 export const onRequestDelete: PagesFunction<Env> = async (context) => {
   const session = await requireAccountUser(context);
   const clientId = (context.params as { client_id?: string }).client_id;
@@ -34,11 +42,7 @@ export const onRequestDelete: PagesFunction<Env> = async (context) => {
   const consentKey = `${session.uid}:${clientId}`;
   const consentAdapter = new D1Adapter(context.env.DB, 'Consent');
   const existing = await consentAdapter.find(consentKey);
-  const firstParty = await context.env.DB
-    .prepare('SELECT 1 FROM client_apps WHERE client_id = ? AND first_party = 1')
-    .bind(clientId)
-    .first();
-  if (!existing || firstParty) {
+  if (!existing || await isFirstPartyClient(context.env.DB, clientId)) {
     return rawJson({ error: { code: 'CONSENT_NOT_FOUND', message: '此 app 未授權給你的帳號' } }, 404);
   }
 

@@ -69,14 +69,14 @@ export function registerAccountRoutes(app: OpenAPIHono<AppEnv>): void {
   });
   legacyRoute(app, {
     method: 'get', path: '/api/account/connected-apps', auth: 'required', handler: accountConnectedAppsGet, summary: '已連線的應用程式',
-    docs: { responses: { 200: { description: '使用者授權過、且目前為 active 的應用程式（snake_case）；已停用（suspended）或待審核的 client 不列出，其既有授權仍可用 DELETE 撤銷', schema: S.Account_ConnectedAppsList }, 401: E401, 403: E403_ACCOUNT } },
+    docs: { responses: { 200: { description: '使用者授權過、且目前為 active 的應用程式（snake_case）；已停用（suspended）或待審核的 client 不列出，其既有授權仍可用 DELETE 撤銷；Tripline 自家 client（first_party）一律不列出', schema: S.Account_ConnectedAppsList }, 401: E401, 403: E403_ACCOUNT } },
   });
   legacyRoute(app, {
     method: 'delete', path: '/api/account/connected-apps/:client_id', auth: 'required', handler: accountConnectedAppsClientIdDelete, summary: '撤銷應用程式授權',
     docs: { responses: {
       200: { description: '授權與該 client 的 access／refresh token 已一併刪除', schema: S.Account_ConnectedAppRevoked },
       401: E401, 403: E403_ACCOUNT,
-      404: err('使用者沒有授權過此 client（code: CONSENT_NOT_FOUND）'),
+      404: err('使用者沒有授權過此 client，或此 client 是 Tripline 自家 client（first_party）（code: CONSENT_NOT_FOUND）'),
     } },
   });
   legacyRoute(app, {

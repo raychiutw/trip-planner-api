@@ -25,7 +25,7 @@ CI 有 `npm audit --audit-level=high` 與 PR 的 dependency review、CodeQL 靜�
 
 - Secret scanning 與 push protection：啟用（public repo）。
 - Dependabot alerts 與 security updates：啟用。
-- `main` 的 branch protection：需 PR、1 位 approving review（含 CODEOWNERS）、必過檢查
+- `master` 的 branch protection：需 PR、1 位 approving review（含 CODEOWNERS）、必過檢查
   `ci`、`analyze`、`dependency-review`、不可 force push／刪除。
   `enforce_admins` 為 false：單人維護時擁有者可在緊急時繞過，但繞過本身會留在稽核紀錄。
 

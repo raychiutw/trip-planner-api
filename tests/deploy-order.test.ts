@@ -38,8 +38,8 @@ describe('deploy.yml 的順序', () => {
     expect(deploy).toMatch(/if:\s*\$\{\{\s*vars\.DEPLOY_ENABLED == 'true'\s*\}\}/);
   });
 
-  it('只有 main 的 push 與手動觸發會部署（PR 不會）', () => {
-    expect(deploy).toMatch(/branches:\s*\[main\]/);
+  it('只有 master 的 push 與手動觸發會部署（PR 不會）', () => {
+    expect(deploy).toMatch(/branches:\s*\[master\]/);
     expect(deploy).toMatch(/workflow_dispatch:/);
     expect(deploy).not.toMatch(/pull_request/);
   });
@@ -56,9 +56,9 @@ describe('deploy.yml 的順序', () => {
 });
 
 describe('migrations.yml（每個 PR 都跑閘門）', () => {
-  it('PR 與 main 的 push 都會跑 migration 閘門', () => {
+  it('PR 與 master 的 push 都會跑 migration 閘門', () => {
     expect(gateWorkflow).toMatch(/pull_request:/);
-    expect(gateWorkflow).toMatch(/branches:\s*\[main\]/);
+    expect(gateWorkflow).toMatch(/branches:\s*\[master\]/);
     expect(gateWorkflow).toMatch(/node scripts\/migration-gate\.ts/);
   });
 });

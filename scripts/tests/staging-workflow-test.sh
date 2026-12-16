@@ -14,11 +14,12 @@ expect_ok "目前的 stage workflow 通過" check "$wf"
 expect_fail "舊的 deploy.yml 已移除" test -e .github/workflows/deploy.yml
 
 # sed 型 mutation:改完必須真的有差異,而且守門要轉紅。
+. scripts/tests/mutation-helper.sh
 mutate() {
-  name="$1"; script="$2"; sed "$script" "$wf" > "$work/m.yml"
-  if cmp -s "$wf" "$work/m.yml"; then bad "mutation 沒有改到任何東西:$name"; return; fi
+  name="$1"; script="$2"
+  sed_mutation "mutation:$name" "$script" "$wf" "$work/m.yml" || return 0
   # mutation 本身必須是合法 YAML,否則守門是因為「讀不懂」而紅,不是因為抓到那個違反
-  ruby -rpsych -e 'Psych.parse_stream(File.read(ARGV[0]))' "$work/m.yml" 2>/dev/null || { bad "mutation 產生不合法 YAML:$name"; return; }
+  ruby -rpsych -e 'Psych.parse_stream(File.read(ARGV[0]))' "$work/m.yml" 2>/dev/null || { bad "mutation 產生不合法 YAML:$name"; return 0; }
   expect_fail "mutation:$name" check "$work/m.yml"
 }
 mutate "改成不在 master 觸發" 's/branches: \[master\]/branches: [develop]/'
@@ -76,7 +77,14 @@ mutate "verify 的 job 層放 token" '/^  verify:/,/^  deploy:/s/^    steps:/   
     steps:/'
 mutate "migration 步驟沒有 token" '/name: 套用 migration/,/run: npx wrangler/{/CLOUDFLARE_API_TOKEN/d;}'
 # 共用結構式守門(scripts/workflow-guards.rb)的 mutation
-guard_only() { ruby scripts/workflow-guards.rb "$1" --group deploy-staging --tolerated scripts/workflow-tolerated/staging.tsv; }
+# 必要指令只認實際會執行的指令,且關鍵步驟不能被 if 跳過(#1396)。
+mutate "migration 只剩行尾註解" 's/^          npx wrangler d1 migrations apply DB --remote$/          true # npx wrangler d1 migrations apply DB --remote/'
+mutate "migration 步驟加 if: false" 's/^      - name: 套用 migration$/&\
+        if: false/'
+mutate "部署步驟加 if: false" 's/^      - name: \(.*部署.*\)$/&\
+        if: false/'
+
+guard_only() { ruby scripts/workflow-guards.rb "$1" --group deploy-staging --tolerated scripts/workflow-tolerated/staging.tsv --allowed-if scripts/workflow-tolerated/staging-if.tsv; }
 . scripts/tests/workflow-guard-mutations.sh
 workflow_guard_mutations
 exit "$fail"

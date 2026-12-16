@@ -12,10 +12,32 @@ errors = []
 err = ->(m) { errors << "#{path}: #{m}" }
 jobs = doc["jobs"] || {}
 
-# ---- 工具:所有 run 都去掉整行註解
-code = ->(run) { run.to_s.lines.map(&:strip).reject { |l| l.empty? || l.start_with?("#") } }
+# ---- 實際會執行的指令:把全部 run 步驟(前面各放一個標記步驟)組成一份合成 workflow,一次交給 --print-commands
+require "open3"
+require "tempfile"
+synthetic = { "jobs" => { "all" => { "steps" => [] } } }
+jobs.each do |jn, j|
+  (j["steps"] || []).each_with_index do |s, i|
+    next unless s["run"]
+    synthetic["jobs"]["all"]["steps"] << { "run" => "echo @@#{jn}:#{i}@@" } << { "run" => s["run"] }
+  end
+end
+eff = Hash.new { |h, k| h[k] = [] }
+Tempfile.create(["synthetic", ".yml"]) do |f|
+  f.write(YAML.dump(synthetic)); f.flush
+  out, st = Open3.capture2e("ruby", File.join(__dir__, "workflow-guards.rb"), f.path, "--print-commands")
+  abort "#{path}: --print-commands 失敗:#{out}" unless st.success?
+  key = nil
+  out.each_line do |l|
+    l = l.chomp
+    if l =~ /\Aecho @@(.+):(\d+)@@\z/ then key = [$1, $2.to_i]
+    elsif key && !l.strip.empty? then eff[key] << l.strip
+    end
+  end
+end
+code = ->(jn, i) { eff[[jn, i]] }
 steps_of = ->(j) { (jobs.dig(j, "steps") || []) }
-runs_of = ->(j) { steps_of.(j).map { |s| code.(s["run"]).join("\n") } }
+runs_of = ->(j) { steps_of.(j).each_index.map { |i| code.(j, i).join("\n") } }
 all_runs = jobs.keys.flat_map { |j| runs_of.(j) }
 job_text = ->(j) { runs_of.(j).join("\n") }
 need = ->(j, re, why) { err.("job #{j} 缺少:#{why}") unless jobs.key?(j) && job_text.(j) =~ re }
@@ -38,7 +60,7 @@ jobs.each do |jn, job|
   err.("job #{jn} 層 env 不可以放 CLOUDFLARE_*") if job["env"].is_a?(Hash) && job["env"].keys.any? { |k| k.to_s.start_with?("CLOUDFLARE_") }
   (job["steps"] || []).each_with_index do |s, i|
     env = s["env"].is_a?(Hash) ? s["env"].keys.map(&:to_s) : []
-    wr = code.(s["run"]).any? { |l| l =~ /(\A|[\s;&|(])wrangler\s+[a-z]/ }
+    wr = code.(jn, i).any? { |l| l =~ /(\A|[\s;&|(])wrangler\s+[a-z]/ }
     err.("jobs.#{jn}.steps[#{i}] 非 wrangler 步驟拿到 Cloudflare 憑證") if env.any? { |k| k.start_with?("CLOUDFLARE_") } && !wr
     err.("jobs.#{jn}.steps[#{i}] wrangler 步驟要有成套的 CLOUDFLARE_API_TOKEN 與 CLOUDFLARE_ACCOUNT_ID") if wr && !(env.include?("CLOUDFLARE_API_TOKEN") && env.include?("CLOUDFLARE_ACCOUNT_ID"))
   end
@@ -51,7 +73,7 @@ err.("retry-on-timeout.sh 只能用在 wrangler deploy 一處(目前 #{retry_lin
 all_runs.flat_map { |r| r.lines.map(&:strip) }.each { |l| err.("migrations apply 不得經過重試:#{l}") if l.include?("migrations apply") && l.include?("retry-on-timeout") }
 
 # 兩者共通:migration 閘門先於測試(verify)
-vr = steps_of.("verify").map { |s| code.(s["run"]).join("\n") }
+vr = runs_of.("verify")
 gi = vr.index { |r| r.include?("node scripts/migration-gate.ts") }
 ti = vr.index { |r| r =~ /^npm test$/ }
 err.("verify:migration 閘門要排在測試之前(且兩者都要有)") unless gi && ti && gi < ti
@@ -72,7 +94,7 @@ if kind == "staging"
   err.("deploy 的 checkout 要取完整歷史") unless w["fetch-depth"].to_s == "0"
   err.("deploy 的 checkout 要取 tag") unless w["fetch-tags"] == true
   need.("deploy", %r{beta-version\.sh HEAD}, "stage 版本號由 beta-version.sh 算出")
-  dr = steps_of.("deploy").map { |s| code.(s["run"]).join("\n") }
+  dr = runs_of.("deploy")
   mi = dr.index { |r| r =~ /^npx wrangler d1 migrations apply DB --remote$/ }
   di = dr.index { |r| r =~ /^sh scripts\/retry-on-timeout\.sh npx wrangler deploy --var APP_VERSION:"\$APP_VERSION" --var GIT_SHA:"\$GITHUB_SHA"$/ }
   err.("deploy:migration(遠端 stage)要有且排在 wrangler deploy 之前,部署注入 APP_VERSION 與 GIT_SHA 並經逾時重試") unless mi && di && mi < di

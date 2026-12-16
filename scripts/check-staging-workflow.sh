@@ -9,6 +9,6 @@ cd "$(dirname "$0")/.."
 file="${1:-.github/workflows/deploy-staging.yml}"
 [ -f "$file" ] || { echo "找不到 $file" >&2; exit 1; }
 status=0
-ruby scripts/workflow-guards.rb "$file" --group deploy-staging --tolerated scripts/workflow-tolerated/staging.tsv || status=1
+ruby scripts/workflow-guards.rb "$file" --group deploy-staging --tolerated scripts/workflow-tolerated/staging.tsv --allowed-if scripts/workflow-tolerated/staging-if.tsv || status=1
 ruby scripts/workflow-required.rb staging "$file" || status=1
 exit "$status"

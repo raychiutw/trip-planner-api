@@ -11,11 +11,12 @@ work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
 wf=".github/workflows/deploy-production.yml"
 check() { sh scripts/check-production-workflow.sh "$1"; }
 expect_ok "目前的 production workflow 通過" check "$wf"
+. scripts/tests/mutation-helper.sh
 mutate() {
-  name="$1"; script="$2"; sed "$script" "$wf" > "$work/m.yml"
-  if cmp -s "$wf" "$work/m.yml"; then bad "mutation 沒有改到任何東西:$name"; return; fi
+  name="$1"; script="$2"
+  sed_mutation "mutation:$name" "$script" "$wf" "$work/m.yml" || return 0
   # mutation 本身必須是合法 YAML,否則守門是因為「讀不懂」而紅,不是因為抓到那個違反
-  ruby -rpsych -e 'Psych.parse_stream(File.read(ARGV[0]))' "$work/m.yml" 2>/dev/null || { bad "mutation 產生不合法 YAML:$name"; return; }
+  ruby -rpsych -e 'Psych.parse_stream(File.read(ARGV[0]))' "$work/m.yml" 2>/dev/null || { bad "mutation 產生不合法 YAML:$name"; return 0; }
   expect_fail "mutation:$name" check "$work/m.yml"
 }
 # 觸發
@@ -125,7 +126,16 @@ mutate "npm ci 那步拿到 token" '/^  migrate:/,/^  deploy:/s/^      - run: np
 # 反向:stage workflow 不能被 production 守門誤判通過
 expect_fail "stage workflow 不是 production workflow" check .github/workflows/deploy-staging.yml
 # 共用結構式守門(scripts/workflow-guards.rb)的 mutation
-guard_only() { ruby scripts/workflow-guards.rb "$1" --group deploy-production --tolerated scripts/workflow-tolerated/production.tsv; }
+# 必要指令只認實際會執行的指令(--print-commands),且關鍵步驟不能被 if 跳過(#1396)。
+mutate "stage-sha-check 只剩行尾註解" 's/^          bash scripts\/stage-sha-check\.sh "\$STAGE_SHA" "\$GITHUB_SHA"$/          true # bash scripts\/stage-sha-check.sh "$STAGE_SHA" "$GITHUB_SHA"/'
+mutate "migration 只剩行尾註解" 's/^          npx wrangler d1 migrations apply DB --env production --remote$/          true # npx wrangler d1 migrations apply DB --env production --remote/'
+mutate "stage-sha-check 步驟加 if: false" 's/^      - name: stage 跑的就是要部署的 commit$/&\
+        if: false/'
+mutate "migration 步驟加 if: false" 's/^      - name: 套用 migration$/&\
+        if: false/'
+mutate "migrate job 的 if 改成 false" "s/^    if: \${{ github.ref == 'refs\/heads\/master' }}\$/    if: false/"
+
+guard_only() { ruby scripts/workflow-guards.rb "$1" --group deploy-production --tolerated scripts/workflow-tolerated/production.tsv --allowed-if scripts/workflow-tolerated/production-if.tsv; }
 . scripts/tests/workflow-guard-mutations.sh
 workflow_guard_mutations
 exit "$fail"

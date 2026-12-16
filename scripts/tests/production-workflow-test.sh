@@ -14,6 +14,8 @@ expect_ok "目前的 production workflow 通過" check "$wf"
 mutate() {
   name="$1"; script="$2"; sed "$script" "$wf" > "$work/m.yml"
   if cmp -s "$wf" "$work/m.yml"; then bad "mutation 沒有改到任何東西:$name"; return; fi
+  # mutation 本身必須是合法 YAML,否則守門是因為「讀不懂」而紅,不是因為抓到那個違反
+  ruby -rpsych -e 'Psych.parse_stream(File.read(ARGV[0]))' "$work/m.yml" 2>/dev/null || { bad "mutation 產生不合法 YAML:$name"; return; }
   expect_fail "mutation:$name" check "$work/m.yml"
 }
 # 觸發
@@ -26,7 +28,7 @@ mutate "加上 workflow_call 觸發" 's/^  workflow_dispatch:/  workflow_call:\
 mutate "拿掉手動觸發" 's/^  workflow_dispatch:/  workflow_x:/'
 # 限 master
 # 非 master 的 dispatch 要在第一個 job 明確失敗(不能整個 run 綠色空跑)
-mutate "preflight 拿掉非 master 就失敗的檢查" '/GITHUB_REF" != "refs\/heads\/master"/d'
+mutate "preflight 拿掉非 master 就失敗的檢查" 's/if \[ "\$GITHUB_REF" != "refs\/heads\/master" \]/if false/'
 mutate "preflight 改成 if 略過(非 master 會綠色空跑)" 's/^  preflight:/  preflight:\
     if: ${{ github.ref == '"'"'refs\/heads\/master'"'"' }}/'
 mutate "preflight 的非 master 檢查沒有 exit 1" '/^  preflight:/,/^  check:/{s/exit 1$/true/;}'
@@ -48,7 +50,7 @@ mutate "post-check 不等 deploy" '/^  post-check:/,/^  github-release:/s/needs:
 mutate "release 不等 post-check" '/^  github-release:/,$s/needs: \[post-check\]/needs: []/'
 mutate "verify 不等 preflight 的檢查(拿掉 preflight)" '/production-preflight\.sh/d'
 # 重試範圍
-mutate "migrations apply 被包進重試" 's/run: npx wrangler d1 migrations apply/run: sh scripts\/retry-on-timeout.sh npx wrangler d1 migrations apply/'
+mutate "migrations apply 被包進重試" 's/^          npx wrangler d1 migrations apply/          sh scripts\/retry-on-timeout.sh npx wrangler d1 migrations apply/'
 mutate "部署不經重試" 's/sh scripts\/retry-on-timeout\.sh npx wrangler deploy/npx wrangler deploy/'
 mutate "verify 也套用重試" 's/run: npm test/run: sh scripts\/retry-on-timeout.sh npm test/'
 # 目標環境
@@ -122,4 +124,8 @@ mutate "npm ci 那步拿到 token" '/^  migrate:/,/^  deploy:/s/^      - run: np
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}/'
 # 反向:stage workflow 不能被 production 守門誤判通過
 expect_fail "stage workflow 不是 production workflow" check .github/workflows/deploy-staging.yml
+# 共用結構式守門(scripts/workflow-guards.rb)的 mutation
+guard_only() { ruby scripts/workflow-guards.rb "$1" --group deploy-production --tolerated scripts/workflow-tolerated/production.tsv; }
+. scripts/tests/workflow-guard-mutations.sh
+workflow_guard_mutations
 exit "$fail"

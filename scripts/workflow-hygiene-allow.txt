@@ -1,3 +1,0 @@
-# workflow run 內 `||` 的例外清單(目前沒有任何例外)。
-# 格式(以 TAB 分隔):檔名<TAB>run 內該行(去掉前後空白,完整一行,只能有一個 ||)<TAB>理由(不可空)
-# 規則見 scripts/check-workflow-hygiene.mjs;set +e、continue-on-error、secrets 範圍、checkout ref 沒有例外。

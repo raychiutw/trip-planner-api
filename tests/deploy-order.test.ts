@@ -60,7 +60,7 @@ describe('deploy-staging.yml', () => {
 
   it('Cloudflare 憑證只來自 secrets，不寫死在檔案裡', () => {
     expect(staging).toMatch(/CLOUDFLARE_API_TOKEN:\s*\$\{\{\s*secrets\.CLOUDFLARE_API_TOKEN\s*\}\}/);
-    expect(staging).not.toMatch(/CLOUDFLARE_API_TOKEN:\s*(?!\$\{\{)\S+/);
+    expect(staging).not.toMatch(/^\s+CLOUDFLARE_API_TOKEN:\s*(?!\$\{\{)\S+/m);
   });
 });
 

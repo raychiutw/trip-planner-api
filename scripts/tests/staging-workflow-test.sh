@@ -17,6 +17,8 @@ expect_fail "舊的 deploy.yml 已移除" test -e .github/workflows/deploy.yml
 mutate() {
   name="$1"; script="$2"; sed "$script" "$wf" > "$work/m.yml"
   if cmp -s "$wf" "$work/m.yml"; then bad "mutation 沒有改到任何東西:$name"; return; fi
+  # mutation 本身必須是合法 YAML,否則守門是因為「讀不懂」而紅,不是因為抓到那個違反
+  ruby -rpsych -e 'Psych.parse_stream(File.read(ARGV[0]))' "$work/m.yml" 2>/dev/null || { bad "mutation 產生不合法 YAML:$name"; return; }
   expect_fail "mutation:$name" check "$work/m.yml"
 }
 mutate "改成不在 master 觸發" 's/branches: \[master\]/branches: [develop]/'
@@ -29,7 +31,7 @@ mutate "paths-ignore 少一項(docs/**)" "/- 'docs\/\*\*'/d"
 mutate "paths-ignore 少一項(**/*.md)" "/- '\*\*\/\*\.md'/d"
 mutate "paths-ignore 多一項" "s/- 'docs\/\*\*'/- 'docs\/**'\\
       - 'src\/**'/"
-mutate "拿掉 paths-ignore" '/paths-ignore:/d'
+mutate "paths-ignore 改成 paths 白名單" 's/paths-ignore:/paths:/'
 mutate "stage 出現 --env production" 's/wrangler deploy/wrangler deploy --env production/'
 mutate "stage 建 Release" '$a\
           gh release create v1'
@@ -37,7 +39,7 @@ mutate "migration 排到部署之後" 's/wrangler d1 migrations apply DB --remot
 mutate "migration 閘門被拿掉" '/node scripts\/migration-gate\.ts/d'
 mutate "測試被拿掉" '/run: npm test/d'
 mutate "deploy 不等 verify" 's/needs: verify/needs: []/'
-mutate "migrations apply 被包進重試" 's/run: npx wrangler d1 migrations apply/run: sh scripts\/retry-on-timeout.sh npx wrangler d1 migrations apply/'
+mutate "migrations apply 被包進重試" 's/^          npx wrangler d1 migrations apply/          sh scripts\/retry-on-timeout.sh npx wrangler d1 migrations apply/'
 mutate "部署不經重試" 's/sh scripts\/retry-on-timeout\.sh npx wrangler deploy/npx wrangler deploy/'
 mutate "不注入 APP_VERSION" 's/--var APP_VERSION:/--var X:/'
 mutate "不注入 GIT_SHA" 's/--var GIT_SHA:/--var X:/'
@@ -73,4 +75,8 @@ mutate "verify 的 job 層放 token" '/^  verify:/,/^  deploy:/s/^    steps:/   
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}\
     steps:/'
 mutate "migration 步驟沒有 token" '/name: 套用 migration/,/run: npx wrangler/{/CLOUDFLARE_API_TOKEN/d;}'
+# 共用結構式守門(scripts/workflow-guards.rb)的 mutation
+guard_only() { ruby scripts/workflow-guards.rb "$1" --group deploy-staging --tolerated scripts/workflow-tolerated/staging.tsv; }
+. scripts/tests/workflow-guard-mutations.sh
+workflow_guard_mutations
 exit "$fail"

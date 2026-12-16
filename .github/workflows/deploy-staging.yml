@@ -63,14 +63,22 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: npx wrangler d1 migrations apply DB --remote
+        run: |
+          # 憑證只在這一步;缺了就在這裡明確失敗,不要讓 wrangler 去猜
+          : "${CLOUDFLARE_API_TOKEN:?缺 CLOUDFLARE_API_TOKEN}"
+          : "${CLOUDFLARE_ACCOUNT_ID:?缺 CLOUDFLARE_ACCOUNT_ID}"
+          npx wrangler d1 migrations apply DB --remote
       # 只有部署這一步會對網路逾時重試
       - name: 部署 Worker
         env:
           APP_VERSION: ${{ steps.version.outputs.value }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: sh scripts/retry-on-timeout.sh npx wrangler deploy --var APP_VERSION:"$APP_VERSION" --var GIT_SHA:"$GITHUB_SHA"
+        run: |
+          # 憑證只在這一步;缺了就在這裡明確失敗,不要讓 wrangler 去猜
+          : "${CLOUDFLARE_API_TOKEN:?缺 CLOUDFLARE_API_TOKEN}"
+          : "${CLOUDFLARE_ACCOUNT_ID:?缺 CLOUDFLARE_ACCOUNT_ID}"
+          sh scripts/retry-on-timeout.sh npx wrangler deploy --var APP_VERSION:"$APP_VERSION" --var GIT_SHA:"$GITHUB_SHA"
       - name: 事後健康檢查
         env:
           APP_VERSION: ${{ steps.version.outputs.value }}

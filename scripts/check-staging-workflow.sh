@@ -7,6 +7,8 @@ file="${1:-.github/workflows/deploy-staging.yml}"
 . scripts/workflow-check-lib.sh
 [ -f "$file" ] || { echo "找不到 $file" >&2; exit 1; }
 
+hygiene_scan "$file"
+
 need "只在 master 的 push 觸發" '^    branches: \[master\]$'
 forbid "手動觸發(stage 只由合併觸發;重新部署同 commit 用 Re-run)" '^  workflow_dispatch:'
 forbid "pull_request／schedule／workflow_run／workflow_call 觸發" '^  (pull_request|pull_request_target|schedule|workflow_run|workflow_call):'
@@ -19,7 +21,7 @@ need "DEPLOY_ENABLED 開關" "vars\\.DEPLOY_ENABLED == 'true'"
 forbid "stage 不得動 production(--env production)" '(--env|-e) +production'
 forbid "stage 不建 Release" 'gh release create'
 forbid "stage 不得用 production 環境" 'environment: *production'
-need "concurrency 與 production 共用 deploy 組" '^  group: deploy$'
+need "stage 自己的 concurrency 組(不與 production 共用,也不依 ref 或 run 分組)" '^  group: deploy-staging$'
 need "不取消進行中的部署" '^  cancel-in-progress: false$'
 need "最上層最小權限" '^permissions:$'
 forbid "寬鬆權限" 'permissions: *write-all|contents: write'

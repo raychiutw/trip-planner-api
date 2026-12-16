@@ -25,7 +25,11 @@ mutate "加上 workflow_call 觸發" 's/^  workflow_dispatch:/  workflow_call:\
   workflow_dispatch:/'
 mutate "拿掉手動觸發" 's/^  workflow_dispatch:/  workflow_x:/'
 # 限 master
-mutate "preflight 拿掉 master 限制" "/^  preflight:/,/^  check:/s/github\.ref == 'refs\/heads\/master'/true/"
+# 非 master 的 dispatch 要在第一個 job 明確失敗(不能整個 run 綠色空跑)
+mutate "preflight 拿掉非 master 就失敗的檢查" '/GITHUB_REF" != "refs\/heads\/master"/d'
+mutate "preflight 改成 if 略過(非 master 會綠色空跑)" 's/^  preflight:/  preflight:\
+    if: ${{ github.ref == '"'"'refs\/heads\/master'"'"' }}/'
+mutate "preflight 的非 master 檢查沒有 exit 1" '/^  preflight:/,/^  check:/{s/exit 1$/true/;}'
 mutate "migrate 拿掉 master 限制" "/^  migrate:/,/^  deploy:/s/github\.ref == 'refs\/heads\/master'/true/"
 mutate "deploy 拿掉 master 限制" "/^  deploy:/,/^  post-check:/s/github\.ref == 'refs\/heads\/master'/true/"
 mutate "release 拿掉 master 限制" "/^  github-release:/,\$s/github\.ref == 'refs\/heads\/master'/true/"
@@ -75,9 +79,47 @@ mutate "verify 也拿到 Cloudflare token" '/^  verify:/,/^  migrate:/s/^    ste
     steps:/'
 # 並行與權限
 mutate "concurrency 會取消進行中的部署" 's/cancel-in-progress: false/cancel-in-progress: true/'
-mutate "concurrency 與 stage 不同組" 's/group: deploy$/group: deploy-prod/'
+mutate "production 與 stage 共用 concurrency 組" 's/group: deploy-production$/group: deploy-staging/'
+mutate "production concurrency 組依 ref 分(各 run 互不排隊)" 's/group: deploy-production$/group: deploy-production-${{ github.run_id }}/'
+mutate "拿掉 concurrency" '/^concurrency:/,/cancel-in-progress/d'
 mutate "權限放寬" 's/^permissions:$/permissions: write-all\
 x:/'
+# P1:所有 job 的 checkout 都不得指定 ref(一律 github.sha,Re-run 才會跑同一個 commit)
+mutate "preflight 的 checkout 指定 ref" 's/fetch-depth: 0/fetch-depth: 0\
+          ref: refs\/heads\/other/'
+mutate "verify 的 checkout 指定 ref" '/^  verify:/,/^  migrate:/s/- uses: actions\/checkout.*/&\
+        with:\
+          ref: ${{ inputs.ref }}/'
+mutate "deploy 的 checkout 指定 ref" '/^  deploy:/,/^  post-check:/s/- uses: actions\/checkout.*/&\
+        with:\
+          ref: v0.0.1/'
+# P2:不容錯
+mutate "job 加 continue-on-error" 's/^    timeout-minutes: 15/    timeout-minutes: 15\
+    continue-on-error: true/'
+mutate "migrate 加 continue-on-error" '/^  migrate:/,/^  deploy:/s/^    timeout-minutes: 10/    timeout-minutes: 10\
+    continue-on-error: true/'
+mutate "step 加 continue-on-error" 's/^      - name: 測試/      - name: 測試\
+        continue-on-error: true/'
+mutate "測試吞掉失敗(|| true)" 's/run: npm test/run: npm test || true/'
+mutate "migration 吞掉失敗(|| :)" 's/--env production --remote$/--env production --remote || :/'
+mutate "部署吞掉失敗(|| true)" 's/--var GIT_SHA:"\$GITHUB_SHA"$/--var GIT_SHA:"$GITHUB_SHA" || true/'
+mutate "stage health 的 curl 吞掉失敗" 's/curl -fsS "\$url"/curl -s "$url" || true/'
+mutate "stage health 的 curl 拿掉 -f" 's/curl -fsS "\$url"/curl -sS "$url"/'
+mutate "stage-health 取 sha 改成 pipe(curl 失敗被吞)" 's/body="\$(curl -fsS "\$url")"/body="$(echo "{}")"/'
+# P3:Cloudflare 憑證只給執行 wrangler 的那一步(step 層),不放 job 層
+mutate "verify job 層放 Cloudflare token" '/^  verify:/,/^  migrate:/s/^    steps:/    env:\
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}\
+    steps:/'
+mutate "migrate 的 token 改放 job 層" '/^  migrate:/,/^  deploy:/{s/^    steps:/    env:\
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}\
+    steps:/;}'
+mutate "deploy 的 token 改放 job 層" '/^  deploy:/,/^  post-check:/{s/^    steps:/    env:\
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}\
+    steps:/;}'
+mutate "migrate 的 wrangler 步驟沒有 token" '/^  migrate:/,/^  deploy:/{/CLOUDFLARE_API_TOKEN/d;}'
+mutate "npm ci 那步拿到 token" '/^  migrate:/,/^  deploy:/s/^      - run: npm ci/      - run: npm ci\
+        env:\
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}/'
 # 反向:stage workflow 不能被 production 守門誤判通過
 expect_fail "stage workflow 不是 production workflow" check .github/workflows/deploy-staging.yml
 exit "$fail"

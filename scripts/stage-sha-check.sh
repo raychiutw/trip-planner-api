@@ -1,6 +1,7 @@
-#!/bin/sh
+#!/bin/bash
 # 確認 stage 跑的 commit 與要部署的 commit「程式上相同」。
-# 用法:scripts/stage-sha-check.sh <stage sha> <要部署的 sha>(在 fetch-depth: 0 的 checkout 裡執行)
+# 需要 bash(read -d)。
+# 用法:bash scripts/stage-sha-check.sh <stage sha> <要部署的 sha>(在 fetch-depth: 0 的 checkout 裡執行)
 # 相同,或 stage sha 是要部署 commit 的祖先、且兩者之間只改了文件(*.md、docs/**)就通過。
 # 後者是因為只改文件的合併不部署 stage(deploy-staging.yml 的 paths-ignore),stage 的 sha 會停在較早的 commit;
 # 這份清單與 paths-ignore 必須一致(check-staging-workflow.sh 守住 paths-ignore)。
@@ -12,11 +13,15 @@ git cat-file -e "$target^{commit}" 2>/dev/null || { echo "找不到要部署的 
 stage="$(git rev-parse "$stage^{commit}")"; target="$(git rev-parse "$target^{commit}")"
 [ "$stage" = "$target" ] && exit 0
 git merge-base --is-ancestor "$stage" "$target" || { echo "stage($stage)不是要部署的 commit($target)的祖先:stage 比較新或在別的分支上" >&2; exit 1; }
+# --no-renames:rename 拆成「刪除舊路徑」與「新增新路徑」兩筆,否則 src/a.ts 搬成 docs/a.md 只會列出新路徑而溜過;
+# -z 以 NUL 分隔:路徑含空白、換行也不會被拆錯。
 bad=0
-for f in $(git diff --name-only "$stage" "$target"); do
+git diff --name-only --no-renames -z "$stage" "$target" > "${TMPDIR:-/tmp}/stage-sha-check.$$"
+trap 'rm -f "${TMPDIR:-/tmp}/stage-sha-check.$$"' EXIT
+while IFS= read -r -d '' f; do
   case "$f" in
     *.md|docs/*) ;;
     *) echo "stage 與要部署的 commit 之間有非文件的變更:$f(stage 還沒部署到最新?)" >&2; bad=1 ;;
   esac
-done
+done < "${TMPDIR:-/tmp}/stage-sha-check.$$"
 exit "$bad"

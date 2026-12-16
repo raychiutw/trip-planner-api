@@ -9,18 +9,25 @@ on:
 permissions:
   contents: read
 
-# 與 stage 共用同一組:不同時跑 migration;不取消進行中的部署
+# production 自己一組(不與 stage 共用,不會被 stage 的部署影響);固定名稱,所以兩次正式部署一定排隊序列化、
+# 不同時跑 migration;不取消進行中的部署。
 concurrency:
-  group: deploy
+  group: deploy-production
   cancel-in-progress: false
 
 jobs:
   preflight:
     name: 發版前檢查
-    if: ${{ github.ref == 'refs/heads/master' }}
+    # 不用 if 略過:非 master 的 dispatch 要在這裡明確失敗,不能整個 run 綠色空跑
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - name: 只能從 master 部署 production
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/master" ]; then
+            echo "::error::正式部署只能從 master 觸發(目前是 $GITHUB_REF)"
+            exit 1
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
@@ -82,13 +89,15 @@ jobs:
           set -eu
           url="$(sh scripts/worker-origin.sh staging)/api/health"
           sh scripts/check-health.sh "$url"
-          echo "sha=$(curl -fsS "$url" | jq -r '.sha // ""')" >> "$GITHUB_OUTPUT"
+          # 先把回應存進變數:curl 失敗會讓這行直接失敗(接在 pipe 前面的失敗會被吞掉)
+          body="$(curl -fsS "$url")"
+          echo "sha=$(printf '%s' "$body" | jq -r '.sha // ""')" >> "$GITHUB_OUTPUT"
       # stage 的 sha 必須等於要部署的 commit(只差文件的合併不部署 stage,所以容許只差文件)
       - name: stage 跑的就是要部署的 commit
         env:
           STAGE_SHA: ${{ steps.stage.outputs.sha }}
         run: |
-          sh scripts/stage-sha-check.sh "$STAGE_SHA" "$GITHUB_SHA"
+          bash scripts/stage-sha-check.sh "$STAGE_SHA" "$GITHUB_SHA"
 
   verify:
     name: 驗證(migration 閘門與測試)
@@ -115,9 +124,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: production
-    env:
-      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -127,6 +133,9 @@ jobs:
       - run: npm ci
       # 有狀態:失敗就停下來由人判斷,不放進自動重試;migration 一定先於部署
       - name: 套用 migration
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: npx wrangler d1 migrations apply DB --env production --remote
 
   deploy:
@@ -136,9 +145,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: production
-    env:
-      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -148,6 +154,9 @@ jobs:
       - run: npm ci
       # 正式版本號取 package.json(不是 stage 的算法)
       - name: 部署(只有這一步對網路逾時重試)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           set -eu
           version="$(node -p "require('./package.json').version")"

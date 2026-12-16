@@ -53,8 +53,8 @@ describe('deploy-staging.yml', () => {
     expect(staging).toMatch(/paths-ignore:\n\s+- '\*\*\/\*\.md'\n\s+- 'docs\/\*\*'/);
   });
 
-  it('與 production 共用同一組 concurrency，且不取消進行中的部署', () => {
-    expect(staging).toMatch(/group:\s*deploy\n/);
+  it('stage 自己一組 concurrency（不與 production 共用），且不取消進行中的部署', () => {
+    expect(staging).toMatch(/group:\s*deploy-staging\n/);
     expect(staging).toMatch(/cancel-in-progress:\s*false/);
   });
 
@@ -65,6 +65,13 @@ describe('deploy-staging.yml', () => {
 });
 
 describe('deploy-production.yml', () => {
+  it('非 master 的 dispatch 在第一個 job 明確失敗（不是整個 run 被略過而綠燈）', () => {
+    const preflight = production.slice(production.indexOf('  preflight:'), production.indexOf('  check:'));
+    expect(preflight).not.toMatch(/^ {4}if:/m);
+    expect(preflight).toMatch(/GITHUB_REF" != "refs\/heads\/master"/);
+    expect(preflight).toMatch(/exit 1/);
+  });
+
   it('只能手動觸發（沒有 push／pull_request／schedule）', () => {
     expect(production).toMatch(/^on:\n {2}workflow_dispatch:\n/m);
     expect(production).not.toMatch(/^ {2}(push|pull_request|schedule|workflow_run):/m);
@@ -85,8 +92,8 @@ describe('deploy-production.yml', () => {
     expect(production.match(/secrets\.CLOUDFLARE_API_TOKEN/g)?.length).toBe(2);
   });
 
-  it('與 stage 共用同一組 concurrency，且不取消進行中的部署', () => {
-    expect(production).toMatch(/group:\s*deploy\n/);
+  it('production 自己一組 concurrency（不與 stage 共用），且不取消進行中的部署', () => {
+    expect(production).toMatch(/group:\s*deploy-production\n/);
     expect(production).toMatch(/cancel-in-progress:\s*false/);
   });
 });

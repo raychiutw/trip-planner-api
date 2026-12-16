@@ -8,13 +8,15 @@ file="${1:-.github/workflows/deploy-production.yml}"
 . scripts/workflow-check-lib.sh
 [ -f "$file" ] || { echo "找不到 $file" >&2; exit 1; }
 
+hygiene_scan "$file"
+
 # 觸發:只有手動
 need "workflow_dispatch 手動觸發" '^  workflow_dispatch:$'
 forbid "push／pull_request／schedule／workflow_run／workflow_call 觸發" '^  (push|pull_request|pull_request_target|schedule|workflow_run|workflow_call):'
 forbid "workflow_dispatch 帶輸入參數(不讓人指定別的 ref 或版本)" '^    inputs:'
 
 # 限 master:每個會動東西的 job 都要自己檢查(不靠別的 job 的連帶跳過)
-for j in preflight check stage-health verify migrate deploy post-check github-release; do
+for j in check stage-health verify migrate deploy post-check github-release; do
   has_job "$j" && job_need "$j" "限 master(github.ref == 'refs/heads/master')" "github\\.ref == 'refs/heads/master'"
 done
 
@@ -25,7 +27,7 @@ done
 forbid "environment 的 reviewers(不加審核人是明確決定)" '(^|[^A-Za-z_])reviewers *:'
 forbid "寬鬆權限" 'permissions: *write-all'
 need "最上層最小權限" '^permissions:$'
-need "concurrency 與 stage 共用 deploy 組" '^  group: deploy$'
+need "production 自己的 concurrency 組(不與 stage 共用;固定名稱,兩次部署才會排隊序列化)" '^  group: deploy-production$'
 need "不取消進行中的部署" '^  cancel-in-progress: false$'
 
 # 順序(needs 鏈):preflight → check → test → stage-health → verify → migrate → deploy → post-check → github-release
@@ -41,6 +43,10 @@ job_need github-release "等 post-check" '^    needs: \[post-check\]$'
 order="$(grep -E '^  (preflight|check|test|stage-health|verify|migrate|deploy|post-check|github-release):' "$file" | tr -d ' :' | tr '\n' ' ')"
 if [ "$order" != "preflight check test stage-health verify migrate deploy post-check github-release " ]; then echo "$file:job 順序必須是 preflight check test stage-health verify migrate deploy post-check github-release(目前:$order)" >&2; fail=1; fi
 
+# preflight 是第一個 job:非 master 必須在這裡明確失敗(不能用 if 略過,否則整個 run 綠色空跑)
+job_forbid preflight "以 if 略過(非 master 要明確失敗)" '^    if:'
+job_need preflight "非 master 就失敗" 'GITHUB_REF" != "refs/heads/master"'
+job_need preflight "非 master 要 exit 1" '^ +exit 1$'
 # preflight
 job_need preflight "跑 production-preflight.sh" 'sh scripts/production-preflight\.sh'
 job_need preflight "取完整歷史與 tag" 'fetch-depth: 0'
@@ -54,7 +60,9 @@ job_need test "呼叫 ci.yml" 'uses: \./\.github/workflows/ci\.yml'
 
 # stage 健康與 sha(在 migrate 之前,由 needs 鏈保證)
 job_need stage-health "檢查 stage 的 health" 'check-health\.sh "\$url"'
-job_need stage-health "stage 的 sha 與要部署的 commit 比對" 'stage-sha-check\.sh "\$STAGE_SHA" "\$GITHUB_SHA"'
+job_need stage-health "stage 的 sha 與要部署的 commit 比對" 'bash scripts/stage-sha-check\.sh "\$STAGE_SHA" "\$GITHUB_SHA"'
+job_need stage-health "取 stage 回應:先存變數(curl 失敗要直接失敗,不被 pipe 吞掉)" 'body="\$\(curl -fsS "\$url"\)"'
+job_need stage-health "sha 取自該回應" 'printf .%s. "\$body" \| jq -r .\.sha'
 job_need stage-health "取完整歷史(比對 commit 祖先關係)" 'fetch-depth: 0'
 job_need stage-health "檢查的是 stage 的 origin" 'worker-origin\.sh staging'
 job_forbid stage-health "stage 檢查指到 production" 'worker-origin\.sh production'

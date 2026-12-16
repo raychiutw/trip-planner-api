@@ -20,3 +20,9 @@ job_forbid() { # job 說明 pattern
 }
 # 縮排 2 格的 key 是否存在
 has_job() { grep -qE "^  $1:" "$file" || { echo "$file 缺少 job:$1" >&2; fail=1; return 1; }; }
+
+# ---- 全 workflow 共通的結構式不變式:node scripts/check-workflow-hygiene.mjs(解析 YAML,不靠縮排) ----
+# 不容錯(||、set +e、continue-on-error)、secrets 只在步驟層 env、checkout 不指定 ref、Cloudflare 憑證只給 wrangler 步驟。
+hygiene_scan() {
+  node "$(dirname "$0")/check-workflow-hygiene.mjs" "$1" || fail=1
+}

@@ -12,28 +12,14 @@ errors = []
 err = ->(m) { errors << "#{path}: #{m}" }
 jobs = doc["jobs"] || {}
 
-# ---- 實際會執行的指令:把全部 run 步驟(前面各放一個標記步驟)組成一份合成 workflow,一次交給 --print-commands
+# ---- 實際會執行的指令:直接讀 workflow-guards.rb --print-commands-json(每個 job 每一步的指令,語法樹對應、不經字串標記)
+require "json"
 require "open3"
-require "tempfile"
-synthetic = { "jobs" => { "all" => { "steps" => [] } } }
-jobs.each do |jn, j|
-  (j["steps"] || []).each_with_index do |s, i|
-    next unless s["run"]
-    synthetic["jobs"]["all"]["steps"] << { "run" => "echo @@#{jn}:#{i}@@" } << { "run" => s["run"] }
-  end
-end
+out, st = Open3.capture2e("ruby", File.join(__dir__, "workflow-guards.rb"), path, "--print-commands-json")
+abort "#{path}: --print-commands-json 失敗:#{out}" unless st.success?
 eff = Hash.new { |h, k| h[k] = [] }
-Tempfile.create(["synthetic", ".yml"]) do |f|
-  f.write(YAML.dump(synthetic)); f.flush
-  out, st = Open3.capture2e("ruby", File.join(__dir__, "workflow-guards.rb"), f.path, "--print-commands")
-  abort "#{path}: --print-commands 失敗:#{out}" unless st.success?
-  key = nil
-  out.each_line do |l|
-    l = l.chomp
-    if l =~ /\Aecho @@(.+):(\d+)@@\z/ then key = [$1, $2.to_i]
-    elsif key && !l.strip.empty? then eff[key] << l.strip
-    end
-  end
+JSON.parse(out)["jobs"].each do |jn, steps|
+  steps.each { |st2| eff[[jn, st2["index"]]] = st2["commands"].to_s.lines.map(&:strip).reject(&:empty?) }
 end
 code = ->(jn, i) { eff[[jn, i]] }
 steps_of = ->(j) { (jobs.dig(j, "steps") || []) }

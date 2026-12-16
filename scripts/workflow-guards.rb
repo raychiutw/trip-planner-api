@@ -1,8 +1,9 @@
 #!/usr/bin/env ruby
-# 來源:purrdr.ios 的 scripts/workflow-guards.rb @ 543036b4(共用守門定版,含 #1393／#1396);四個 repo 共用同一份實作,本 repo 沒有本地差異。更新時整份覆蓋。
+# 來源:purrdr.ios 的 scripts/workflow-guards.rb @ f9c1fe33(共用守門定版,含 #1393／#1396、--print-commands-json);四個 repo 共用同一份實作,本 repo 沒有本地差異。更新時整份覆蓋。
 # 發版 workflow 的四條結構式不變式(#1391);由 check-beta-workflow.sh、check-production-workflow.sh 呼叫。
 # 用法:ruby scripts/workflow-guards.rb <workflow> --group <concurrency group> [--tolerated <tsv>] [--tolerate-step <完整步驟名稱>]... [--allowed-if <tsv>]
 #       ruby scripts/workflow-guards.rb <workflow> --print-commands
+#       ruby scripts/workflow-guards.rb <workflow> --print-commands-json
 #
 # 解析 YAML 語法樹(Psych,Ruby 內建,runner 與 macOS 都有),不依賴縮排風格、也不靠 pattern 黑名單:
 #   1. 鎖 commit:checkout 步驟的 with 不論 block 或 flow 寫法都不得有 ref／repository;run 內不得 git checkout／switch／reset／restore --source(略過 git 全域選項後取子指令)。
@@ -16,6 +17,9 @@
 #      其餘(`if: false`、`${{ false }}`、job 層 if、允許清單步驟改了條件)一律擋;列入的條件字串要完全相同。
 #   6. 必要指令:`--print-commands` 印出每個 run 步驟「實際會執行的指令」(去掉 shell 註解,含行尾;
 #      單雙引號內的 `#`、`$#`、`${#x}`、`\#` 不算註解),各 check 腳本的必要項檢查只讀它,行尾註解不算數。
+#      `--print-commands-json` 輸出同一份資料的結構:{"jobs":{"<job id>":[{"index","name","if","commands"}…]}}
+#      (index 是步驟序號;name、if、沒有 run 的 commands 是 null),由語法樹直接產生、不插任何字串標記,
+#      需要「哪一步是哪個指令」的呼叫端讀它(#1396);`--print-commands` 由同一份結構串接而來。
 #   4. concurrency:最上層 group 等於指定值、cancel-in-progress 是布林 false;job 層不得另設。
 require "yaml"
 
@@ -25,6 +29,7 @@ tolerated_file = nil
 tolerated_steps = []
 allowed_if_file = nil
 print_commands = false
+print_json = false
 until ARGV.empty?
   case (opt = ARGV.shift)
   when "--group" then group = ARGV.shift
@@ -32,10 +37,11 @@ until ARGV.empty?
   when "--tolerate-step" then tolerated_steps << ARGV.shift
   when "--allowed-if" then allowed_if_file = ARGV.shift
   when "--print-commands" then print_commands = true
+  when "--print-commands-json" then print_json = true
   else abort "不認得的參數 #{opt}"
   end
 end
-abort "必須指定 --group" unless group || print_commands
+abort "必須指定 --group" unless group || print_commands || print_json
 
 # 去掉 shell 註解後的指令文字。逐字元掃整段 run(引號狀態跨行保留):
 # 只有不在引號內、未跳脫、且位在字首(行首、空白或 ; | & ( 之後)的 # 才是註解;`$#`、`${#x}`、`"a # b"`、`\#` 都不是。
@@ -100,8 +106,20 @@ rescue Psych::Exception => e
   abort "#{path} 不是合法的 YAML(或用了 alias):#{e.message}"
 end
 
-if print_commands
-  (doc["jobs"] || {}).each_value { |j| (j["steps"] || []).each { |st| puts effective_commands.(st["run"].to_s) if st["run"] } }
+if print_commands || print_json
+  structure = { "jobs" => (doc["jobs"] || {}).to_h do |jid, j|
+    steps = (j["steps"] || []).each_with_index.map do |st, idx|
+      { "index" => idx, "name" => st["name"], "if" => st["if"],
+        "commands" => st["run"].nil? ? nil : effective_commands.(st["run"].to_s) }
+    end
+    [jid, steps]
+  end }
+  if print_json
+    require "json"
+    puts JSON.generate(structure)
+  else
+    structure["jobs"].each_value { |steps| steps.each { |st| puts st["commands"] if st["commands"] } }
+  end
   exit 0
 end
 

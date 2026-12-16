@@ -9,6 +9,9 @@ export interface Env {
   /** 逗號分隔的 web origin 白名單（精確比對）。未設 = 拒絕所有帶 Origin 的跨站請求。 */
   ALLOWED_ORIGINS?: string;
   ENVIRONMENT?: 'production' | 'preview' | 'development';
+  /** 部署的版本與 git commit：由 deploy workflow 以 `wrangler deploy --var` 注入，/api/health 回報（非機密）。 */
+  APP_VERSION?: string;
+  GIT_SHA?: string;
   GOOGLE_MAPS_API_KEY?: string;
   // —— 以下欄位自舊入口 functions/api/_types.ts 移植（各 handler 用到時才需要設定）——
   /** @deprecated Cloudflare Access 已拆除；保留型別以相容舊程式碼。 */

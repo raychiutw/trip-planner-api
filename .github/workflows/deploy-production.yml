@@ -1,0 +1,188 @@
+name: Deploy production
+
+# 正式部署:只由維護者手動觸發,限 master,綁 environment production(不設審核人)。
+# 流程:preflight → CI 已過 → stage 健康且 sha 與要部署的 commit 相同 → 驗證 → migration → 部署 → 事後檢查 → Release。
+# 拆成多個 job:Re-run failed jobs 只重跑失敗的那一段(驗證不重做、migration 不重做、只重試部署)。
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# 與 stage 共用同一組:不同時跑 migration;不取消進行中的部署
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    name: 發版前檢查
+    if: ${{ github.ref == 'refs/heads/master' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+      - name: 版本、CHANGELOG、tag 與 Release、環境設定
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: sh scripts/production-preflight.sh
+
+  check:
+    name: 確認這個 commit 的 CI 已通過
+    needs: [preflight]
+    if: ${{ github.ref == 'refs/heads/master' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      tested: ${{ steps.check.outputs.tested }}
+    steps:
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          # merge commit 的第二個 parent 是 PR 的 head;ci.yml 在 pull_request 觸發,記的 head_sha 就是它,
+          # 不能用合併 commit 的 SHA 查(永遠查不到)。
+          # 退路:查不到成功的 CI(沒有第二個 parent、CI 沒跑過或失敗)就 tested=false,下面的 test job 照舊重跑 CI。
+          head="$(gh api "repos/$REPO/commits/$SHA" --jq '.parents[1].sha // ""')"
+          tested=false
+          if [ -n "$head" ]; then
+            runs="$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?head_sha=$head&event=pull_request&status=success" --jq '.total_count')"
+            if [ "$runs" -gt 0 ]; then tested=true; fi
+          fi
+          echo "PR head:${head:-(不是 merge commit)},CI 已通過:$tested"
+          echo "tested=$tested" >> "$GITHUB_OUTPUT"
+
+  test:
+    needs: [check]
+    if: needs.check.outputs.tested != 'true'
+    uses: ./.github/workflows/ci.yml
+
+  stage-health:
+    name: stage 健康且跑的是要部署的程式
+    needs: [check, test]
+    if: ${{ !cancelled() && github.ref == 'refs/heads/master' && needs.check.result == 'success' && (needs.test.result == 'success' || needs.test.result == 'skipped') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: stage 的 /api/health 要 healthy
+        id: stage
+        run: |
+          set -eu
+          url="$(sh scripts/worker-origin.sh staging)/api/health"
+          sh scripts/check-health.sh "$url"
+          echo "sha=$(curl -fsS "$url" | jq -r '.sha // ""')" >> "$GITHUB_OUTPUT"
+      # stage 的 sha 必須等於要部署的 commit(只差文件的合併不部署 stage,所以容許只差文件)
+      - name: stage 跑的就是要部署的 commit
+        env:
+          STAGE_SHA: ${{ steps.stage.outputs.sha }}
+        run: |
+          sh scripts/stage-sha-check.sh "$STAGE_SHA" "$GITHUB_SHA"
+
+  verify:
+    name: 驗證(migration 閘門與測試)
+    needs: [stage-health]
+    if: ${{ github.ref == 'refs/heads/master' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci
+      - name: Migration 閘門
+        run: node scripts/migration-gate.ts
+      - name: 測試
+        run: npm test
+
+  migrate:
+    name: 套用 production migration
+    needs: [verify]
+    if: ${{ github.ref == 'refs/heads/master' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: production
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci
+      # 有狀態:失敗就停下來由人判斷,不放進自動重試;migration 一定先於部署
+      - name: 套用 migration
+        run: npx wrangler d1 migrations apply DB --env production --remote
+
+  deploy:
+    name: 部署 production Worker
+    needs: [migrate]
+    if: ${{ github.ref == 'refs/heads/master' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: production
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci
+      # 正式版本號取 package.json(不是 stage 的算法)
+      - name: 部署(只有這一步對網路逾時重試)
+        run: |
+          set -eu
+          version="$(node -p "require('./package.json').version")"
+          sh scripts/retry-on-timeout.sh npx wrangler deploy --env production --var APP_VERSION:"$version" --var GIT_SHA:"$GITHUB_SHA"
+
+  post-check:
+    name: 部署後確認 production 健康
+    needs: [deploy]
+    if: ${{ github.ref == 'refs/heads/master' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: production 的 /api/health 要 healthy,且 sha 與版本是剛部署的
+        run: |
+          set -eu
+          version="$(node -p "require('./package.json').version")"
+          sh scripts/check-health.sh "$(sh scripts/worker-origin.sh production)/api/health" --sha "$GITHUB_SHA" --version "$version"
+
+  github-release:
+    name: 建立 GitHub Release
+    needs: [post-check]
+    if: ${{ github.ref == 'refs/heads/master' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: 依 CHANGELOG 建立 v<版本> Release(已存在就略過)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          version="$(node -p "require('./package.json').version")"
+          if gh release view "v$version" >/dev/null 2>&1; then echo "Release v$version 已存在,略過"; exit 0; fi
+          sh scripts/changelog-section.sh "$version" > "$RUNNER_TEMP/notes.md"
+          gh release create "v$version" --target "$GITHUB_SHA" --title "v$version" --notes-file "$RUNNER_TEMP/notes.md"

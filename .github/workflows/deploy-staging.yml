@@ -1,0 +1,85 @@
+name: Deploy staging
+
+# master 合併 → 自動部署 stage(頂層 wrangler.toml:Worker trip-planner-api、D1 trip-planner-db-staging)。
+# 只由合併觸發,沒有手動入口(同一個 commit 重新部署用 Re-run);不建 Release。
+# 只改文件(*.md、docs/**)的合併不部署:這份 paths-ignore 由 scripts/check-staging-workflow.sh 固定,
+# scripts/stage-sha-check.sh 也依同一份判斷「stage 與要部署的 commit 只差文件」。
+on:
+  push:
+    branches: [master]
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
+
+permissions:
+  contents: read
+
+# stage 自己一組(與 production 分開,stage 的部署不會影響 production 的);同組同時只跑一個,不取消進行中的部署,避免 migration 套到一半被中斷
+concurrency:
+  group: deploy-staging
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: 驗證(migration 閘門與測試)
+    # repo variable DEPLOY_ENABLED 設為 true 才會部署
+    if: ${{ vars.DEPLOY_ENABLED == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci
+      - name: Migration 閘門
+        run: node scripts/migration-gate.ts
+      - name: 測試
+        run: npm test
+
+  deploy:
+    name: 套用 migration 並部署 stage
+    needs: verify
+    if: ${{ vars.DEPLOY_ENABLED == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      # 取完整歷史與 tag:stage 版本號要算「最近正式 tag 之後的合併數」
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci
+      - name: 算出 stage 版本號
+        id: version
+        run: echo "value=$(sh scripts/beta-version.sh HEAD)" >> "$GITHUB_OUTPUT"
+      # migration 一定先於程式碼:新程式碼不會先於 schema 上線。失敗就停,不自動重試(有狀態)
+      - name: 套用 migration
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          # 憑證只在這一步;缺了就在這裡明確失敗,不要讓 wrangler 去猜
+          : "${CLOUDFLARE_API_TOKEN:?缺 CLOUDFLARE_API_TOKEN}"
+          : "${CLOUDFLARE_ACCOUNT_ID:?缺 CLOUDFLARE_ACCOUNT_ID}"
+          npx wrangler d1 migrations apply DB --remote
+      # 只有部署這一步會對網路逾時重試
+      - name: 部署 Worker
+        env:
+          APP_VERSION: ${{ steps.version.outputs.value }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          # 憑證只在這一步;缺了就在這裡明確失敗,不要讓 wrangler 去猜
+          : "${CLOUDFLARE_API_TOKEN:?缺 CLOUDFLARE_API_TOKEN}"
+          : "${CLOUDFLARE_ACCOUNT_ID:?缺 CLOUDFLARE_ACCOUNT_ID}"
+          sh scripts/retry-on-timeout.sh npx wrangler deploy --var APP_VERSION:"$APP_VERSION" --var GIT_SHA:"$GITHUB_SHA"
+      - name: 事後健康檢查
+        env:
+          APP_VERSION: ${{ steps.version.outputs.value }}
+        run: sh scripts/check-health.sh "$(sh scripts/worker-origin.sh staging)/api/health" --sha "$GITHUB_SHA" --version "$APP_VERSION"

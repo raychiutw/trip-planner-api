@@ -107,6 +107,7 @@ describe('搜尋地點（SearchText）', () => {
   });
 
   it('命中快取不計入', async () => {
+    vi.useRealTimers();
     expect((await search('quota-cache')).status).toBe(200);
     expect((await search('quota-cache')).status).toBe(200);
     expect(google.calls).toHaveLength(1);

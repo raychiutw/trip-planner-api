@@ -1,0 +1,9 @@
+# 每行:理由<TAB>位置(job 或 job/步驟名稱)<TAB>完整 if 條件字串。不在這裡的 if 一律被 workflow-guards.rb 擋下。
+只允許在 master 執行(非 master 的 dispatch 已在 preflight 明確失敗)	check	${{ github.ref == 'refs/heads/master' }}
+CI 已通過就略過 ci.yml 的測試 job	test	needs.check.outputs.tested != 'true'
+前置 job 成功(或測試被略過)且在 master 才檢查 stage	stage-health	${{ !cancelled() && github.ref == 'refs/heads/master' && needs.check.result == 'success' && (needs.test.result == 'success' || needs.test.result == 'skipped') }}
+只允許在 master 執行(非 master 的 dispatch 已在 preflight 明確失敗)	verify	${{ github.ref == 'refs/heads/master' }}
+只允許在 master 執行(非 master 的 dispatch 已在 preflight 明確失敗)	migrate	${{ github.ref == 'refs/heads/master' }}
+只允許在 master 執行(非 master 的 dispatch 已在 preflight 明確失敗)	deploy	${{ github.ref == 'refs/heads/master' }}
+只允許在 master 執行(非 master 的 dispatch 已在 preflight 明確失敗)	post-check	${{ github.ref == 'refs/heads/master' }}
+只允許在 master 執行(非 master 的 dispatch 已在 preflight 明確失敗)	github-release	${{ github.ref == 'refs/heads/master' }}

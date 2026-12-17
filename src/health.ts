@@ -11,6 +11,9 @@ const HealthSchema = z.object({
     // 所以壞掉是靜默的（JWKS 空、不簽發），這裡讓它在健康檢查看得到。
     oauthSigningKey: z.enum(['ok', 'missing', 'invalid']),
   }),
+  // 部署時由 wrangler --var 注入（APP_VERSION、GIT_SHA）；沒注入就不出現。發版流程靠它確認線上跑的是哪個 commit。
+  version: z.string().optional().describe('部署的版本（stage 是遞增的 beta 版本，production 是 package.json 版本）'),
+  sha: z.string().optional().describe('部署的 git commit'),
   ts: z.string().datetime(),
 });
 
@@ -43,6 +46,11 @@ async function checkSigningKey(env: Env): Promise<'ok' | 'missing' | 'invalid'> 
   }
 }
 
+/** 部署資訊：兩者皆非機密；空字串視為沒注入。 */
+function buildInfo(env: Env): { version?: string; sha?: string } {
+  return { ...(env.APP_VERSION ? { version: env.APP_VERSION } : {}), ...(env.GIT_SHA ? { sha: env.GIT_SHA } : {}) };
+}
+
 export async function checkHealth(env: Env) {
   const checks = {
     d1: await checkD1(env),
@@ -50,7 +58,7 @@ export async function checkHealth(env: Env) {
     oauthSigningKey: await checkSigningKey(env),
   };
   // D1 掛掉是關鍵故障 → 503；缺 key 或簽章金鑰無效只算 degraded。D1 先判：兩者都壞時必須是 unhealthy。
-  if (checks.d1 === 'fail') return { code: 503 as const, body: { status: 'unhealthy' as const, checks, ts: new Date().toISOString() } };
+  if (checks.d1 === 'fail') return { code: 503 as const, body: { status: 'unhealthy' as const, checks, ...buildInfo(env), ts: new Date().toISOString() } };
   const status = checks.googleMapsKey === 'missing' || checks.oauthSigningKey !== 'ok' ? ('degraded' as const) : ('healthy' as const);
-  return { code: 200 as const, body: { status, checks, ts: new Date().toISOString() } };
+  return { code: 200 as const, body: { status, checks, ...buildInfo(env), ts: new Date().toISOString() } };
 }

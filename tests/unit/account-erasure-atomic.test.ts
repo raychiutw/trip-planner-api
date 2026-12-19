@@ -64,6 +64,27 @@ describe('eraseUserAccount：atomic batch', () => {
     expect(await present("SELECT 1 FROM trip_expense_settings WHERE trip_id = 'erase-expense-trip'")).toBe(false);
   });
 
+  it('擁有的行程的分帳成員與支出顯式刪除；在別人行程裡的分帳成員只取消對應、建立者與修改者清空', async () => {
+    const uid = 'erase-ledger-u';
+    const other = 'erase-ledger-other';
+    await seedUser(uid); await seedUser(other);
+    await db.prepare('INSERT INTO trips (id, name, owner_user_id) VALUES (?, ?, ?), (?, ?, ?)').bind('erase-ledger-mine', 'M', uid, 'erase-ledger-theirs', 'T', other).run();
+    await db.prepare(`INSERT INTO trip_expense_members (id, trip_id, name, user_id, created_by, updated_by) VALUES
+      ('elm-1', 'erase-ledger-mine', '我', ?, ?, ?), ('elm-2', 'erase-ledger-theirs', '我', ?, ?, ?), ('elm-3', 'erase-ledger-theirs', '他', ?, ?, ?)`)
+      .bind(uid, uid, uid, uid, uid, uid, other, other, other).run();
+    await db.prepare(`INSERT INTO trip_expenses (id, trip_id, currency, amount, payer_id, split_method, splits, created_by, updated_by) VALUES
+      ('ele-1', 'erase-ledger-mine', 'TWD', 1, 'elm-1', 'equal', '[]', ?, ?), ('ele-2', 'erase-ledger-theirs', 'TWD', 1, 'elm-2', 'equal', '[]', ?, ?)`)
+      .bind(uid, uid, uid, other).run();
+    const summary = await eraseUserAccount(db, uid);
+    expect(summary.tablesCleared['trip_expense_members']).toBe(1);
+    expect(summary.tablesCleared['trip_expenses']).toBe(1);
+    expect(await present("SELECT 1 FROM trip_expense_members WHERE id = 'elm-1'")).toBe(false);
+    expect(await db.prepare("SELECT name, user_id, created_by, updated_by FROM trip_expense_members WHERE id = 'elm-2'").first()).toEqual({ name: '我', user_id: null, created_by: null, updated_by: null });
+    expect(await db.prepare("SELECT user_id FROM trip_expense_members WHERE id = 'elm-3'").first()).toEqual({ user_id: other });
+    expect(await db.prepare("SELECT created_by, updated_by FROM trip_expenses WHERE id = 'ele-2'").first()).toEqual({ created_by: null, updated_by: other });
+    expect(summary.tablesCleared['trip_expense_members(unlinked)']).toBe(1);
+  });
+
   it('刪不存在的 user 不炸（冪等）', async () => {
     await expect(eraseUserAccount(db, 'no-such-user')).resolves.toBeTruthy();
   });

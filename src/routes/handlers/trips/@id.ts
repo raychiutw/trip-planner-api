@@ -3,6 +3,7 @@ import { assertDelegatedScopeAllowed, hasWritePermission, requireAuth, requireTr
 import { AppError } from '../../../errors';
 import { json, parseJsonBody, buildUpdateClause, getAuth, publicIfAnonymous } from '../../../lib/utils';
 import type { Env } from '../../../env';
+import { parseTripCountries } from '../../../lib/trip-countries';
 
 // Migration 0045: dropped og_description/self_drive/food_prefs/auto_scroll/footer/is_default.
 // Added data_source/lang (Q1, Q2). `region` derived from trip_destinations join — not a writable column.
@@ -165,6 +166,7 @@ export const onRequestPut: PagesFunction<Env> = async (context) => {
 
   // 2026-05-02 follow-up: enum validation 防 hostile / typo payload 寫進 prod。
   validateEnumFields(body);
+  if ('countries' in body) body.countries = parseTripCountries(body.countries);
 
   // OSM PR (migration 0045)：destinations[] 為非 trips 欄位的特殊 nested resource，
   // 用 full-replacement 語意 — 給定 array 即 DELETE existing + INSERT all。

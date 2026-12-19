@@ -143,7 +143,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   const plan: NewTripPlan = {
     tripId, ownerId: auth.userId,
     name: `${trip.name ?? '未命名行程'}-複製`, title: trip.title ? `${trip.title}-複製` : null,
-    description: trip.description, countries: trip.countries ?? 'JP', published: 0,
+    description: trip.description, countries: trip.countries, published: 0,
     dataSource: 'cloned', lang: trip.lang ?? 'zh-TW',
     destinations: rows(destsR).map((d) => ({ name: d.name as string, lat: d.lat as number | null,
       lng: d.lng as number | null, dayQuota: (d.day_quota as number | null) ?? 0,

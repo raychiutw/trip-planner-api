@@ -83,6 +83,20 @@ describe('建立行程（trips:write）', () => {
     await client.close();
   });
 
+  it('createTrip：沒給國家不補 JP；國家代碼不在常去國家清單內回工具錯誤', async () => {
+    const client = await connect((await createToken({ scopes: ['trips:write'] })).token);
+    const r = await client.callTool({ name: 'createTrip', arguments: { name: 'MCP 無國家', startDate: '2027-03-01', endDate: '2027-03-01' } });
+    expect(r.isError, text(r)).toBeFalsy();
+    const { tripId } = data<{ tripId: string }>(r);
+    const row = await db.prepare('SELECT countries FROM trips WHERE id = ?').bind(tripId).first<{ countries: string | null }>();
+    expect(row?.countries).toBeNull();
+
+    const bad = await client.callTool({ name: 'createTrip', arguments: { name: 'MCP 錯國家', startDate: '2027-03-01', endDate: '2027-03-01', countries: 'XX' } });
+    expect(bad.isError).toBe(true);
+    expect(text(bad)).toContain('XX');
+    await client.close();
+  });
+
   it('createTrip：行程範圍為指定行程的權杖不能建立（清楚的工具錯誤）；沒有 trips:write 也不能', async () => {
     const count = async () => (await db.prepare('SELECT COUNT(*) AS n FROM trips WHERE owner_user_id = ?').bind(userIdFor(OWNER)).first<{ n: number }>())!.n;
     const before = await count();

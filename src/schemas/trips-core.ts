@@ -89,7 +89,7 @@ export const Trips_CreateBody = z.object({
   endDate: z.string().regex(DATE_RE),
   title: z.string().optional(),
   description: z.string().optional(),
-  countries: z.string().optional().openapi({ description: '預設 `JP`。' }),
+  countries: z.string().optional().openapi({ description: 'ISO 3166-1 alpha-2 國家代碼，多個以逗號分隔；必須在 `GET /api/currencies` 的國家清單內（不分大小寫，存成大寫並去重複），否則 400。沒給或空字串存成 null。' }),
   /** handler 以 `Number(value)` 轉換，所以布林與數字都接受；預設 0（未發布）。 */
   published: z.union([z.number(), z.boolean()]).optional(),
   data_source: z.enum(['manual', 'tp-create', 'imported']).optional(),
@@ -119,7 +119,7 @@ export const Trips_ImportBody = z.object({
     name: z.string().optional(),
     title: z.string().optional(),
     description: z.string().optional(),
-    countries: z.string().optional(),
+    countries: z.string().optional().openapi({ description: '只保留 `GET /api/currencies` 國家清單內的代碼，都不在清單內就存成 null。' }),
     lang: z.enum(['zh-TW', 'en', 'ja']).optional(),
     destinations: z.array(z.record(z.string(), z.unknown())).max(30).optional(),
   }).catchall(z.unknown()).openapi({ description: '`name` 與 `title` 至少要有一個非空字串，否則回 400「行程缺少名稱」。' }),
@@ -167,14 +167,14 @@ export const Trips_Trip = z.object({
 
 /**
  * PUT /api/trips/:id 的 body：只更新有帶的白名單欄位；至少要有一個白名單欄位或 `destinations`，
- * 否則 400。欄位值 handler 不做型別驗證（直接綁進 SQL），lang／data_source 有列舉檢查。
+ * 否則 400。欄位值 handler 不做型別驗證（直接綁進 SQL），lang／data_source 有列舉檢查，countries 檢查國家清單。
  * `destinations` 是整批取代（帶空陣列＝清空；沒帶＝不動），最多 30 筆。
  */
 export const Trips_UpdateBody = z.object({
   name: z.string().optional(),
   title: z.string().optional(),
   description: z.string().optional(),
-  countries: z.string().optional(),
+  countries: z.string().nullable().optional().openapi({ description: '同建立行程的規則；空字串或 null 清空國家。' }),
   published: z.union([z.number(), z.boolean()]).optional(),
   data_source: z.enum(['manual', 'tp-create', 'imported']).optional(),
   lang: z.enum(['zh-TW', 'en', 'ja']).optional(),

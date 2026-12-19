@@ -187,4 +187,22 @@ describe('DELETE /api/trips/:id', () => {
     const still = await db.prepare('SELECT 1 FROM trips WHERE id = ?').bind(TRIP).first();
     expect(still).toBeTruthy();
   });
+
+  it('owner 刪除行程 → 該行程的成員權限列一併清除', async () => {
+    const doomed = 'trips-id-delete-perms';
+    const memberEmail = 'trips-id-delete-member@test.com';
+    await seedTrip(db, { id: doomed, owner: OWNER });
+    await seedTrip(db, { id: 'trips-id-delete-member-seed', owner: memberEmail });
+    const memberId = (await db.prepare('SELECT id FROM users WHERE email = ?').bind(memberEmail).first<{ id: string }>())!.id;
+    await db.prepare("INSERT OR IGNORE INTO trip_permissions (user_id, trip_id, role) VALUES (?, ?, 'member')").bind(memberId, doomed).run();
+    try {
+      const resp = await api.request('DELETE', `/api/trips/${doomed}`, { as: OWNER });
+      expect(resp.status).toBe(200);
+      expect(await db.prepare('SELECT 1 FROM trips WHERE id = ?').bind(doomed).first()).toBeNull();
+      const left = await db.prepare('SELECT COUNT(*) AS n FROM trip_permissions WHERE trip_id = ?').bind(doomed).first<{ n: number }>();
+      expect(left!.n).toBe(0);
+    } finally {
+      await cleanupTrips(db, [doomed, 'trips-id-delete-member-seed']);
+    }
+  });
 });

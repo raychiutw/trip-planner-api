@@ -4,6 +4,7 @@ import { AppError } from '../../errors';
 import { assertTripCap, generateUniqueTripId } from '../../lib/trip-write';
 import { consumeIpAndUserBuckets, RATE_LIMITS } from '../../lib/rate-limit';
 import { json, getAuth, parseJsonBody } from '../../lib/utils';
+import { parseTripCountries } from '../../lib/trip-countries';
 import type { Env } from '../../env';
 
 // TRIPID_RE 已移除（2026-07-21）：ID 不再由呼叫端提供，格式由 src/lib/tripId 的
@@ -91,6 +92,8 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     throw new AppError('DATA_VALIDATION', 'data_source 必須為 manual / tp-create / imported 之一');
   }
 
+  const countries = parseTripCountries(body.countries);
+
   // Validate optional destinations array (commit 7)
   // /review-fix: cap length 防 hostile payload 撐爆 D1 batch 100-stmt 上限。
   const destsRaw = body.destinations;
@@ -133,7 +136,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       id, name, auth.userId,
       str(body.title),
       str(body.description),
-      str(body.countries, 'JP'),
+      countries,
       body.published != null ? Number(body.published) : 0,
       str(body.data_source, 'manual'),
       str(body.lang, 'zh-TW'),

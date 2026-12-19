@@ -424,7 +424,7 @@ export const TOOLS = [
       endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).describe('YYYY-MM-DD（最多 30 天）'),
       title: z.string().max(200).optional(),
       description: z.string().max(2000).optional(),
-      countries: z.string().max(100).optional().describe('國家代碼，預設 JP'),
+      countries: z.string().max(100).optional().describe('ISO 3166-1 alpha-2 國家代碼，多個以逗號分隔（如 JP,KR）；必須在 GET /api/currencies 的國家清單內；沒給就留空'),
       lang: z.enum(['zh-TW', 'en', 'ja']).optional(),
       destinations: z.array(z.object({
         name: z.string().min(1).max(200),

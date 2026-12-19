@@ -68,3 +68,16 @@ describe('分帳 handler 的權限守門', () => {
     expect(findViolations(files)).toEqual([]);
   });
 });
+
+describe('requireTripMemberRead 的共同檢查只維護一份', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../../src/lib/permissions.ts'), 'utf8');
+  const body = source.slice(source.indexOf('export async function requireTripMemberRead'));
+  const fn = body.slice(0, body.indexOf('\n}\n') + 2);
+
+  it('委派 requireTripReadAccess 做共同檢查，不自己重寫', () => {
+    expect(fn).toMatch(/\brequireTripReadAccess\(/);
+    for (const dup of [/\brestrictTrip\b/, /\bisTripInDelegatedRange\b/, /\bTRIP_READ_SCOPE\b/, /DATA_NOT_FOUND/, /\.prepare\(/]) {
+      expect(fn).not.toMatch(dup);
+    }
+  });
+});

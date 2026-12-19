@@ -54,6 +54,16 @@ describe('eraseUserAccount：atomic batch', () => {
     for (const id of ['scope-b-at', 'scope-b-ch']) expect(await present('SELECT 1 FROM oauth_models WHERE id = ?', id), id).toBe(true);
   });
 
+  it('擁有的行程的分帳設定也顯式刪除', async () => {
+    const uid = 'erase-expense-u';
+    await seedUser(uid);
+    await db.prepare('INSERT INTO trips (id, name, owner_user_id) VALUES (?, ?, ?)').bind('erase-expense-trip', 'T', uid).run();
+    await db.prepare("INSERT INTO trip_expense_settings (trip_id, travel_currencies) VALUES ('erase-expense-trip', '[\"JPY\"]')").run();
+    const summary = await eraseUserAccount(db, uid);
+    expect(summary.tablesCleared['trip_expense_settings']).toBe(1);
+    expect(await present("SELECT 1 FROM trip_expense_settings WHERE trip_id = 'erase-expense-trip'")).toBe(false);
+  });
+
   it('刪不存在的 user 不炸（冪等）', async () => {
     await expect(eraseUserAccount(db, 'no-such-user')).resolves.toBeTruthy();
   });

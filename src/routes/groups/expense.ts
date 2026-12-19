@@ -8,6 +8,7 @@ import * as settings from '../handlers/trips/@id/expense-settings';
 import * as ledger from '../handlers/trips/@id/ledger';
 import * as member from '../handlers/trips/@id/expense-members/@memberId';
 import * as expense from '../handlers/trips/@id/expenses/@expenseId';
+import * as repayment from '../handlers/trips/@id/repayments/@repaymentId';
 
 export function registerExpenseRoutes(app: OpenAPIHono<AppEnv>): void {
   legacyRoute(app, {
@@ -20,7 +21,7 @@ export function registerExpenseRoutes(app: OpenAPIHono<AppEnv>): void {
   });
   legacyRoute(app, {
     method: 'patch', path: '/api/trips/:id/expense-settings', auth: 'required', handler: settings.onRequestPatch, summary: '分帳設定：修改',
-    docs: { body: S.ExpenseSettingsPatch, responses: S.responsesOf({ 200: { description: '修改後的分帳設定（version 加 1）', schema: S.ExpenseSettings } }, 400, 401, 403, 409) },
+    docs: { body: S.ExpenseSettingsPatch, responses: { ...S.responsesOf({ 200: { description: '修改後的分帳設定（version 加 1）', schema: S.ExpenseSettings } }, 400, 401, 403), 409: S.settingsConflictResponse } },
   });
   legacyRoute(app, {
     method: 'get', path: '/api/trips/:id/ledger', auth: 'required', handler: ledger.onRequestGet, summary: '帳本：整本讀取',
@@ -59,5 +60,22 @@ export function registerExpenseRoutes(app: OpenAPIHono<AppEnv>): void {
     method: 'delete', path: '/api/trips/:id/expenses/:expenseId', auth: 'required', handler: expense.onRequestDelete, summary: '支出：刪除',
     docs: { query: L.ExpectedVersionQuery, responses: L.ledgerResponses({ 200: { description: '已刪除', schema: L.ExpenseDeleted } },
       { 400: true, 401: true, 403: true, 404: true, 409: L.expenseConflictResponse }) },
+  });
+  legacyRoute(app, {
+    method: 'put', path: '/api/trips/:id/repayments/:repaymentId', auth: 'required', handler: repayment.onRequestPut, summary: '還款：新增（用戶端 UUID）',
+    docs: { body: L.RepaymentCreate, responses: L.ledgerResponses({
+      201: { description: '新增的還款（version 1）；被引用的自動帶入成員這時才存進資料庫', schema: L.Repayment },
+      200: { description: '同 id 已存在於這趟行程：回目前那筆，不比對內容', schema: L.Repayment },
+    }, { 400: L.invalidResponse, 401: true, 403: true, 404: true }) },
+  });
+  legacyRoute(app, {
+    method: 'patch', path: '/api/trips/:id/repayments/:repaymentId', auth: 'required', handler: repayment.onRequestPatch, summary: '還款：修改',
+    docs: { body: L.RepaymentPatch, responses: L.ledgerResponses({ 200: { description: '修改後的還款', schema: L.Repayment } },
+      { 400: L.invalidResponse, 401: true, 403: true, 404: true, 409: L.repaymentConflictResponse }) },
+  });
+  legacyRoute(app, {
+    method: 'delete', path: '/api/trips/:id/repayments/:repaymentId', auth: 'required', handler: repayment.onRequestDelete, summary: '還款：刪除',
+    docs: { query: L.ExpectedVersionQuery, responses: L.ledgerResponses({ 200: { description: '已刪除', schema: L.ExpenseDeleted } },
+      { 400: true, 401: true, 403: true, 404: true, 409: L.repaymentConflictResponse }) },
   });
 }

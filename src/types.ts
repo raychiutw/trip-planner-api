@@ -84,6 +84,7 @@ export const ErrorCode = {
   EXPENSE_INVALID: 'EXPENSE_INVALID',
   EXPENSE_MEMBER_IN_USE: 'EXPENSE_MEMBER_IN_USE',
   EXPENSE_MEMBER_USER_TAKEN: 'EXPENSE_MEMBER_USER_TAKEN',
+  EXPENSE_CURRENCY_IN_USE: 'EXPENSE_CURRENCY_IN_USE',
 } as const;
 
 export type ErrorCodeType = typeof ErrorCode[keyof typeof ErrorCode];
@@ -151,6 +152,7 @@ export const ERROR_MESSAGES: Record<ErrorCodeType, string> = {
   EXPENSE_INVALID: '分帳資料不符合規則',
   EXPENSE_MEMBER_IN_USE: '這位分帳成員已出現在支出或還款裡，不能刪除；可以改成取消「新支出預設包含」',
   EXPENSE_MEMBER_USER_TAKEN: '這個帳號已經對應到其他分帳成員',
+  EXPENSE_CURRENCY_IN_USE: '這個幣別已有支出或還款使用，不能從分帳設定移除',
 };
 
 // ---------------------------------------------------------------------------

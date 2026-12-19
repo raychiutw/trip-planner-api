@@ -1,4 +1,4 @@
-import type { ExpenseError } from './split-core';
+import type { ExpenseError, RepaymentError } from './split-core';
 
 export const EXPENSE_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -21,5 +21,7 @@ const SPLIT_CORE_EXPENSE_ERRORS: readonly ExpenseError[] = [
   'SPLIT_SUM_MISMATCH',
 ];
 
-export const EXPENSE_INVALID_REASONS = [...SPLIT_CORE_EXPENSE_ERRORS, 'USER_NOT_TRIP_MEMBER'] as const;
+const SPLIT_CORE_REPAYMENT_ONLY_ERRORS: readonly RepaymentError[] = ['MEMBER_UNKNOWN', 'SAME_MEMBER'];
+
+export const EXPENSE_INVALID_REASONS = [...SPLIT_CORE_EXPENSE_ERRORS, ...SPLIT_CORE_REPAYMENT_ONLY_ERRORS, 'USER_NOT_TRIP_MEMBER'] as const;
 export type ExpenseInvalidReason = (typeof EXPENSE_INVALID_REASONS)[number];

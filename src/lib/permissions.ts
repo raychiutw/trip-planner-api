@@ -319,6 +319,31 @@ export async function requireTripReadAccess(
   return { published: false, isMember: true };
 }
 
+export type TripRole = 'owner' | 'member' | 'viewer';
+
+export async function requireTripMemberRead(
+  db: D1Database,
+  auth: AuthData | null,
+  tripId: string,
+): Promise<{ role: TripRole; canWrite: boolean }> {
+  const row = await db
+    .prepare(
+      `SELECT tp.role
+       FROM trips t
+       LEFT JOIN trip_permissions tp ON tp.trip_id = t.id AND tp.user_id = ?
+       WHERE t.id = ?`,
+    )
+    .bind(auth?.userId ?? '__no_match__', tripId)
+    .first<{ role: TripRole | null }>();
+  if (!row) throw new AppError('DATA_NOT_FOUND');
+  if (!auth || auth.isServiceToken || !auth.userId) throw new AppError('PERM_DENIED');
+  if (auth.restrictTrip !== undefined && auth.restrictTrip !== tripId) throw new AppError('PERM_DENIED');
+  if (!isTripInDelegatedRange(auth, tripId)) throw new AppError('PERM_DENIED');
+  if (!hasTripScope(auth, TRIP_READ_SCOPE)) throw new AppError('PERM_DENIED');
+  if (row.role === null) throw new AppError('PERM_DENIED');
+  return { role: row.role, canWrite: row.role !== 'viewer' && hasTripScope(auth, TRIP_WRITE_SCOPE) };
+}
+
 /**
  * Returns true if the authenticated user can write to the given trip.
  * viewer role is BLOCKED here per migration 0043 ("viewer = read-only collaborator").

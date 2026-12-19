@@ -95,4 +95,33 @@ describe('委派憑證（Bot）讀寫帳本', () => {
     const ok = await run(repayments.onRequestDelete as LegacyHandlerFn, bot(OWNER, ['trips:delete']), 'DELETE', path, params, undefined, { expectedVersion: '1' });
     expect(ok.status).toBe(200);
   });
+
+  it('Bot 不能幫分帳成員對應或取消對應帳號：handler 也擋（不只靠 MCP 工具的輸入欄位）', async () => {
+    const MID = '00000000-0000-4000-8000-00000000b004';
+    const path = `/api/trips/${TRIP}/expense-members/${MID}`;
+    const params = { id: TRIP, memberId: MID };
+    const auth = bot(OWNER, ['trips:write']);
+    const put = await run(members.onRequestPut as LegacyHandlerFn, auth, 'PUT', path, params, { name: '老王', userId: userIdFor(VIEWER) });
+    expect(put.status).toBe(403);
+    expect(put.body.error.code).toBe('PERM_DENIED');
+    expect((await readLedger(auth)).body.members.some((m: { id: string }) => m.id === MID)).toBe(false);
+
+    expect((await run(members.onRequestPut as LegacyHandlerFn, auth, 'PUT', path, params, { name: '老王' })).status).toBe(201);
+    for (const userId of [userIdFor(VIEWER), null]) {
+      const patch = await run(members.onRequestPatch as LegacyHandlerFn, auth, 'PATCH', path, params, { expectedVersion: 1, userId });
+      expect(patch.status, String(userId)).toBe(403);
+    }
+    const l = (await readLedger(auth)).body;
+    expect(l.members.find((m: { id: string }) => m.id === MID)).toMatchObject({ userId: null, version: 1 });
+    const mine = l.members.find((m: { id: string }) => m.id === l.myMemberId);
+    const unlink = await run(members.onRequestPatch as LegacyHandlerFn, auth, 'PATCH', `/api/trips/${TRIP}/expense-members/${mine.id}`,
+      { id: TRIP, memberId: mine.id }, { expectedVersion: mine.version, userId: null });
+    expect(unlink.status).toBe(403);
+
+    const human = mockAuth({ email: OWNER, userId: userIdFor(OWNER) });
+    const humanUnlink = await run(members.onRequestPatch as LegacyHandlerFn, human, 'PATCH', `/api/trips/${TRIP}/expense-members/${mine.id}`,
+      { id: TRIP, memberId: mine.id }, { expectedVersion: mine.version, userId: null });
+    expect(humanUnlink.status).toBe(200);
+    expect(humanUnlink.body.userId).toBeNull();
+  });
 });

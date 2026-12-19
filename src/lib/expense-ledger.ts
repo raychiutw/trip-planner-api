@@ -291,6 +291,12 @@ function assertUserAssignable(state: MemberState, userId: string, selfId: string
   }
 }
 
+function assertNotBotUserLink(auth: AuthData, rawBody: unknown): void {
+  if (auth.delegated && rawBody !== null && typeof rawBody === 'object' && 'userId' in rawBody) {
+    throw new AppError('PERM_DENIED', 'Bot 不能對應或取消對應分帳成員的帳號');
+  }
+}
+
 function staleMember(current: MemberView): never {
   throw new AppError('STALE_ENTRY', `current version ${current.version}`, { current });
 }
@@ -325,6 +331,7 @@ export interface WriteResult<T> {
 
 export async function createMember(db: D1Database, auth: AuthData, tripId: string, id: string, rawBody: unknown): Promise<WriteResult<MemberView>> {
   assertEntityId(id);
+  assertNotBotUserLink(auth, rawBody);
   const owner = await storedMemberOwner(db, id);
   if (owner && (owner.trip_id !== tripId || owner.deleted_at !== null)) throw new AppError('DATA_NOT_FOUND');
   const state = await loadMemberState(db, tripId);
@@ -357,6 +364,7 @@ export async function createMember(db: D1Database, auth: AuthData, tripId: strin
 
 export async function patchMember(db: D1Database, auth: AuthData, tripId: string, id: string, rawBody: unknown): Promise<MemberView> {
   assertEntityId(id);
+  assertNotBotUserLink(auth, rawBody);
   const body = requireObjectBody(rawBody);
   const expectedVersion = parseExpectedVersion(body.expectedVersion, 0);
   const fields = parseMemberFields(body);

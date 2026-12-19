@@ -1,5 +1,6 @@
 import { CURRENCIES, type Currency } from '../lib/currencies';
-import { formatMinorUnits, settle, type Expense, type Repayment } from '../lib/split-core';
+import { settle, type Expense, type Repayment } from '../lib/split-core';
+import { formatMoney as money, formatSplitValue } from './expense-input';
 
 interface LedgerSettings {
   homeCurrency: string;
@@ -30,8 +31,6 @@ function currencyOf(code: string): Currency {
   return c;
 }
 
-const money = (amount: number, code: string): string => formatMinorUnits(amount, currencyOf(code));
-
 function usedCurrencies(ledger: Ledger): Array<{ code: string; name: string; decimals: number }> {
   const { settings } = ledger;
   const codes = [
@@ -48,19 +47,27 @@ function usedCurrencies(ledger: Ledger): Array<{ code: string; name: string; dec
   });
 }
 
+export function presentExpense(data: unknown): unknown {
+  const e = data as LedgerExpense;
+  return {
+    ...e,
+    amount: money(e.amount, e.currency),
+    splits: e.splits.map((s) => (s.value === undefined ? s : { ...s, value: formatSplitValue(e.splitMethod, s.value, e.currency) })),
+  };
+}
+
+export function presentRepayment(data: unknown): unknown {
+  const r = data as LedgerRepayment;
+  return { ...r, amount: money(r.amount, r.currency) };
+}
+
 export function presentLedger(data: unknown): unknown {
   const ledger = data as Ledger;
   return {
     ...ledger,
     currencies: usedCurrencies(ledger),
-    expenses: ledger.expenses.map((e) => ({
-      ...e,
-      amount: money(e.amount, e.currency),
-      splits: e.splitMethod === 'exact'
-        ? e.splits.map((s) => ({ ...s, value: money(s.value ?? 0, e.currency) }))
-        : e.splits,
-    })),
-    ...(ledger.repayments ? { repayments: ledger.repayments.map((r) => ({ ...r, amount: money(r.amount, r.currency) })) } : {}),
+    expenses: ledger.expenses.map(presentExpense),
+    ...(ledger.repayments ? { repayments: ledger.repayments.map(presentRepayment) } : {}),
   };
 }
 

@@ -85,6 +85,20 @@ describe('eraseUserAccount：atomic batch', () => {
     expect(summary.tablesCleared['trip_expense_members(unlinked)']).toBe(1);
   });
 
+  it('擁有的行程的還款顯式刪除；在別人行程裡的還款保留、建立者與修改者清空', async () => {
+    const uid = 'erase-repay-u';
+    const other = 'erase-repay-other';
+    await seedUser(uid); await seedUser(other);
+    await db.prepare('INSERT INTO trips (id, name, owner_user_id) VALUES (?, ?, ?), (?, ?, ?)').bind('erase-repay-mine', 'M', uid, 'erase-repay-theirs', 'T', other).run();
+    await db.prepare(`INSERT INTO trip_expense_repayments (id, trip_id, currency, amount, from_id, to_id, date, created_by, updated_by) VALUES
+      ('erp-1', 'erase-repay-mine', 'TWD', 1, 'a', 'b', '2027-01-01', ?, ?), ('erp-2', 'erase-repay-theirs', 'TWD', 1, 'a', 'b', '2027-01-01', ?, ?)`)
+      .bind(uid, uid, uid, other).run();
+    const summary = await eraseUserAccount(db, uid);
+    expect(summary.tablesCleared['trip_expense_repayments']).toBe(1);
+    expect(await present("SELECT 1 FROM trip_expense_repayments WHERE id = 'erp-1'")).toBe(false);
+    expect(await db.prepare("SELECT created_by, updated_by FROM trip_expense_repayments WHERE id = 'erp-2'").first()).toEqual({ created_by: null, updated_by: other });
+  });
+
   it('刪不存在的 user 不炸（冪等）', async () => {
     await expect(eraseUserAccount(db, 'no-such-user')).resolves.toBeTruthy();
   });

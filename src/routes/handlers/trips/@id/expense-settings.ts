@@ -3,6 +3,7 @@ import { auditActor, logAudit } from '../../../../lib/audit';
 import { requireAuth, requireTripMemberRead, requireTripWrite } from '../../../../lib/permissions';
 import { isSupportedCurrency, isValidRate } from '../../../../lib/currencies';
 import { parseJsonBody } from '../../../../lib/utils';
+import { currenciesInUse } from '../../../../lib/expense-ledger';
 import { loadSettingsRow as loadRow, presentSettings as present, type SettingsRow } from '../../../../lib/expense-settings';
 import type { Env } from '../../../../env';
 
@@ -85,6 +86,13 @@ export const onRequestPatch: PagesFunction<Env> = async (context) => {
   const oldRow = await loadRow(db, tripId);
   const current = present(tripId, oldRow);
   const { expectedVersion, next } = parsePatch(body, current);
+  const kept = new Set([next.homeCurrency, ...next.travelCurrencies]);
+  const removed = [current.homeCurrency, ...current.travelCurrencies].filter((c) => !kept.has(c));
+  if (removed.length > 0) {
+    const used = await currenciesInUse(db, tripId);
+    const blocked = removed.filter((c) => used.has(c));
+    if (blocked.length > 0) throw new AppError('EXPENSE_CURRENCY_IN_USE', blocked.join(','), { currencies: blocked });
+  }
 
   const values = [next.homeCurrency, JSON.stringify(next.travelCurrencies), next.settlementCurrency, JSON.stringify(next.rates)];
   const row = oldRow

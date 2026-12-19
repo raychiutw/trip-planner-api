@@ -46,7 +46,7 @@ export interface ErasureSummary {
  * 但我們仍顯式刪 —— 見檔頭③。
  */
 const TRIP_CHILD_TABLES = [
-  'trip_days', 'trip_destinations', 'trip_emergency_contacts', 'trip_expenses', 'trip_expense_members', 'trip_expense_settings',
+  'trip_days', 'trip_destinations', 'trip_emergency_contacts', 'trip_expenses', 'trip_expense_repayments', 'trip_expense_members', 'trip_expense_settings',
   'trip_flights', 'trip_health_reports', 'trip_invitations', 'trip_lodgings',
   'trip_note_ai_exclusions', 'trip_note_ai_jobs', 'trip_pois', 'trip_pretrip_notes', 'trip_reservations',
   'trip_segments', 'trip_shares',
@@ -110,6 +110,8 @@ export async function eraseUserAccount(db: D1Database, userId: string): Promise<
   addFor('trip_expense_members', 'trip_expense_members(updated_by)', 'UPDATE trip_expense_members SET updated_by = NULL WHERE updated_by = ?', userId);
   addFor('trip_expenses', 'trip_expenses(created_by)', 'UPDATE trip_expenses SET created_by = NULL WHERE created_by = ?', userId);
   addFor('trip_expenses', 'trip_expenses(updated_by)', 'UPDATE trip_expenses SET updated_by = NULL WHERE updated_by = ?', userId);
+  addFor('trip_expense_repayments', 'trip_expense_repayments(created_by)', 'UPDATE trip_expense_repayments SET created_by = NULL WHERE created_by = ?', userId);
+  addFor('trip_expense_repayments', 'trip_expense_repayments(updated_by)', 'UPDATE trip_expense_repayments SET updated_by = NULL WHERE updated_by = ?', userId);
   for (const table of USER_ORPHAN_TABLES) add(table, `DELETE FROM ${table} WHERE user_id = ?`, userId);
   add('oauth_models', OAUTH_MODELS_ERASE_SQL, userId, userId);
   if (user?.email) {

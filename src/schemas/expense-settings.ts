@@ -43,3 +43,17 @@ export const ExpenseSettingsPatch = z.object({
   settlementCurrency: CurrencyCode.nullable().optional().openapi({ description: '必須是本國幣別或旅行幣別之一；null＝不合併結算（此時 rates 必須為空）' }),
   rates: z.partialRecord(CurrencyCode, Rate).optional().openapi({ description: '整份取代。鍵必須是本國幣別或旅行幣別、且不是結算幣別' }),
 }).openapi('ExpenseSettingsPatch', { description: '只改送出的欄位，至少要有一個；檢查以修改後的整份設定為準' });
+
+export const ExpenseCurrencyInUseError = z.object({
+  error: z.object({
+    code: z.literal('EXPENSE_CURRENCY_IN_USE'),
+    currencies: z.array(z.string()).openapi({ description: '已有支出或還款使用、因此不能移除的幣別' }),
+    message: z.string(),
+    detail: z.string().optional(),
+  }),
+}).openapi('ExpenseCurrencyInUseError');
+
+export const settingsConflictResponse = {
+  description: '版本衝突（STALE_ENTRY）：expectedVersion 與目前的 version 不符；或要移除的本國、旅行幣別已有支出或還款使用（EXPENSE_CURRENCY_IN_USE，error.currencies 列出這些幣別）',
+  schema: z.union([ExpenseCurrencyInUseError, ApiError]),
+};

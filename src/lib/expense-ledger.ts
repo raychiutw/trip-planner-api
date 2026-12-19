@@ -12,7 +12,7 @@ import {
   TITLE_MAX,
   type ExpenseInvalidReason,
 } from './expense-ledger-rules';
-import { validateExpense, type Split, type SplitMethod } from './split-core';
+import { validateExpense, validateRepayment, type Split, type SplitMethod } from './split-core';
 
 const MEMBER_ID_NAMESPACE = '6f1b8a52-3c1d-5e0a-9b7e-2d4c8f9a1e30';
 const NOW = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
@@ -152,8 +152,9 @@ interface ExpenseRow {
   updated_at: string;
 }
 
+const botOf = (name: string | null, credentialId: string | null) => (name !== null && credentialId !== null ? { name, credentialId } : null);
+
 function presentExpense(row: ExpenseRow) {
-  const bot = (name: string | null, credentialId: string | null) => (name !== null && credentialId !== null ? { name, credentialId } : null);
   return {
     id: row.id,
     currency: row.currency,
@@ -167,8 +168,47 @@ function presentExpense(row: ExpenseRow) {
     note: row.note,
     createdBy: row.created_by,
     updatedBy: row.updated_by,
-    createdByBot: bot(row.created_by_bot_name, row.created_by_credential_id),
-    updatedByBot: bot(row.updated_by_bot_name, row.updated_by_credential_id),
+    createdByBot: botOf(row.created_by_bot_name, row.created_by_credential_id),
+    updatedByBot: botOf(row.updated_by_bot_name, row.updated_by_credential_id),
+    version: row.version,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+interface RepaymentRow {
+  id: string;
+  trip_id: string;
+  currency: string;
+  amount: number;
+  from_id: string;
+  to_id: string;
+  date: string | null;
+  note: string | null;
+  created_by: string | null;
+  updated_by: string | null;
+  created_by_bot_name: string | null;
+  created_by_credential_id: string | null;
+  updated_by_bot_name: string | null;
+  updated_by_credential_id: string | null;
+  version: number;
+  created_at: string;
+  updated_at: string;
+}
+
+function presentRepayment(row: RepaymentRow) {
+  return {
+    id: row.id,
+    currency: row.currency,
+    amount: row.amount,
+    fromId: row.from_id,
+    toId: row.to_id,
+    date: row.date,
+    note: row.note,
+    createdBy: row.created_by,
+    updatedBy: row.updated_by,
+    createdByBot: botOf(row.created_by_bot_name, row.created_by_credential_id),
+    updatedByBot: botOf(row.updated_by_bot_name, row.updated_by_credential_id),
     version: row.version,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -176,10 +216,11 @@ function presentExpense(row: ExpenseRow) {
 }
 
 export async function readLedger(db: D1Database, auth: AuthData, tripId: string, canWrite: boolean) {
-  const [state, settingsRow, expensesRes] = await Promise.all([
+  const [state, settingsRow, expensesRes, repaymentsRes] = await Promise.all([
     loadMemberState(db, tripId),
     loadSettingsRow(db, tripId),
     db.prepare('SELECT * FROM trip_expenses WHERE trip_id = ? ORDER BY date IS NULL, date, created_at, id').bind(tripId).all<ExpenseRow>(),
+    db.prepare('SELECT * FROM trip_expense_repayments WHERE trip_id = ? ORDER BY date IS NULL, date, created_at, id').bind(tripId).all<RepaymentRow>(),
   ]);
   const me = state.live.find((m) => m.userId !== null && m.userId === auth.userId);
   return {
@@ -187,6 +228,7 @@ export async function readLedger(db: D1Database, auth: AuthData, tripId: string,
     settings: presentSettings(tripId, settingsRow),
     members: state.live,
     expenses: (expensesRes.results ?? []).map(presentExpense),
+    repayments: (repaymentsRes.results ?? []).map(presentRepayment),
     myMemberId: me?.id ?? null,
     canWrite,
   };
@@ -357,9 +399,20 @@ async function memberInUse(db: D1Database, tripId: string, id: string): Promise<
   const row = await db.prepare(
     `SELECT 1 FROM trip_expenses e
      WHERE e.trip_id = ? AND (e.payer_id = ? OR EXISTS (SELECT 1 FROM json_each(e.splits) j WHERE json_extract(j.value, '$.memberId') = ?))
+     UNION ALL
+     SELECT 1 FROM trip_expense_repayments r WHERE r.trip_id = ? AND (r.from_id = ? OR r.to_id = ?)
      LIMIT 1`,
-  ).bind(tripId, id, id).first();
+  ).bind(tripId, id, id, tripId, id, id).first();
   return !!row;
+}
+
+export async function currenciesInUse(db: D1Database, tripId: string): Promise<Set<string>> {
+  const res = await db.prepare(
+    `SELECT currency FROM trip_expenses WHERE trip_id = ?
+     UNION
+     SELECT currency FROM trip_expense_repayments WHERE trip_id = ?`,
+  ).bind(tripId, tripId).all<{ currency: string }>();
+  return new Set((res.results ?? []).map((r) => r.currency));
 }
 
 export async function deleteMember(db: D1Database, auth: AuthData, tripId: string, id: string, expected: unknown): Promise<{ id: string; deleted: true }> {
@@ -468,13 +521,14 @@ async function checkExpenseRules(db: D1Database, tripId: string, id: string, exp
   return splits;
 }
 
-function materializeReferenced(db: D1Database, tripId: string, state: MemberState, expense: FullExpense, actor: string | null): D1PreparedStatement[] {
-  const referenced = new Set([expense.payerId, ...expense.splits.map((s) => s.memberId)]);
-  return [...referenced].flatMap((memberId) => {
+function materializeReferenced(db: D1Database, tripId: string, state: MemberState, memberIds: string[], actor: string | null): D1PreparedStatement[] {
+  return [...new Set(memberIds)].flatMap((memberId) => {
     const view = state.derived.get(memberId);
     return view ? [insertMemberStmt(db, tripId, view, actor)] : [];
   });
 }
+
+const expenseMemberIds = (expense: FullExpense) => [expense.payerId, ...expense.splits.map((s) => s.memberId)];
 
 async function loadExpenseRow(db: D1Database, id: string): Promise<ExpenseRow | null> {
   return db.prepare('SELECT * FROM trip_expenses WHERE id = ?').bind(id).first<ExpenseRow>();
@@ -503,7 +557,7 @@ export async function createExpense(db: D1Database, auth: AuthData, tripId: stri
   const actor = auth.userId ?? null;
   const bot = botSourceFromAuth(auth);
   const results = await db.batch([
-    ...materializeReferenced(db, tripId, state, expense, actor),
+    ...materializeReferenced(db, tripId, state, expenseMemberIds(expense), actor),
     db.prepare(
       `INSERT INTO trip_expenses
          (id, trip_id, currency, amount, payer_id, split_method, splits, title, date, category, note,
@@ -546,7 +600,7 @@ export async function patchExpense(db: D1Database, auth: AuthData, tripId: strin
   const actor = auth.userId ?? null;
   const bot = botSourceFromAuth(auth);
   const results = await db.batch([
-    ...materializeReferenced(db, tripId, state, expense, actor),
+    ...materializeReferenced(db, tripId, state, expenseMemberIds(expense), actor),
     db.prepare(
       `UPDATE trip_expenses
        SET currency = ?, amount = ?, payer_id = ?, split_method = ?, splits = ?, title = ?, date = ?, category = ?, note = ?,
@@ -570,5 +624,145 @@ export async function deleteExpense(db: D1Database, tripId: string, id: string, 
   if (current.version !== expectedVersion) staleExpense(current);
   const res = await db.prepare('DELETE FROM trip_expenses WHERE id = ? AND trip_id = ? AND version = ?').bind(id, tripId, expectedVersion).run();
   if (!res.meta?.changes) staleExpense(await loadTripExpense(db, tripId, id));
+  return { id, deleted: true };
+}
+
+interface RepaymentFields {
+  currency?: string;
+  amount?: number;
+  fromId?: string;
+  toId?: string;
+  date?: string;
+  note?: string | null;
+}
+
+type FullRepayment = Required<RepaymentFields>;
+
+const REPAYMENT_FIELDS = ['currency', 'amount', 'fromId', 'toId', 'date', 'note'] as const;
+const REQUIRED_REPAYMENT_FIELDS = ['currency', 'amount', 'fromId', 'toId', 'date'] as const;
+
+function parseRepaymentFields(body: Body): RepaymentFields {
+  const out: RepaymentFields = {};
+  if ('currency' in body) {
+    if (!isSupportedCurrency(body.currency)) invalid('currency 不在幣別清單內');
+    out.currency = body.currency;
+  }
+  if ('amount' in body) {
+    if (typeof body.amount !== 'number') invalid('amount 必須是數字（最小單位整數）');
+    out.amount = body.amount;
+  }
+  for (const f of ['fromId', 'toId'] as const) {
+    if (f in body) {
+      if (typeof body[f] !== 'string') invalid(`${f} 必須是字串`);
+      out[f] = body[f] as string;
+    }
+  }
+  if ('date' in body) {
+    if (typeof body.date !== 'string' || !isRealDate(body.date)) invalid('date 必須是 YYYY-MM-DD');
+    out.date = body.date;
+  }
+  if ('note' in body) out.note = optionalText(body, 'note', NOTE_MAX);
+  return out;
+}
+
+async function checkRepaymentRules(db: D1Database, tripId: string, id: string, repayment: FullRepayment, state: MemberState): Promise<void> {
+  const settings = presentSettings(tripId, await loadSettingsRow(db, tripId));
+  const error = validateRepayment(
+    { id, currency: repayment.currency, amount: repayment.amount, fromId: repayment.fromId, toId: repayment.toId },
+    { memberIds: state.live.map((m) => m.id), allowedCurrencies: [settings.homeCurrency, ...settings.travelCurrencies] },
+  );
+  if (error) ruleBroken(error);
+}
+
+async function loadRepaymentRow(db: D1Database, id: string): Promise<RepaymentRow | null> {
+  return db.prepare('SELECT * FROM trip_expense_repayments WHERE id = ?').bind(id).first<RepaymentRow>();
+}
+
+async function loadTripRepayment(db: D1Database, tripId: string, id: string): Promise<RepaymentRow> {
+  const row = await loadRepaymentRow(db, id);
+  if (!row || row.trip_id !== tripId) throw new AppError('DATA_NOT_FOUND');
+  return row;
+}
+
+function staleRepayment(row: RepaymentRow): never {
+  throw new AppError('STALE_ENTRY', `current version ${row.version}`, { current: presentRepayment(row) });
+}
+
+export type RepaymentView = ReturnType<typeof presentRepayment>;
+
+export async function createRepayment(db: D1Database, auth: AuthData, tripId: string, id: string, rawBody: unknown): Promise<WriteResult<RepaymentView>> {
+  assertEntityId(id);
+  const existing = await loadRepaymentRow(db, id);
+  if (existing) {
+    if (existing.trip_id !== tripId) throw new AppError('DATA_NOT_FOUND');
+    return { status: 200, body: presentRepayment(existing) };
+  }
+  const body = requireObjectBody(rawBody);
+  for (const f of REQUIRED_REPAYMENT_FIELDS) if (!(f in body)) invalid(`${f} 必填`);
+  const repayment: FullRepayment = { note: null, ...parseRepaymentFields(body) } as FullRepayment;
+  const state = await loadMemberState(db, tripId);
+  await checkRepaymentRules(db, tripId, id, repayment, state);
+
+  const actor = auth.userId ?? null;
+  const bot = botSourceFromAuth(auth);
+  const results = await db.batch([
+    ...materializeReferenced(db, tripId, state, [repayment.fromId, repayment.toId], actor),
+    db.prepare(
+      `INSERT INTO trip_expense_repayments
+         (id, trip_id, currency, amount, from_id, to_id, date, note,
+          created_by, updated_by, created_by_bot_name, created_by_credential_id, updated_by_bot_name, updated_by_credential_id, version)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+       ON CONFLICT(id) DO NOTHING RETURNING *`,
+    ).bind(
+      id, tripId, repayment.currency, repayment.amount, repayment.fromId, repayment.toId, repayment.date, repayment.note,
+      actor, actor, bot?.name ?? null, bot?.credentialId ?? null, bot?.name ?? null, bot?.credentialId ?? null,
+    ),
+  ]);
+  const row = results[results.length - 1]!.results?.[0] as RepaymentRow | undefined;
+  if (!row) return createRepayment(db, auth, tripId, id, rawBody);
+  return { status: 201, body: presentRepayment(row) };
+}
+
+export async function patchRepayment(db: D1Database, auth: AuthData, tripId: string, id: string, rawBody: unknown): Promise<RepaymentView> {
+  assertEntityId(id);
+  const body = requireObjectBody(rawBody);
+  const expectedVersion = parseExpectedVersion(body.expectedVersion, 1);
+  const fields = parseRepaymentFields(body);
+  if (!REPAYMENT_FIELDS.some((f) => f in body)) invalid('沒有可修改的欄位');
+  const current = await loadTripRepayment(db, tripId, id);
+  if (current.version !== expectedVersion) staleRepayment(current);
+  const before = presentRepayment(current);
+  const repayment: FullRepayment = {
+    currency: before.currency, amount: before.amount, fromId: before.fromId, toId: before.toId, date: before.date ?? '', note: before.note, ...fields,
+  };
+  const state = await loadMemberState(db, tripId);
+  await checkRepaymentRules(db, tripId, id, repayment, state);
+
+  const actor = auth.userId ?? null;
+  const bot = botSourceFromAuth(auth);
+  const results = await db.batch([
+    ...materializeReferenced(db, tripId, state, [repayment.fromId, repayment.toId], actor),
+    db.prepare(
+      `UPDATE trip_expense_repayments
+       SET currency = ?, amount = ?, from_id = ?, to_id = ?, date = ?, note = ?,
+           updated_by = ?, updated_by_bot_name = ?, updated_by_credential_id = ?, version = version + 1, updated_at = ${NOW}
+       WHERE id = ? AND trip_id = ? AND version = ? RETURNING *`,
+    ).bind(
+      repayment.currency, repayment.amount, repayment.fromId, repayment.toId, repayment.date, repayment.note,
+      actor, bot?.name ?? null, bot?.credentialId ?? null, id, tripId, expectedVersion,
+    ),
+  ]);
+  const row = results[results.length - 1]!.results?.[0] as RepaymentRow | undefined;
+  if (!row) staleRepayment(await loadTripRepayment(db, tripId, id));
+  return presentRepayment(row);
+}
+
+export async function deleteRepayment(db: D1Database, tripId: string, id: string, expected: unknown): Promise<{ id: string; deleted: true }> {
+  assertEntityId(id);
+  const expectedVersion = parseExpectedVersion(expected, 1);
+  const current = await loadTripRepayment(db, tripId, id);
+  if (current.version !== expectedVersion) staleRepayment(current);
+  const res = await db.prepare('DELETE FROM trip_expense_repayments WHERE id = ? AND trip_id = ? AND version = ?').bind(id, tripId, expectedVersion).run();
+  if (!res.meta?.changes) staleRepayment(await loadTripRepayment(db, tripId, id));
   return { id, deleted: true };
 }

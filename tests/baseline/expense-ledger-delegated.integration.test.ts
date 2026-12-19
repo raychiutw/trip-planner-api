@@ -5,6 +5,7 @@ import { callHandler, type LegacyHandlerFn } from '../../src/mcp/call-handler';
 import { onRequestGet as ledgerGet } from '../../src/routes/handlers/trips/@id/ledger';
 import * as expenses from '../../src/routes/handlers/trips/@id/expenses/@expenseId';
 import * as members from '../../src/routes/handlers/trips/@id/expense-members/@memberId';
+import * as repayments from '../../src/routes/handlers/trips/@id/repayments/@repaymentId';
 import type { AuthData, TripRange } from '../../src/env';
 
 const OWNER = 'led-bot-owner@test.com';
@@ -76,6 +77,22 @@ describe('委派憑證（Bot）讀寫帳本', () => {
     const denied = await run(expenses.onRequestDelete as LegacyHandlerFn, bot(OWNER, ['trips:write']), 'DELETE', path, params, undefined, { expectedVersion: '2' });
     expect(denied.status).toBe(403);
     const ok = await run(expenses.onRequestDelete as LegacyHandlerFn, bot(OWNER, ['trips:delete']), 'DELETE', path, params, undefined, { expectedVersion: '2' });
+    expect(ok.status).toBe(200);
+  });
+
+  it('還款：trips:write 新增時記下 Bot 來源；刪除需要 trips:delete', async () => {
+    const RID = '00000000-0000-4000-8000-00000000b003';
+    const path = `/api/trips/${TRIP}/repayments/${RID}`;
+    const params = { id: TRIP, repaymentId: RID };
+    const l = (await readLedger(bot(OWNER, ['trips:read']))).body;
+    const other = (l.members as Array<{ id: string }>).find((m) => m.id !== l.myMemberId)!.id;
+    const put = await run(repayments.onRequestPut as LegacyHandlerFn, bot(OWNER, ['trips:write']), 'PUT', path, params,
+      { currency: 'TWD', amount: 300, fromId: other, toId: l.myMemberId, date: '2027-03-01' });
+    expect(put.status).toBe(201);
+    expect(put.body).toMatchObject({ createdBy: userIdFor(OWNER), createdByBot: { name: 'MuseBot', credentialId: 'pat-ledger' }, updatedByBot: { name: 'MuseBot', credentialId: 'pat-ledger' } });
+    const denied = await run(repayments.onRequestDelete as LegacyHandlerFn, bot(OWNER, ['trips:write']), 'DELETE', path, params, undefined, { expectedVersion: '1' });
+    expect(denied.status).toBe(403);
+    const ok = await run(repayments.onRequestDelete as LegacyHandlerFn, bot(OWNER, ['trips:delete']), 'DELETE', path, params, undefined, { expectedVersion: '1' });
     expect(ok.status).toBe(200);
   });
 });

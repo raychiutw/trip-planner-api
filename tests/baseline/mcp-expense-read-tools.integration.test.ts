@@ -144,6 +144,32 @@ describe('getExpenseSettlement', () => {
   });
 });
 
+describe('還款計入整本帳與結算', () => {
+  const R1 = '00000000-0000-4000-8000-00000000e101';
+  const R2 = '00000000-0000-4000-8000-00000000e102';
+
+  it('整本帳的還款金額是十進位字串；照建議轉帳記還款後全部結清', async () => {
+    await setSettlement(null, {});
+    await rest('PUT', `/api/trips/${TRIP}/repayments/${R1}`, { currency: 'HKD', amount: 3755, fromId: memberMid, toId: ownerMid, date: '2026-04-05' });
+    await rest('PUT', `/api/trips/${TRIP}/repayments/${R2}`, { currency: 'TWD', amount: 450, fromId: ownerMid, toId: memberMid, date: '2026-04-06' });
+
+    const ledger = data(await call(OWNER, ['trips:read'], 'getExpenseLedger', { tripId: TRIP }));
+    expect(ledger.repayments.map((r: any) => [r.id, r.currency, r.amount, r.fromId, r.toId])).toEqual([
+      [R1, 'HKD', '37.55', memberMid, ownerMid], [R2, 'TWD', '450', ownerMid, memberMid],
+    ]);
+
+    const body = data(await call(OWNER, ['trips:read'], 'getExpenseSettlement', { tripId: TRIP }));
+    expect(body.settled).toBe(true);
+    const [hkd, twd] = body.byCurrency;
+    expect(hkd.balances[1]).toEqual({ memberId: memberMid, paid: '50.00', owed: '87.55', sent: '37.55', received: '0.00', net: '0.00' });
+    expect(hkd.transfers).toEqual([]);
+    expect(twd.transfers).toEqual([]);
+
+    await rest('DELETE', `/api/trips/${TRIP}/repayments/${R1}?expectedVersion=1`, undefined);
+    await rest('DELETE', `/api/trips/${TRIP}/repayments/${R2}?expectedVersion=1`, undefined);
+  });
+});
+
 describe('權限：存取範圍與成員角色的交集', () => {
   const TOOLS = ['getExpenseLedger', 'getExpenseSettlement'];
 

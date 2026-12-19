@@ -9,7 +9,9 @@ const REGISTRY_FILE = path.join(SRC_DIR, 'lib/expense-tables.ts');
 
 const FIRST_SPLIT_ERA_MIGRATION = 113;
 const NON_EXPENSE_TABLES_SINCE_SPLIT: readonly string[] = [];
-const GATE_EXEMPT: Record<string, string> = {};
+const GATE_EXEMPT: Record<string, string> = {
+  'routes/handlers/account/index.ts': '帳號刪除（lib/erasure.ts）：刪除自己擁有的行程的分帳列，並取消在別人行程裡的分帳成員對應；不是讀寫某趟行程的帳本',
+};
 
 const FORBIDDEN_IN_HANDLER: Array<{ pattern: RegExp; reason: string }> = [
   { pattern: /\brequireTripReadAccess\b/, reason: '已發布行程會放行非成員，改用 requireTripMemberRead' },

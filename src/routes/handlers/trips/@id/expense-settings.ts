@@ -3,39 +3,11 @@ import { auditActor, logAudit } from '../../../../lib/audit';
 import { requireAuth, requireTripMemberRead, requireTripWrite } from '../../../../lib/permissions';
 import { isSupportedCurrency, isValidRate } from '../../../../lib/currencies';
 import { parseJsonBody } from '../../../../lib/utils';
+import { loadSettingsRow as loadRow, presentSettings as present, type SettingsRow } from '../../../../lib/expense-settings';
 import type { Env } from '../../../../env';
-
-interface SettingsRow {
-  trip_id: string;
-  home_currency: string;
-  travel_currencies: string;
-  settlement_currency: string | null;
-  rates: string;
-  version: number;
-  updated_at: string;
-}
-
-function present(tripId: string, row: SettingsRow | null) {
-  if (!row) {
-    return { tripId, homeCurrency: 'TWD', travelCurrencies: [], settlementCurrency: null, rates: {}, version: 0, updatedAt: null };
-  }
-  return {
-    tripId,
-    homeCurrency: row.home_currency,
-    travelCurrencies: JSON.parse(row.travel_currencies) as string[],
-    settlementCurrency: row.settlement_currency,
-    rates: JSON.parse(row.rates) as Record<string, string>,
-    version: row.version,
-    updatedAt: row.updated_at,
-  };
-}
 
 function respond(body: unknown): Response {
   return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
-}
-
-async function loadRow(db: D1Database, tripId: string): Promise<SettingsRow | null> {
-  return db.prepare('SELECT * FROM trip_expense_settings WHERE trip_id = ?').bind(tripId).first<SettingsRow>();
 }
 
 export const onRequestGet: PagesFunction<Env> = async (context) => {

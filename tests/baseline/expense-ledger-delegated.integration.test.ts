@@ -1,0 +1,81 @@
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { createTestDb, disposeMiniflare } from './setup';
+import { mockAuth, mockEnv, seedTrip, seedUser, userIdFor } from './helpers';
+import { callHandler, type LegacyHandlerFn } from '../../src/mcp/call-handler';
+import { onRequestGet as ledgerGet } from '../../src/routes/handlers/trips/@id/ledger';
+import * as expenses from '../../src/routes/handlers/trips/@id/expenses/@expenseId';
+import * as members from '../../src/routes/handlers/trips/@id/expense-members/@memberId';
+import type { AuthData, TripRange } from '../../src/env';
+
+const OWNER = 'led-bot-owner@test.com';
+const VIEWER = 'led-bot-viewer@test.com';
+const STRANGER = 'led-bot-stranger@test.com';
+const TRIP = 'led-bot-trip';
+const PUB = 'led-bot-pub';
+const EID = '00000000-0000-4000-8000-00000000b001';
+
+let db: D1Database;
+
+const bot = (email: string, scopes: string[], tripRange: TripRange = { kind: 'all' }): AuthData =>
+  mockAuth({ email, userId: userIdFor(email), scopes, delegated: { kind: 'access_token', credentialId: 'pat-ledger', tripRange, name: 'MuseBot' } });
+
+async function run(handler: LegacyHandlerFn, auth: AuthData, method: 'GET' | 'PUT' | 'PATCH' | 'DELETE', path: string, params: Record<string, string>, body?: unknown, query?: Record<string, string>) {
+  const env = mockEnv(db);
+  const res = await callHandler(handler, { auth, env, request: new Request('https://test.com/mcp'), waitUntil: () => {} }, { method, path, params, body, query });
+  return { status: res.status, body: await res.json() as Record<string, any> };
+}
+
+const readLedger = (auth: AuthData, trip = TRIP) => run(ledgerGet as LegacyHandlerFn, auth, 'GET', `/api/trips/${trip}/ledger`, { id: trip });
+
+beforeAll(async () => {
+  db = await createTestDb();
+  await seedTrip(db, { id: TRIP, owner: OWNER, published: 0 });
+  await seedTrip(db, { id: PUB, owner: OWNER, published: 1 });
+  for (const email of [VIEWER, STRANGER]) await seedUser(db, email);
+  await db.prepare('INSERT INTO trip_permissions (user_id, trip_id, role) VALUES (?, ?, ?)').bind(userIdFor(VIEWER), TRIP, 'viewer').run();
+});
+
+afterAll(async () => {
+  await disposeMiniflare();
+});
+
+describe('委派憑證（Bot）讀寫帳本', () => {
+  it('trips:read 讀得到整本帳但不能寫；非成員讀不到已發布行程；行程範圍外讀不到', async () => {
+    const ro = await readLedger(bot(OWNER, ['trips:read']));
+    expect(ro.status).toBe(200);
+    expect(ro.body.canWrite).toBe(false);
+    expect((await readLedger(bot(STRANGER, ['trips:read']), PUB)).status).toBe(403);
+    expect((await readLedger(bot(OWNER, ['trips:read'], { kind: 'selected', tripIds: [PUB] }))).status).toBe(403);
+    expect((await readLedger(bot(OWNER, ['trips:manage']))).status).toBe(403);
+  });
+
+  it('trips:write 新增與修改支出時記下 Bot 來源（名稱＋憑證 id），建立者仍是憑證的主人', async () => {
+    const auth = bot(OWNER, ['trips:write']);
+    const me = (await readLedger(auth)).body.myMemberId as string;
+    const put = await run(expenses.onRequestPut as LegacyHandlerFn, auth, 'PUT', `/api/trips/${TRIP}/expenses/${EID}`, { id: TRIP, expenseId: EID },
+      { currency: 'TWD', amount: 500, payerId: me, splitMethod: 'equal', splits: [{ memberId: me }] });
+    expect(put.status).toBe(201);
+    expect(put.body).toMatchObject({ createdBy: userIdFor(OWNER), createdByBot: { name: 'MuseBot', credentialId: 'pat-ledger' }, updatedByBot: { name: 'MuseBot', credentialId: 'pat-ledger' } });
+
+    const human = mockAuth({ email: OWNER, userId: userIdFor(OWNER) });
+    const patch = await run(expenses.onRequestPatch as LegacyHandlerFn, human, 'PATCH', `/api/trips/${TRIP}/expenses/${EID}`, { id: TRIP, expenseId: EID }, { expectedVersion: 1, title: '人工改' });
+    expect(patch.status).toBe(200);
+    expect(patch.body).toMatchObject({ createdByBot: { name: 'MuseBot' }, updatedByBot: null, updatedBy: userIdFor(OWNER) });
+  });
+
+  it('viewer 的 Bot 即使有 trips:write 也寫不了', async () => {
+    const auth = bot(VIEWER, ['trips:write']);
+    const res = await run(members.onRequestPut as LegacyHandlerFn, auth, 'PUT', `/api/trips/${TRIP}/expense-members/00000000-0000-4000-8000-00000000b002`,
+      { id: TRIP, memberId: '00000000-0000-4000-8000-00000000b002' }, { name: 'x' });
+    expect(res.status).toBe(403);
+  });
+
+  it('刪除需要 trips:delete：只有 trips:write 的 Bot 刪不了，有 trips:delete 才行', async () => {
+    const path = `/api/trips/${TRIP}/expenses/${EID}`;
+    const params = { id: TRIP, expenseId: EID };
+    const denied = await run(expenses.onRequestDelete as LegacyHandlerFn, bot(OWNER, ['trips:write']), 'DELETE', path, params, undefined, { expectedVersion: '2' });
+    expect(denied.status).toBe(403);
+    const ok = await run(expenses.onRequestDelete as LegacyHandlerFn, bot(OWNER, ['trips:delete']), 'DELETE', path, params, undefined, { expectedVersion: '2' });
+    expect(ok.status).toBe(200);
+  });
+});

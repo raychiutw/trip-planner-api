@@ -40,6 +40,7 @@ import { onRequestDelete as alternateDelete } from '../routes/handlers/trips/@id
 import { onRequestPatch as alternatesReorderPatch } from '../routes/handlers/trips/@id/entries/@eid/alternates/reorder';
 import { onRequestPatch as entryMasterPatch } from '../routes/handlers/trips/@id/entries/@eid/master';
 import { onRequestPut as entryPoiIdPut } from '../routes/handlers/trips/@id/entries/@eid/poi-id';
+import { onRequestGet as ledgerGet } from '../routes/handlers/trips/@id/ledger';
 import { onRequestGet as healthCheckGet, onRequestPut as healthCheckPut } from '../routes/handlers/trips/@id/health-check';
 import { onRequestGet as notesAggregateGet } from '../routes/handlers/trips/@id/notes';
 import { onRequestPost as emergencyPost } from '../routes/handlers/trips/@id/notes/emergency';
@@ -57,6 +58,7 @@ import { onRequestGet as sharesGet, onRequestPost as sharesPost } from '../route
 import { onRequestDelete as shareDelete, onRequestPatch as sharePatch } from '../routes/handlers/trips/@id/shares/@shareId';
 import { callHandler, type HandlerCall, type LegacyHandlerFn, type McpCallerContext } from './call-handler';
 import { NOTES_PROMPT } from './notes-prompt';
+import { presentLedger, presentSettlement } from './expense-output';
 import { presentToolOutput } from './output';
 
 export type { McpCallerContext } from './call-handler';
@@ -266,6 +268,22 @@ export const TOOLS = [
     input: z.object({ tripId }),
     handler: h(notesAggregateGet),
     call: (a) => ({ method: 'GET', path: `/api/trips/${seg(a.tripId)}/notes`, params: { id: a.tripId } }),
+  }),
+  defineTool({
+    name: 'getExpenseLedger', title: '讀取整本帳', scope: 'trips:read',
+    description: '讀取行程的分帳：分帳設定（本國、旅行、結算幣別與匯率）、分帳成員、支出，以及你對應的成員（myMemberId）。金額是十進位字串（例如 "100.50"），currencies 列出用到的幣別與小數位數；指定金額（exact）的分攤值也是十進位字串，百分比（percent）是萬分比整數、份數（shares）是正整數。需要 trips:read，且你是該行程的成員（已發布行程的非成員也讀不到）。',
+    input: z.object({ tripId }),
+    handler: h(ledgerGet),
+    call: (a) => ({ method: 'GET', path: `/api/trips/${seg(a.tripId)}/ledger`, params: { id: a.tripId } }),
+    derive: (data) => presentLedger(data),
+  }),
+  defineTool({
+    name: 'getExpenseSettlement', title: '分帳結算', scope: 'trips:read',
+    description: '依整本帳算出結算：每個幣別各自的成員餘額（付出 paid、應付 owed、還出 sent、收到 received、淨額 net，正數代表別人欠他）與最少筆數的轉帳建議；設了結算幣別且匯率齊全時，combined 是換算成結算幣別後的合併結算，缺匯率時 missingRates 列出缺的幣別。金額是十進位字串。需要 trips:read，且你是該行程的成員（已發布行程的非成員也讀不到）。',
+    input: z.object({ tripId }),
+    handler: h(ledgerGet),
+    call: (a) => ({ method: 'GET', path: `/api/trips/${seg(a.tripId)}/ledger`, params: { id: a.tripId } }),
+    derive: (data) => presentSettlement(data),
   }),
 
   // ── 寫入（trips:write）──

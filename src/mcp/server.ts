@@ -103,6 +103,7 @@ interface RestTool<S extends z.ZodObject<z.ZodRawShape>> {
   input: S;
   handler: LegacyHandlerFn;
   call: (args: z.infer<S>) => HandlerCall;
+  derive?: (data: unknown, args: z.infer<S>) => unknown;
   /** handler 回陣列時包成物件（structuredContent 必須是物件）；預設包成 `{ items }`。 */
   wrapKey?: string;
   /** 會刪除資料或撤銷存取（MCP destructiveHint）。 */
@@ -606,7 +607,7 @@ export async function runTool(tool: RestTool<z.ZodObject<z.ZodRawShape>>, caller
   const res = await callHandler(tool.handler, caller, tool.call(args));
   if (!res.ok) return errorFrom(res);
   const raw: unknown = res.status === 204 ? {} : await res.json();
-  const data = presentToolOutput(tool.name, caller, raw);
+  const data = presentToolOutput(tool.name, caller, tool.derive ? tool.derive(raw, args) : raw);
   const structured = data !== null && typeof data === 'object' && !Array.isArray(data)
     ? (data as Record<string, unknown>)
     : { [tool.wrapKey ?? 'items']: data };

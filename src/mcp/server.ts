@@ -40,6 +40,11 @@ import { onRequestDelete as alternateDelete } from '../routes/handlers/trips/@id
 import { onRequestPatch as alternatesReorderPatch } from '../routes/handlers/trips/@id/entries/@eid/alternates/reorder';
 import { onRequestPatch as entryMasterPatch } from '../routes/handlers/trips/@id/entries/@eid/master';
 import { onRequestPut as entryPoiIdPut } from '../routes/handlers/trips/@id/entries/@eid/poi-id';
+import { onRequestDelete as expenseMemberDelete, onRequestPatch as expenseMemberPatch, onRequestPut as expenseMemberPut } from '../routes/handlers/trips/@id/expense-members/@memberId';
+import { onRequestPatch as expenseSettingsPatch } from '../routes/handlers/trips/@id/expense-settings';
+import { onRequestDelete as expenseDelete, onRequestPatch as expensePatch, onRequestPut as expensePut } from '../routes/handlers/trips/@id/expenses/@expenseId';
+import { onRequestGet as ledgerGet } from '../routes/handlers/trips/@id/ledger';
+import { onRequestDelete as repaymentDelete, onRequestPatch as repaymentPatch, onRequestPut as repaymentPut } from '../routes/handlers/trips/@id/repayments/@repaymentId';
 import { onRequestGet as healthCheckGet, onRequestPut as healthCheckPut } from '../routes/handlers/trips/@id/health-check';
 import { onRequestGet as notesAggregateGet } from '../routes/handlers/trips/@id/notes';
 import { onRequestPost as emergencyPost } from '../routes/handlers/trips/@id/notes/emergency';
@@ -57,6 +62,11 @@ import { onRequestGet as sharesGet, onRequestPost as sharesPost } from '../route
 import { onRequestDelete as shareDelete, onRequestPatch as sharePatch } from '../routes/handlers/trips/@id/shares/@shareId';
 import { callHandler, type HandlerCall, type LegacyHandlerFn, type McpCallerContext } from './call-handler';
 import { NOTES_PROMPT } from './notes-prompt';
+import { AppError, errorResponse } from '../errors';
+import { parseMoney, parseSplits, type SplitInput } from './expense-input';
+import { EXPENSE_CATEGORIES } from '../lib/expense-ledger-rules';
+import type { SplitMethod } from '../lib/split-core';
+import { presentExpense, presentLedger, presentRepayment, presentSettlement } from './expense-output';
 import { presentToolOutput } from './output';
 
 export type { McpCallerContext } from './call-handler';
@@ -102,7 +112,8 @@ interface RestTool<S extends z.ZodObject<z.ZodRawShape>> {
   scope: AccessScope;
   input: S;
   handler: LegacyHandlerFn;
-  call: (args: z.infer<S>) => HandlerCall;
+  call: (args: z.infer<S>, caller: McpCallerContext) => HandlerCall | Promise<HandlerCall>;
+  derive?: (data: unknown, args: z.infer<S>) => unknown;
   /** handler 回陣列時包成物件（structuredContent 必須是物件）；預設包成 `{ items }`。 */
   wrapKey?: string;
   /** 會刪除資料或撤銷存取（MCP destructiveHint）。 */
@@ -204,6 +215,202 @@ const NOTE_SECTIONS: NoteSection[] = [
   },
 ];
 
+class HandlerFailure extends Error {
+  constructor(readonly res: Response) {
+    super('handler failure');
+  }
+}
+
+const invalidInput = (message: string): never => {
+  throw new AppError('DATA_VALIDATION', message);
+};
+
+const newId = () => crypto.randomUUID();
+const ledgerPath = (id: string) => `/api/trips/${seg(id)}`;
+
+async function currentLedgerItem(caller: McpCallerContext, tripId: string, kind: 'expenses' | 'repayments', id: string) {
+  const res = await callHandler(h(ledgerGet), caller, { method: 'GET', path: `${ledgerPath(tripId)}/ledger`, params: { id: tripId } });
+  if (!res.ok) throw new HandlerFailure(res);
+  const ledger = (await res.json()) as Record<string, Array<{ id: string; currency: string; splitMethod?: SplitMethod }> | undefined>;
+  const item = ledger[kind]?.find((x) => x.id === id);
+  if (!item) throw new AppError('DATA_NOT_FOUND');
+  return item;
+}
+
+const EXPENSE_RULES = '金額一律是十進位字串（例如 "100.50"，小數位數不超過該幣別的最小單位）。寫入會標示來源 Bot。';
+const SPLIT_RULES = '分攤值 value 一律是字串：equal 不帶 value；exact＝十進位金額字串，加總等於 amount；percent＝百分比字串（例如 "33.33"，最多 2 位小數），加總 100；shares＝正整數字串（例如 "2"）。';
+const entityId = z.string().max(100);
+const clientId = (label: string) => entityId.optional().describe(`${label} id（小寫 UUID）；不給就由伺服器產生。重送同一個 id 不會重複新增，回傳既有的那筆`);
+const expectedVersion = (min: number) => z.number().int().min(min).describe('樂觀鎖版本（getExpenseLedger 回傳的 version）；不符回 STALE_ENTRY');
+const moneyInput = z.string().max(30).describe('十進位字串，例如 "100.50"');
+const currencyCode = z.string().max(10).describe('幣別代碼（必須是分帳設定的本國或旅行幣別）');
+const splitMethodInput = z.enum(['equal', 'exact', 'percent', 'shares']);
+const splitsInput = z.array(z.object({ memberId: entityId, value: z.string().max(30).optional() })).min(1).max(100).describe(SPLIT_RULES);
+const expenseExtras = {
+  title: z.string().max(100).nullable(),
+  date: z.string().max(10).nullable().describe('YYYY-MM-DD'),
+  category: z.enum(EXPENSE_CATEGORIES).nullable(),
+  note: z.string().max(2000).nullable(),
+};
+const memberFields = {
+  name: z.string().min(1).max(50),
+  defaultIncluded: z.boolean().describe('新支出是否預設包含這位成員'),
+  defaultShares: z.number().int().min(1).describe('預設份數'),
+  sortOrder: z.number().int(),
+};
+const MEMBER_RULES = 'Bot 不能幫分帳成員對應帳號（不接受 userId）。';
+
+const EXPENSE_WRITE_TOOLS = [
+  defineTool({
+    name: 'updateExpenseSettings', title: '修改分帳設定', scope: 'trips:write',
+    description: '修改行程的分帳設定（只帶要改的欄位）：本國幣別、旅行幣別（第一個是預設幣別）、結算幣別，以及「其他幣別 → 結算幣別」的匯率（十進位字串）。被支出或還款用到的幣別不能移除（回 EXPENSE_CURRENCY_IN_USE）。需要 trips:write，且你在該行程是擁有者或成員。',
+    input: z.object({
+      tripId, expectedVersion: expectedVersion(0).describe('getExpenseLedger 的 settings.version；還沒設定過是 0'),
+      homeCurrency: currencyCode.optional(),
+      travelCurrencies: z.array(z.string().max(10)).max(30).optional(),
+      settlementCurrency: z.string().max(10).nullable().optional(),
+      rates: z.record(z.string().max(10), z.string().max(30)).optional().describe('例如 { "JPY": "0.21" }：1 單位該幣別換多少結算幣別'),
+    }),
+    handler: h(expenseSettingsPatch),
+    call: ({ tripId: id, ...body }) => ({ method: 'PATCH', path: `${ledgerPath(id)}/expense-settings`, params: { id }, body }),
+  }),
+  defineTool({
+    name: 'addExpenseMember', title: '新增分帳成員', scope: 'trips:write',
+    description: `新增一位分帳成員（例如沒有帳號的旅伴）。${MEMBER_RULES}需要 trips:write，且你在該行程是擁有者或成員。`,
+    input: z.strictObject({ tripId, memberId: clientId('分帳成員'), name: memberFields.name, ...z.object(memberFields).omit({ name: true }).partial().shape }),
+    handler: h(expenseMemberPut),
+    call: ({ tripId: id, memberId, name, defaultIncluded, defaultShares, sortOrder }) => {
+      const mid = memberId ?? newId();
+      return { method: 'PUT', path: `${ledgerPath(id)}/expense-members/${seg(mid)}`, params: { id, memberId: mid }, body: { name, defaultIncluded, defaultShares, sortOrder } };
+    },
+  }),
+  defineTool({
+    name: 'updateExpenseMember', title: '修改分帳成員', scope: 'trips:write',
+    description: `修改分帳成員（只帶要改的欄位）；自動帶入、還沒修改過的成員 version 是 0。${MEMBER_RULES}需要 trips:write，且你在該行程是擁有者或成員。`,
+    input: z.strictObject({ tripId, memberId: entityId, expectedVersion: expectedVersion(0), ...z.object(memberFields).partial().shape }),
+    handler: h(expenseMemberPatch),
+    call: ({ tripId: id, memberId, expectedVersion: v, name, defaultIncluded, defaultShares, sortOrder }) => ({
+      method: 'PATCH', path: `${ledgerPath(id)}/expense-members/${seg(memberId)}`, params: { id, memberId },
+      body: { expectedVersion: v, name, defaultIncluded, defaultShares, sortOrder },
+    }),
+  }),
+  defineTool({
+    name: 'deleteExpenseMember', title: '刪除分帳成員', scope: 'trips:delete', destructive: true,
+    description: '刪除分帳成員；被支出或還款引用時不能刪（回 EXPENSE_MEMBER_IN_USE）。需要 trips:delete，且你在該行程是擁有者或成員。',
+    input: z.object({ tripId, memberId: entityId, expectedVersion: expectedVersion(0) }),
+    handler: h(expenseMemberDelete),
+    call: (a) => ({
+      method: 'DELETE', path: `${ledgerPath(a.tripId)}/expense-members/${seg(a.memberId)}`, params: { id: a.tripId, memberId: a.memberId },
+      query: { expectedVersion: a.expectedVersion },
+    }),
+  }),
+  defineTool({
+    name: 'addExpense', title: '新增支出', scope: 'trips:write',
+    description: `新增一筆支出（一次一筆）。${EXPENSE_RULES}${SPLIT_RULES}需要 trips:write，且你在該行程是擁有者或成員。`,
+    input: z.object({
+      tripId, expenseId: clientId('支出'), currency: currencyCode, amount: moneyInput, payerId: entityId.describe('付款的分帳成員 id'),
+      splitMethod: splitMethodInput, splits: splitsInput, ...z.object(expenseExtras).partial().shape,
+    }),
+    handler: h(expensePut),
+    derive: (data) => presentExpense(data),
+    call: ({ tripId: id, expenseId, amount, splits, ...rest }) => {
+      const eid = expenseId ?? newId();
+      return {
+        method: 'PUT', path: `${ledgerPath(id)}/expenses/${seg(eid)}`, params: { id, expenseId: eid },
+        body: { ...rest, amount: parseMoney(amount, rest.currency, 'amount'), splits: parseSplits(rest.splitMethod, splits as SplitInput[], rest.currency) },
+      };
+    },
+  }),
+  defineTool({
+    name: 'updateExpense', title: '修改支出', scope: 'trips:write',
+    description: `修改一筆支出（只帶要改的欄位；改幣別時要一起給 amount）。${EXPENSE_RULES}${SPLIT_RULES}需要 trips:write，且你在該行程是擁有者或成員。`,
+    input: z.object({
+      tripId, expenseId: entityId, expectedVersion: expectedVersion(1),
+      currency: currencyCode.optional(), amount: moneyInput.optional(), payerId: entityId.optional(),
+      splitMethod: splitMethodInput.optional(), splits: splitsInput.optional(), ...z.object(expenseExtras).partial().shape,
+    }),
+    handler: h(expensePatch),
+    derive: (data) => presentExpense(data),
+    call: async ({ tripId: id, expenseId, amount, splits, ...rest }, caller) => {
+      if (rest.currency !== undefined && amount === undefined) invalidInput('改幣別時要一起給 amount');
+      let currency = rest.currency;
+      let method = rest.splitMethod;
+      if ((amount !== undefined && currency === undefined) || (splits !== undefined && (method === undefined || (method === 'exact' && currency === undefined)))) {
+        const current = await currentLedgerItem(caller, id, 'expenses', expenseId);
+        currency ??= current.currency;
+        method ??= current.splitMethod;
+      }
+      return {
+        method: 'PATCH', path: `${ledgerPath(id)}/expenses/${seg(expenseId)}`, params: { id, expenseId },
+        body: {
+          ...rest,
+          ...(amount !== undefined ? { amount: parseMoney(amount, currency!, 'amount') } : {}),
+          ...(splits !== undefined ? { splits: parseSplits(method!, splits as SplitInput[], currency) } : {}),
+        },
+      };
+    },
+  }),
+  defineTool({
+    name: 'deleteExpense', title: '刪除支出', scope: 'trips:delete', destructive: true,
+    description: '刪除一筆支出。需要 trips:delete，且你在該行程是擁有者或成員。',
+    input: z.object({ tripId, expenseId: entityId, expectedVersion: expectedVersion(1) }),
+    handler: h(expenseDelete),
+    call: (a) => ({
+      method: 'DELETE', path: `${ledgerPath(a.tripId)}/expenses/${seg(a.expenseId)}`, params: { id: a.tripId, expenseId: a.expenseId },
+      query: { expectedVersion: a.expectedVersion },
+    }),
+  }),
+  defineTool({
+    name: 'addRepayment', title: '新增還款', scope: 'trips:write',
+    description: `記一筆還款（fromId 付給 toId，不能是同一人）。${EXPENSE_RULES}需要 trips:write，且你在該行程是擁有者或成員。`,
+    input: z.object({
+      tripId, repaymentId: clientId('還款'), currency: currencyCode, amount: moneyInput,
+      fromId: entityId.describe('付款的分帳成員 id'), toId: entityId.describe('收款的分帳成員 id'),
+      date: z.string().max(10).describe('YYYY-MM-DD'), note: z.string().max(2000).nullable().optional(),
+    }),
+    handler: h(repaymentPut),
+    derive: (data) => presentRepayment(data),
+    call: ({ tripId: id, repaymentId, amount, ...rest }) => {
+      const rid = repaymentId ?? newId();
+      return {
+        method: 'PUT', path: `${ledgerPath(id)}/repayments/${seg(rid)}`, params: { id, repaymentId: rid },
+        body: { ...rest, amount: parseMoney(amount, rest.currency, 'amount') },
+      };
+    },
+  }),
+  defineTool({
+    name: 'updateRepayment', title: '修改還款', scope: 'trips:write',
+    description: `修改一筆還款（只帶要改的欄位；改幣別時要一起給 amount）。${EXPENSE_RULES}需要 trips:write，且你在該行程是擁有者或成員。`,
+    input: z.object({
+      tripId, repaymentId: entityId, expectedVersion: expectedVersion(1),
+      currency: currencyCode.optional(), amount: moneyInput.optional(), fromId: entityId.optional(), toId: entityId.optional(),
+      date: z.string().max(10).optional(), note: z.string().max(2000).nullable().optional(),
+    }),
+    handler: h(repaymentPatch),
+    derive: (data) => presentRepayment(data),
+    call: async ({ tripId: id, repaymentId, amount, ...rest }, caller) => {
+      if (rest.currency !== undefined && amount === undefined) invalidInput('改幣別時要一起給 amount');
+      const currency = amount !== undefined && rest.currency === undefined
+        ? (await currentLedgerItem(caller, id, 'repayments', repaymentId)).currency
+        : rest.currency;
+      return {
+        method: 'PATCH', path: `${ledgerPath(id)}/repayments/${seg(repaymentId)}`, params: { id, repaymentId },
+        body: { ...rest, ...(amount !== undefined ? { amount: parseMoney(amount, currency!, 'amount') } : {}) },
+      };
+    },
+  }),
+  defineTool({
+    name: 'deleteRepayment', title: '刪除還款', scope: 'trips:delete', destructive: true,
+    description: '刪除一筆還款。需要 trips:delete，且你在該行程是擁有者或成員。',
+    input: z.object({ tripId, repaymentId: entityId, expectedVersion: expectedVersion(1) }),
+    handler: h(repaymentDelete),
+    call: (a) => ({
+      method: 'DELETE', path: `${ledgerPath(a.tripId)}/repayments/${seg(a.repaymentId)}`, params: { id: a.tripId, repaymentId: a.repaymentId },
+      query: { expectedVersion: a.expectedVersion },
+    }),
+  }),
+];
+
 export const TOOLS = [
   // ── 讀取（trips:read）──
   defineTool({
@@ -265,6 +472,22 @@ export const TOOLS = [
     input: z.object({ tripId }),
     handler: h(notesAggregateGet),
     call: (a) => ({ method: 'GET', path: `/api/trips/${seg(a.tripId)}/notes`, params: { id: a.tripId } }),
+  }),
+  defineTool({
+    name: 'getExpenseLedger', title: '讀取整本帳', scope: 'trips:read',
+    description: '讀取行程的分帳：分帳設定（本國、旅行、結算幣別與匯率）、分帳成員、支出，以及你對應的成員（myMemberId）。金額是十進位字串（例如 "100.50"），currencies 列出用到的幣別與小數位數；分攤值 value 一律是字串：指定金額（exact）是十進位金額字串，百分比（percent）是百分比字串（例如 "33.33"），份數（shares）是整數字串（例如 "2"），均分（equal）不帶 value。需要 trips:read，且你是該行程的成員（已發布行程的非成員也讀不到）。',
+    input: z.object({ tripId }),
+    handler: h(ledgerGet),
+    call: (a) => ({ method: 'GET', path: `/api/trips/${seg(a.tripId)}/ledger`, params: { id: a.tripId } }),
+    derive: (data) => presentLedger(data),
+  }),
+  defineTool({
+    name: 'getExpenseSettlement', title: '分帳結算', scope: 'trips:read',
+    description: '依整本帳算出結算：每個幣別各自的成員餘額（付出 paid、應付 owed、還出 sent、收到 received、淨額 net，正數代表別人欠他）與最少筆數的轉帳建議；設了結算幣別且匯率齊全時，combined 是換算成結算幣別後的合併結算，缺匯率時 missingRates 列出缺的幣別。金額是十進位字串。需要 trips:read，且你是該行程的成員（已發布行程的非成員也讀不到）。',
+    input: z.object({ tripId }),
+    handler: h(ledgerGet),
+    call: (a) => ({ method: 'GET', path: `/api/trips/${seg(a.tripId)}/ledger`, params: { id: a.tripId } }),
+    derive: (data) => presentSettlement(data),
   }),
 
   // ── 寫入（trips:write）──
@@ -394,6 +617,7 @@ export const TOOLS = [
 
   // ── 行程筆記（新增、修改：trips:write；刪除：trips:delete）──
   ...NOTE_SECTIONS.flatMap(noteTools),
+  ...EXPENSE_WRITE_TOOLS,
 
   // ── 建立與封存行程（trips:write）── 建立類只接受行程範圍為「全部行程」的憑證（新行程不在指定行程範圍內）
   defineTool({
@@ -405,7 +629,7 @@ export const TOOLS = [
       endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).describe('YYYY-MM-DD（最多 30 天）'),
       title: z.string().max(200).optional(),
       description: z.string().max(2000).optional(),
-      countries: z.string().max(100).optional().describe('國家代碼，預設 JP'),
+      countries: z.string().max(100).optional().describe('ISO 3166-1 alpha-2 國家代碼，多個以逗號分隔（如 JP,KR）；必須在 GET /api/currencies 的國家清單內；沒給就留空'),
       lang: z.enum(['zh-TW', 'en', 'ja']).optional(),
       destinations: z.array(z.object({
         name: z.string().min(1).max(200),
@@ -603,10 +827,18 @@ async function errorFrom(res: Response): Promise<ToolResult> {
 
 export async function runTool(tool: RestTool<z.ZodObject<z.ZodRawShape>>, caller: McpCallerContext, args: Record<string, unknown>): Promise<ToolResult> {
   if (!hasTripScope(caller.auth, tool.scope)) return toolError(`存取範圍不足：需要 ${tool.scope}`);
-  const res = await callHandler(tool.handler, caller, tool.call(args));
+  let call: HandlerCall;
+  try {
+    call = await tool.call(args, caller);
+  } catch (err) {
+    if (err instanceof HandlerFailure) return errorFrom(err.res);
+    if (err instanceof AppError) return errorFrom(errorResponse(err));
+    throw err;
+  }
+  const res = await callHandler(tool.handler, caller, call);
   if (!res.ok) return errorFrom(res);
   const raw: unknown = res.status === 204 ? {} : await res.json();
-  const data = presentToolOutput(tool.name, caller, raw);
+  const data = presentToolOutput(tool.name, caller, tool.derive ? tool.derive(raw, args) : raw);
   const structured = data !== null && typeof data === 'object' && !Array.isArray(data)
     ? (data as Record<string, unknown>)
     : { [tool.wrapKey ?? 'items']: data };

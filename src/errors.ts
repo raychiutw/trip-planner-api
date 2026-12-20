@@ -66,6 +66,9 @@ export const STATUS_MAP: Partial<Record<ErrorCodeType, number>> = {
   ACCESS_TOKEN_LIMIT_REACHED: 409,
   ACCESS_TOKEN_NOT_FOUND: 404,
   OAUTH_REQUEST_GONE: 410,
+  EXPENSE_MEMBER_IN_USE: 409,
+  EXPENSE_MEMBER_USER_TAKEN: 409,
+  EXPENSE_CURRENCY_IN_USE: 409,
 };
 
 export class AppError extends Error {

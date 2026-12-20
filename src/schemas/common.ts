@@ -22,3 +22,5 @@ export const MapsQuotaExhaustedError = z.object({
 }).openapi('MapsQuotaExhaustedError');
 
 export const MapsUnavailableError = z.union([MapsQuotaExhaustedError, ApiError]).openapi('MapsUnavailableError');
+
+export const BotSource = z.object({ name: z.string(), credentialId: z.string() }).nullable().openapi({ description: '經由 Bot（委派憑證）寫入時的 Bot 名稱與憑證 id；人工寫入為 null' });

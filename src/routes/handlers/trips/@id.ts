@@ -3,6 +3,7 @@ import { assertDelegatedScopeAllowed, hasWritePermission, requireAuth, requireTr
 import { AppError } from '../../../errors';
 import { json, parseJsonBody, buildUpdateClause, getAuth, publicIfAnonymous } from '../../../lib/utils';
 import type { Env } from '../../../env';
+import { parseTripCountries } from '../../../lib/trip-countries';
 
 // Migration 0045: dropped og_description/self_drive/food_prefs/auto_scroll/footer/is_default.
 // Added data_source/lang (Q1, Q2). `region` derived from trip_destinations join — not a writable column.
@@ -63,9 +64,12 @@ function safeParseJson(raw: string): unknown {
  * V2-P7 PR-Q：trips 列表卡片 ... 菜單的「刪除」入口。權限：僅 trip owner
  *（Phase 3 移除全域 admin；co-editor 雖能編輯，destructive 操作仍限 owner）。
  *
- * Cascade：trip_days / trip_entries / pois (via trip_pois) / trip_pois /
- * poi_relations / trip_permissions / ideas /
- * trip_requests 都有 FK ON DELETE CASCADE references trips(id)，自動清。
+ * Cascade：trip_days（連帶 trip_entries）/ trip_segments / trip_destinations /
+ * trip_flights / trip_lodgings / trip_reservations / trip_pretrip_notes /
+ * trip_emergency_contacts / trip_invitations / trip_shares / trip_health_reports /
+ * trip_note_ai_jobs / trip_note_ai_exclusions / trip_expense_settings /
+ * trip_expense_members / trip_expenses / trip_expense_repayments 有 FK ON DELETE CASCADE，自動清。
+ * trip_permissions 沒有指向 trips 的 FK，在同一批次顯式刪除。
  */
 export const onRequestDelete: PagesFunction<Env> = async (context) => {
   const auth = requireAuth(context);
@@ -90,7 +94,10 @@ export const onRequestDelete: PagesFunction<Env> = async (context) => {
     throw new AppError('PERM_DENIED', '僅行程擁有者可刪除');
   }
 
-  await db.prepare('DELETE FROM trips WHERE id = ?').bind(id).run();
+  await db.batch([
+    db.prepare('DELETE FROM trip_permissions WHERE trip_id = ?').bind(id),
+    db.prepare('DELETE FROM trips WHERE id = ?').bind(id),
+  ]);
 
   await logAudit(db, {
     tripId: id,
@@ -160,6 +167,7 @@ export const onRequestPut: PagesFunction<Env> = async (context) => {
 
   // 2026-05-02 follow-up: enum validation 防 hostile / typo payload 寫進 prod。
   validateEnumFields(body);
+  if ('countries' in body) body.countries = parseTripCountries(body.countries);
 
   // OSM PR (migration 0045)：destinations[] 為非 trips 欄位的特殊 nested resource，
   // 用 full-replacement 語意 — 給定 array 即 DELETE existing + INSERT all。

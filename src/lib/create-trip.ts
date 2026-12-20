@@ -14,7 +14,7 @@ export interface NewTripPlan {
   name: string;
   title: string | null;
   description: string | null;
-  countries: string;
+  countries: string | null;
   published: number;
   dataSource: string;
   lang: string;

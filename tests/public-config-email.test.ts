@@ -19,8 +19,9 @@ describe('emailVerification 開關', () => {
     expect(await emailVerification({ MAIL_APPS_SCRIPT_URL: 'https://script.google.com/macros/s/X/exec', MAIL_APPS_SCRIPT_SECRET: 's' })).toBe(true);
   });
   it('只設其中一個 → false', async () => {
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     expect(await emailVerification({ MAIL_APPS_SCRIPT_URL: 'https://script.google.com/macros/s/X/exec' })).toBe(false);
+    expect(warn).not.toHaveBeenCalled();
   });
   it('只剩舊 agent 設定（已移除）→ false', async () => {
     expect(await emailVerification({ TRIPLINE_API_URL: 'https://mac.tail.ts.net', TRIPLINE_API_SECRET: 's' })).toBe(false);

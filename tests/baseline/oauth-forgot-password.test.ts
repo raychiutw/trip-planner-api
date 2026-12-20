@@ -84,7 +84,7 @@ const mailerStub = (response: Response) => {
 };
 const okMail = () => new Response(JSON.stringify({ ok: true, messageId: 'msg-test', elapsed: 200 }), { status: 200 });
 const mailerCalls = (fetchMock: ReturnType<typeof vi.fn>) =>
-  fetchMock.mock.calls.filter((c) => typeof c[0] === 'string' && (c[0] as string).includes('script.google.com'));
+  fetchMock.mock.calls.filter((c) => typeof c[0] === 'string' && c[0] === MAILER.MAIL_APPS_SCRIPT_URL);
 
 describe('POST /api/oauth/forgot-password', () => {
   it('200 generic response when email empty (no enum leak)', async () => {

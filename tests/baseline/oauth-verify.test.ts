@@ -194,7 +194,7 @@ describe('POST /api/oauth/send-verification', () => {
   };
   const okMail = () => new Response(JSON.stringify({ ok: true, messageId: 'msg-test', elapsed: 100 }), { status: 200 });
   const mailerCalls = (fetchMock: ReturnType<typeof vi.fn>) =>
-    fetchMock.mock.calls.filter((c) => typeof c[0] === 'string' && (c[0] as string).includes('script.google.com'));
+    fetchMock.mock.calls.filter((c) => typeof c[0] === 'string' && c[0] === MAILER.MAIL_APPS_SCRIPT_URL);
 
   it('200 generic response when email empty (no enum leak)', async () => {
     const res = await send({});

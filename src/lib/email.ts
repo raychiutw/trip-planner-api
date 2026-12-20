@@ -62,10 +62,10 @@ function mailTransport(env: EmailEnv): 'apps-script' | 'unconfigured' | 'misconf
   const hasSecret = Boolean(env.MAIL_APPS_SCRIPT_SECRET);
   if (hasUrl && hasSecret) return 'apps-script';
   if (!hasUrl && !hasSecret) return 'unconfigured';
-  console.warn('[email] MAIL_APPS_SCRIPT_URL 與 MAIL_APPS_SCRIPT_SECRET 只設了其中一個，兩個必須一起設；寄信停用');
   return 'misconfigured';
 }
 
+/** 純判斷、不 log：public-config 每個請求都會呼叫，只設一個 secret 的警告改在 sendEmail 錯誤路徑才出。 */
 export function isEmailConfigured(env: EmailEnv): boolean {
   return mailTransport(env) === 'apps-script';
 }
@@ -167,8 +167,12 @@ export async function sendEmail(
   env: EmailEnv,
   params: SendEmailParams,
 ): Promise<SendEmailResult> {
-  if (mailTransport(env) === 'apps-script') return sendViaAppsScript(env, params);
-  // 未設定或只設一個：都是設定錯誤，訊息指出缺哪一個
+  const transport = mailTransport(env);
+  if (transport === 'apps-script') return sendViaAppsScript(env, params);
+  if (transport === 'unconfigured') {
+    throw new EmailError('MAIL_APPS_SCRIPT_URL 與 MAIL_APPS_SCRIPT_SECRET 都未設定', 500, null);
+  }
+  console.warn('[email] MAIL_APPS_SCRIPT_URL 與 MAIL_APPS_SCRIPT_SECRET 只設了其中一個，兩個必須一起設；寄信停用');
   throw new EmailError(
     env.MAIL_APPS_SCRIPT_URL ? 'MAIL_APPS_SCRIPT_SECRET not configured' : 'MAIL_APPS_SCRIPT_URL not configured',
     500,

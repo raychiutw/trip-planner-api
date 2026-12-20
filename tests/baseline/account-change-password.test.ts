@@ -62,7 +62,7 @@ const stubMailer = (res: Response = new Response(JSON.stringify({ ok: true, mess
   vi.stubGlobal('fetch', fetchMock);
   return fetchMock;
 };
-const mails = (m: ReturnType<typeof vi.fn>) => m.mock.calls.filter((c) => typeof c[0] === 'string' && (c[0] as string).includes('script.google.com'));
+const mails = (m: ReturnType<typeof vi.fn>) => m.mock.calls.filter((c) => typeof c[0] === 'string' && c[0] === MAILER.MAIL_APPS_SCRIPT_URL);
 const change = (bearer: string | undefined, json: unknown) => api.request('POST', '/api/account/password', { bearer, json });
 const code = async (res: Response) => ((await res.json()) as { error: { code: string } }).error.code;
 const storedHash = async (userId: string) =>

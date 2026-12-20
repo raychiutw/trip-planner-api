@@ -94,7 +94,7 @@ describe('sendEmail (Apps Script)', () => {
   it('兩個 secret 都沒設 → EmailError（未設定），不發出任何請求；舊 agent 設定不再生效', async () => {
     const f = vi.fn();
     globalThis.fetch = f as never;
-    await expect(sendEmail({}, params)).rejects.toThrow(/MAIL_APPS_SCRIPT_URL/);
+    await expect(sendEmail({}, params)).rejects.toThrow(/MAIL_APPS_SCRIPT_URL 與 MAIL_APPS_SCRIPT_SECRET 都未設定/);
     const legacy = { TRIPLINE_API_URL: 'https://x.ts.net', TRIPLINE_API_SECRET: 's', AGENT_SIGNING_KEY_MAIL: 'k' };
     await expect(sendEmail(legacy as never, params)).rejects.toThrow(EmailError);
     expect(f).not.toHaveBeenCalled();
@@ -107,12 +107,18 @@ describe('sendEmail (Apps Script)', () => {
     expect(isEmailConfigured({ TRIPLINE_API_URL: 'https://x.ts.net', TRIPLINE_API_SECRET: 's' } as never)).toBe(false);
   });
 
-  it('只設一個新 secret：isEmailConfigured 與 sendEmail 一致視為設定錯誤，並 warn（不印值）', async () => {
+  it('只設一個 secret：isEmailConfigured 回 false 且不 warn（public-config 每個請求都會呼叫）', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const legacy = { TRIPLINE_API_URL: 'https://x.ts.net', TRIPLINE_API_SECRET: 's' };
-    expect(isEmailConfigured({ ...legacy, MAIL_APPS_SCRIPT_URL: GAS_URL })).toBe(false);
-    expect(isEmailConfigured({ ...legacy, MAIL_APPS_SCRIPT_SECRET: 'topsecret' })).toBe(false);
-    await expect(sendEmail({ ...legacy, MAIL_APPS_SCRIPT_URL: GAS_URL }, params)).rejects.toThrow(EmailError);
+    expect(isEmailConfigured({ MAIL_APPS_SCRIPT_URL: GAS_URL })).toBe(false);
+    expect(isEmailConfigured({ MAIL_APPS_SCRIPT_SECRET: 'topsecret' })).toBe(false);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('只設一個 secret：sendEmail 丟 EmailError 並 warn 一次（不印值）；訊息指出缺哪一個', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await expect(sendEmail({ MAIL_APPS_SCRIPT_URL: GAS_URL }, params)).rejects.toThrow(/MAIL_APPS_SCRIPT_SECRET not configured/);
+    expect(warn).toHaveBeenCalledTimes(1);
+    await expect(sendEmail({ MAIL_APPS_SCRIPT_SECRET: 'topsecret' }, params)).rejects.toThrow(/MAIL_APPS_SCRIPT_URL not configured/);
     const logged = warn.mock.calls.map((c) => c.join(' ')).join('\n');
     expect(logged).toContain('只設了其中一個');
     expect(logged).not.toContain(GAS_URL);

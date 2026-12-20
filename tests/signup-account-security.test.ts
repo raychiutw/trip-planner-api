@@ -16,7 +16,7 @@ let fetchStub: ReturnType<typeof vi.fn>;
 
 const MAIL_ENV = { MAIL_APPS_SCRIPT_URL: 'https://script.google.com/macros/s/AKfycbxTEST/exec', MAIL_APPS_SCRIPT_SECRET: 'test-gas-secret', SESSION_SECRET: 'session-secret-test-32-chars-long' };
 const ok = () => new Response(JSON.stringify({ ok: true, messageId: 'm', elapsed: 1 }), { status: 200 });
-const mailCalls = () => fetchStub.mock.calls.filter((c) => String(c[0]).includes('script.google.com'));
+const mailCalls = () => fetchStub.mock.calls.filter((c) => c[0] === MAIL_ENV.MAIL_APPS_SCRIPT_URL);
 
 beforeEach(async () => {
   d1 = createD1();

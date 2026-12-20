@@ -1,6 +1,6 @@
 # Tripline 寄信 Apps Script
 
-api 的 `sendEmail`（`src/lib/email.ts`）在設定 `MAIL_APPS_SCRIPT_URL` + `MAIL_APPS_SCRIPT_SECRET` 後，改 POST 到這個 Web App，以部署者的 Gmail 寄出。兩者未設定時沿用舊的 agent 路徑（過渡期，#1865 移除）。
+api 的 `sendEmail`（`src/lib/email.ts`）在設定 `MAIL_APPS_SCRIPT_URL` + `MAIL_APPS_SCRIPT_SECRET` 後，改 POST 到這個 Web App，以部署者的 Gmail 寄出。兩者未設定時沿用舊的 agent 路徑（過渡期，#1865 移除）。**兩個 secret 必須一起設**：只設其中一個會視為設定錯誤（寄信停用並在 log 警告）。
 
 ## 部署（擁有者）
 

@@ -44,8 +44,6 @@ describe('sendEmail (Apps Script)', () => {
     globalThis.fetch = vi.fn().mockResolvedValue(res({ ok: true })) as never;
     const r = await sendEmail(env, params);
     expect(r.ok).toBe(true);
-    expect(typeof r.id).toBe('string');
-    expect(r.id.length).toBeGreaterThan(0);
     expect(typeof r.elapsed).toBe('number');
   });
 
@@ -108,7 +106,52 @@ describe('sendEmail (Apps Script)', () => {
 
   it('isEmailConfigured 認得新的兩個 secret', () => {
     expect(isEmailConfigured(env)).toBe(true);
-    expect(isEmailConfigured({ MAIL_APPS_SCRIPT_URL: GAS_URL })).toBe(false);
     expect(isEmailConfigured({})).toBe(false);
+  });
+
+  it('只設一個新 secret：isEmailConfigured 與 sendEmail 一致視為設定錯誤，並 warn（不印值）', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const legacy = { TRIPLINE_API_URL: 'https://x.ts.net', TRIPLINE_API_SECRET: 's' };
+    expect(isEmailConfigured({ ...legacy, MAIL_APPS_SCRIPT_URL: GAS_URL })).toBe(false);
+    expect(isEmailConfigured({ ...legacy, MAIL_APPS_SCRIPT_SECRET: 'topsecret' })).toBe(false);
+    await expect(sendEmail({ ...legacy, MAIL_APPS_SCRIPT_URL: GAS_URL }, params)).rejects.toThrow(EmailError);
+    const logged = warn.mock.calls.map((c) => c.join(' ')).join('\n');
+    expect(logged).toContain('只設了其中一個');
+    expect(logged).not.toContain(GAS_URL);
+    expect(logged).not.toContain('topsecret');
+  });
+
+  it('逾時是 30 秒（不是 10 秒），訊息註明可能已送達', async () => {
+    vi.useFakeTimers();
+    try {
+      globalThis.fetch = vi.fn((_u: string, init: RequestInit) => new Promise((_r, rej) => {
+        init.signal!.addEventListener('abort', () => rej(new Error('aborted')));
+      })) as never;
+      const p = sendEmail(env, params);
+      const caught = p.catch((e) => e);
+      await vi.advanceTimersByTimeAsync(10_500);
+      let settled = false;
+      void caught.then(() => { settled = true; });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(20_000);
+      const err = await caught;
+      expect(err).toBeInstanceOf(EmailError);
+      expect(err.message).toContain('可能已送達');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('成功時 id 取自 Apps Script 回傳的 id', async () => {
+    globalThis.fetch = vi.fn().mockResolvedValue(res({ ok: true, id: 'uuid-123' })) as never;
+    expect((await sendEmail(env, params)).id).toBe('uuid-123');
+  });
+
+  it('ok:false 對應 status：quota_exceeded→429、unauthorized→401、其他→502', async () => {
+    for (const [error, status] of [['quota_exceeded', 429], ['unauthorized', 401], ['boom', 502]] as const) {
+      globalThis.fetch = vi.fn().mockResolvedValue(res({ ok: false, error })) as never;
+      await expect(sendEmail(env, params)).rejects.toMatchObject({ status });
+    }
   });
 });

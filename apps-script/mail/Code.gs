@@ -35,9 +35,12 @@ function doPost(e) {
       return reply_({ ok: false, error: 'invalid to: must be a single plain email' });
     }
 
+    // 配額不足就明確回報，api 端會對應成 429
+    if (MailApp.getRemainingDailyQuota() < 1) return reply_({ ok: false, error: 'quota_exceeded' });
+
     var options = { htmlBody: String(body.html), name: 'Tripline' };
     MailApp.sendEmail(body.to, String(body.subject), body.text ? String(body.text) : '', options);
-    return reply_({ ok: true, template: body.template || null });
+    return reply_({ ok: true, id: Utilities.getUuid(), template: body.template || null });
   } catch (err) {
     return reply_({ ok: false, error: String(err && err.message || err) });
   }
@@ -47,6 +50,7 @@ function reply_(obj) {
   return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
 }
 
+// 注意：src/lib/email.ts 的 isPlainEmail 是同一份規則的副本（api 端先擋），兩處必須同步修改。
 function isPlainEmail_(addr) {
   if (typeof addr !== 'string' || addr.length === 0 || addr.length > 254) return false;
   if (/[\r\n,<>";]/.test(addr)) return false;

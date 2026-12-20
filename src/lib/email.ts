@@ -68,8 +68,25 @@ export class EmailError extends Error {
 
 const MAILER_TIMEOUT_MS = 10_000;
 
+const APPS_SCRIPT_TIMEOUT_MS = 30_000; // 冷啟動 + 302 轉址較慢
+
+/**
+ * 寄信傳輸的單一切換判斷（sendEmail 與 isEmailConfigured 共用）：
+ * 兩個新 secret 都設 → apps-script；都沒設 → legacy；只設一個 → misconfigured。
+ */
+function mailTransport(env: EmailEnv): 'apps-script' | 'legacy' | 'misconfigured' {
+  const hasUrl = Boolean(env.MAIL_APPS_SCRIPT_URL);
+  const hasSecret = Boolean(env.MAIL_APPS_SCRIPT_SECRET);
+  if (hasUrl && hasSecret) return 'apps-script';
+  if (!hasUrl && !hasSecret) return 'legacy';
+  console.warn('[email] MAIL_APPS_SCRIPT_URL 與 MAIL_APPS_SCRIPT_SECRET 只設了其中一個，兩個必須一起設；寄信停用');
+  return 'misconfigured';
+}
+
 export function isEmailConfigured(env: EmailEnv): boolean {
-  if (env.MAIL_APPS_SCRIPT_URL && env.MAIL_APPS_SCRIPT_SECRET) return true;
+  const t = mailTransport(env);
+  if (t === 'apps-script') return true;
+  if (t === 'misconfigured') return false;
   return Boolean(env.TRIPLINE_API_URL && (env.TRIPLINE_API_SECRET || env.AGENT_SIGNING_KEY_MAIL));
 }
 
@@ -77,6 +94,7 @@ export function isEmailConfigured(env: EmailEnv): boolean {
  * 單一純 email 檢查（沿用 agent mailer-handler 的防濫用規則）：
  * 拒絕逗號多收件人、`Name <addr>`、CR/LF header 注入。
  */
+// 注意：apps-script/mail/Code.gs 的 isPlainEmail_ 是同一份規則的副本，兩處必須同步修改。
 function isPlainEmail(addr: unknown): addr is string {
   if (typeof addr !== 'string' || addr.length === 0 || addr.length > 254) return false;
   if (/[\r\n,<>";]/.test(addr)) return false;
@@ -113,7 +131,7 @@ async function sendViaAppsScript(env: EmailEnv, params: SendEmailParams): Promis
 
   const t0 = Date.now();
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), MAILER_TIMEOUT_MS);
+  const timer = setTimeout(() => ctrl.abort(), APPS_SCRIPT_TIMEOUT_MS);
   let res: Response;
   let raw: string;
   try {
@@ -135,7 +153,9 @@ async function sendViaAppsScript(env: EmailEnv, params: SendEmailParams): Promis
     raw = await res.text();
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    throw new EmailError(`Mailer fetch failed: ${msg}`, 0, null);
+    // 逾時時 Apps Script 可能已寄出，訊息註明避免使用者重試後收到兩封卻無從判斷
+    const hint = ctrl.signal.aborted ? '（逾時，信件可能已送達）' : '';
+    throw new EmailError(`Mailer fetch failed: ${msg}${hint}`, 0, null);
   } finally {
     clearTimeout(timer);
   }
@@ -155,17 +175,26 @@ async function sendViaAppsScript(env: EmailEnv, params: SendEmailParams): Promis
   if (!body) throw new EmailError('Mailer response is not JSON', res.status, null);
   if (body.ok !== true) {
     const e = body.error;
-    throw new EmailError(`Mailer error${typeof e === 'string' ? `: ${e}` : ''}`, res.status, body);
+    // 讓依 status>=400 的監控抓得到：配額 429、密鑰錯 401、其他 502
+    const status = e === 'quota_exceeded' ? 429 : e === 'unauthorized' ? 401 : 502;
+    throw new EmailError(`Mailer error${typeof e === 'string' ? `: ${e}` : ''}`, status, body);
   }
-  return { ok: true, id: typeof body.messageId === 'string' ? body.messageId : 'apps-script', elapsed: Date.now() - t0 };
+  const id = typeof body.id === 'string' && body.id ? body.id : 'apps-script';
+  return { ok: true, id, elapsed: Date.now() - t0 };
 }
 
 export async function sendEmail(
   env: EmailEnv,
   params: SendEmailParams,
 ): Promise<SendEmailResult> {
-  if (env.MAIL_APPS_SCRIPT_URL || env.MAIL_APPS_SCRIPT_SECRET) {
-    return sendViaAppsScript(env, params);
+  const transport = mailTransport(env);
+  if (transport === 'apps-script') return sendViaAppsScript(env, params);
+  if (transport === 'misconfigured') {
+    throw new EmailError(
+      env.MAIL_APPS_SCRIPT_URL ? 'MAIL_APPS_SCRIPT_SECRET not configured' : 'MAIL_APPS_SCRIPT_URL not configured',
+      500,
+      null,
+    );
   }
   if (!env.TRIPLINE_API_URL) {
     throw new EmailError('TRIPLINE_API_URL not configured', 500, null);

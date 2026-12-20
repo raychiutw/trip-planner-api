@@ -4,7 +4,7 @@ api 的 `sendEmail`（`src/lib/email.ts`）在設定 `MAIL_APPS_SCRIPT_URL` + `M
 
 ## 部署（擁有者）
 
-1. <https://script.google.com> 建立新專案（用要當寄件人的 Gmail 帳號）。
+1. <https://script.google.com> 建立新專案（用要當寄件人的 Gmail 帳號），**先改專案名稱再貼程式碼、存檔**：授權畫面的 App 名稱在第一次存檔時就定下，之後改名不會更新（2026-12-21 實測會一直顯示「未命名的專案」）。
 2. 貼上 `Code.gs`；專案設定勾「顯示 appsscript.json」並貼上本目錄的 `appsscript.json`。
 3. 專案設定 → 指令碼屬性，新增 `MAIL_SECRET` = 隨機長字串（例如 `openssl rand -hex 32`）。
 4. 部署 → 新增部署 → 類型「網頁應用程式」：**執行身分＝我**、**誰可存取＝任何人**；首次會要求授權寄信權限。
@@ -18,7 +18,8 @@ api 的 `sendEmail`（`src/lib/email.ts`）在設定 `MAIL_APPS_SCRIPT_URL` + `M
 - `doPost` 拿不到 header：文件只列 `parameter`／`postData.contents` 等，所以密鑰放在內容。
 - 回應會 302 轉到 `script.googleusercontent.com`：文件要求 client 跟隨轉址；api 用 `redirect: 'follow'`，成功與否看回應 JSON 的 `ok`，不看 HTTP status。
 - 實測：
-  `curl -sL -X POST -H 'Content-Type: text/plain' --data '{"secret":"<密鑰>","to":"<你的信箱>","subject":"t","html":"<p>t</p>"}' '<Web App 網址>'` 應回 `{"ok":true,...}` 並收到信；密鑰錯誤應回 `{"ok":false,"error":"unauthorized"}`。
+  `curl -sL -H 'Content-Type: text/plain' --data '{"secret":"<密鑰>","to":"<你的信箱>","subject":"t","html":"<p>t</p>"}' '<Web App 網址>'` 應回 `{"ok":true,...}` 並收到信；密鑰錯誤應回 `{"ok":false,"error":"unauthorized"}`。
+  **不要加 `-X POST`**：curl 會在 302 轉址後仍用 POST，Google 的轉址目標只收 GET，回 405。不加時 curl 跟瀏覽器、`fetch` 一樣在 302 後改用 GET（2026-12-21 實測）。
 - 再對自己觸發一次「忘記密碼」確認端到端收到信。
 
 ## 限制

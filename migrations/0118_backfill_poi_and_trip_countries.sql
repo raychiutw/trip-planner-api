@@ -191,8 +191,9 @@ WITH
   ),
   counted AS (
     SELECT u.trip_id, r.country, COUNT(*) AS n
-    FROM uses u JOIN resolved r ON r.id = u.poi_id
-    WHERE r.country IN ('TW', 'JP', 'KR', 'HK', 'MO', 'CN', 'TH', 'VN', 'SG', 'MY', 'PH', 'ID', 'KH', 'US', 'GU', 'MP', 'PW', 'CA', 'AU', 'NZ', 'DE', 'FR', 'IT', 'ES', 'NL', 'BE', 'AT', 'PT', 'GR', 'FI', 'IE', 'LU', 'SK', 'SI', 'EE', 'LV', 'LT', 'MT', 'CY', 'HR', 'GB', 'CH', 'CZ', 'HU', 'DK', 'SE', 'NO', 'IS', 'TR', 'AE', 'IN', 'MN')
+    FROM uses u JOIN resolved r ON r.id = u.poi_id JOIN pois p ON p.id = u.poi_id
+    WHERE NOT (p.category IS 'airport' OR instr(p.name, '機場') > 0 OR instr(p.name, '机场') > 0 OR instr(p.name, '空港') > 0 OR instr(p.name, '공항') > 0 OR p.name LIKE '%airport%')
+      AND r.country IN ('TW', 'JP', 'KR', 'HK', 'MO', 'CN', 'TH', 'VN', 'SG', 'MY', 'PH', 'ID', 'KH', 'US', 'GU', 'MP', 'PW', 'CA', 'AU', 'NZ', 'DE', 'FR', 'IT', 'ES', 'NL', 'BE', 'AT', 'PT', 'GR', 'FI', 'IE', 'LU', 'SK', 'SI', 'EE', 'LV', 'LT', 'MT', 'CY', 'HR', 'GB', 'CH', 'CZ', 'HU', 'DK', 'SE', 'NO', 'IS', 'TR', 'AE', 'IN', 'MN')
     GROUP BY u.trip_id, r.country
   ),
   derived AS (

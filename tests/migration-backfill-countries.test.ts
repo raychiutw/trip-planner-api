@@ -4,7 +4,7 @@ import { createD1 } from './support/d1';
 let d1: ReturnType<typeof createD1>;
 afterEach(() => d1?.close());
 
-type Poi = { id: number; address?: string | null; lat?: number | null; lng?: number | null; country?: string };
+type Poi = { id: number; address?: string | null; lat?: number | null; lng?: number | null; country?: string; name?: string; type?: string; category?: string | null };
 
 function setup() {
   d1 = createD1({ through: 117 });
@@ -13,8 +13,8 @@ function setup() {
 }
 
 function addPois(pois: Poi[]) {
-  const stmt = d1.raw.prepare('INSERT INTO pois (id, type, name, address, lat, lng, country) VALUES (?, ?, ?, ?, ?, ?, ?)');
-  for (const p of pois) stmt.run(p.id, 'attraction', `p${p.id}`, p.address ?? null, p.lat ?? null, p.lng ?? null, p.country ?? 'JP');
+  const stmt = d1.raw.prepare('INSERT INTO pois (id, type, name, category, address, lat, lng, country) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
+  for (const p of pois) stmt.run(p.id, p.type ?? 'attraction', p.name ?? `p${p.id}`, p.category ?? null, p.address ?? null, p.lat ?? null, p.lng ?? null, p.country ?? 'JP');
 }
 
 let nextDay = 1;
@@ -116,5 +116,21 @@ describe('0118 依地點的地址與經緯度回填國家', () => {
     expect({ pois: countryOf(), trips: countriesOf() }).toEqual(first);
     expect(first.trips).toEqual({ t1: 'TW,JP' });
     expect(d1.raw.prepare('SELECT travel_currencies, version FROM trip_expense_settings').all()).toEqual([{ travel_currencies: '["JPY"]', version: 0 }]);
+  });
+
+  it('行程國家不算機場；機場地點本身的國家照樣修正；只有機場的行程不動', () => {
+    setup();
+    addPois([
+      { id: 1, name: '臺灣桃園國際機場', lat: 25.0804884, lng: 121.2311579 },
+      { id: 2, name: '那覇空港', type: 'transport', category: 'airport', lat: 26.2058, lng: 127.6461 },
+      { id: 3, name: 'Kansai International Airport', type: 'transport', lat: 34.4320, lng: 135.2304, country: 'TW' },
+      { id: 4, address: '150 Kagamizu, Naha, Okinawa 901-0142' },
+      { id: 5, name: '那霸機場', category: 'airport', lat: 26.2058, lng: 127.6461 },
+    ]);
+    addTrip('t-okinawa', 'JP', [{ pois: [1, 2, 4] }, { pois: [5, 1] }]);
+    addTrip('t-airports', 'KR', [{ pois: [1, 3] }]);
+    d1.applyMigrationsAfter(117);
+    expect(countryOf()).toEqual({ 1: 'TW', 2: 'JP', 3: 'JP', 4: 'JP', 5: 'JP' });
+    expect(countriesOf()).toEqual({ 't-okinawa': 'JP', 't-airports': 'KR' });
   });
 });

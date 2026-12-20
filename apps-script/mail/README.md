@@ -10,6 +10,7 @@ api 的 `sendEmail`（`src/lib/email.ts`）在設定 `MAIL_APPS_SCRIPT_URL` + `M
 4. 部署 → 新增部署 → 類型「網頁應用程式」：**執行身分＝我**、**誰可存取＝任何人**；首次會要求授權寄信權限。
 5. 複製 Web App 網址（`https://script.google.com/macros/s/.../exec`）。
 6. 設到正式 api：`wrangler secret put MAIL_APPS_SCRIPT_URL`、`MAIL_APPS_SCRIPT_SECRET`（值同步驟 3）。staging 不設 = 維持不寄信。
+   - **上線順序（不可顛倒）**：正式 api 部署**之前**必須先設好這兩個 secret（舊寄信路徑已移除，沒設＝所有寄信都回「未設定」）→ 部署 api → 正式實寄一封確認 → 才輪到 agent 收尾。完整順序見 [agent README〈擁有者收尾順序〉](https://github.com/raychiutw/trip-planner-agent/blob/master/README.md)。
 7. 改程式碼後要「管理部署 → 編輯 → 新版本」才會生效（網址不變）。
 
 ## 部署後必須實測（官方文件沒有保證的假設）

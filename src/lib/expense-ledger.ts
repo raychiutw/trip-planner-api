@@ -63,6 +63,7 @@ interface MemberRow extends BotSourceColumns {
 interface TripUser {
   user_id: string;
   display_name: string | null;
+  email: string | null;
 }
 
 interface MemberState {
@@ -97,11 +98,17 @@ function viewOf(row: MemberRow, tripUserIds: Set<string>): MemberView {
   };
 }
 
+/** 自動帶入的成員名稱：顯示名稱 → email @ 之前的部分（只露前半段，不露完整 email）→「旅伴」。 */
+function defaultMemberName(user: TripUser): string {
+  const local = user.email?.split('@')[0]?.trim().slice(0, MEMBER_NAME_MAX);
+  return user.display_name?.trim() || local || DEFAULT_MEMBER_NAME;
+}
+
 async function loadMemberState(db: D1Database, tripId: string): Promise<MemberState> {
   const [storedRes, usersRes] = await Promise.all([
     db.prepare('SELECT * FROM trip_expense_members WHERE trip_id = ?').bind(tripId).all<MemberRow>(),
     db.prepare(
-      `SELECT tp.user_id, u.display_name
+      `SELECT tp.user_id, u.display_name, u.email
        FROM trip_permissions tp JOIN users u ON u.id = tp.user_id
        WHERE tp.trip_id = ?
        ORDER BY CASE tp.role WHEN 'owner' THEN 0 ELSE 1 END, tp.id`,
@@ -118,7 +125,7 @@ async function loadMemberState(db: D1Database, tripId: string): Promise<MemberSt
     if (stored.has(id) || mapped.has(user.user_id)) continue;
     const view = {
       id,
-      name: user.display_name?.trim() || DEFAULT_MEMBER_NAME,
+      name: defaultMemberName(user),
       userId: user.user_id,
       defaultIncluded: true,
       defaultShares: 1,

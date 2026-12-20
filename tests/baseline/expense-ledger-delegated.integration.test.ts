@@ -55,7 +55,7 @@ describe('委派憑證（Bot）讀寫帳本', () => {
     const auth = bot(OWNER, ['trips:write']);
     const me = (await readLedger(auth)).body.myMemberId as string;
     const put = await run(expenses.onRequestPut as LegacyHandlerFn, auth, 'PUT', `/api/trips/${TRIP}/expenses/${EID}`, { id: TRIP, expenseId: EID },
-      { currency: 'TWD', amount: 500, payerId: me, splitMethod: 'equal', splits: [{ memberId: me }] });
+      { currency: 'TWD', amount: 500, payerId: me, splitMethod: 'equal', splits: [{ memberId: me }], date: '2027-03-01' });
     expect(put.status).toBe(201);
     expect(put.body).toMatchObject({ createdBy: userIdFor(OWNER), createdByBot: { name: 'MuseBot', credentialId: 'pat-ledger' }, updatedByBot: { name: 'MuseBot', credentialId: 'pat-ledger' } });
 

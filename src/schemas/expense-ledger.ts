@@ -93,7 +93,7 @@ const expenseFields = {
   splitMethod: SplitMethod,
   splits: z.array(Split).min(1),
   title: z.string().max(TITLE_MAX).nullable().optional(),
-  date: DateOnly.nullable().optional(),
+  date: DateOnly.openapi({ description: '必填（修改時不能改成 null）' }),
   category: Category.nullable().optional(),
   note: z.string().max(NOTE_MAX).nullable().optional(),
 };

@@ -246,9 +246,9 @@ const moneyInput = z.string().max(30).describe('十進位字串，例如 "100.50
 const currencyCode = z.string().max(10).describe('幣別代碼（必須是分帳設定的本國或旅行幣別）');
 const splitMethodInput = z.enum(['equal', 'exact', 'percent', 'shares']);
 const splitsInput = z.array(z.object({ memberId: entityId, value: z.string().max(30).optional() })).min(1).max(100).describe(SPLIT_RULES);
+const expenseDate = z.string().max(10).describe('YYYY-MM-DD；支出日期必填，修改時不能清掉');
 const expenseExtras = {
   title: z.string().max(100).nullable(),
-  date: z.string().max(10).nullable().describe('YYYY-MM-DD'),
   category: z.enum(EXPENSE_CATEGORIES).nullable(),
   note: z.string().max(2000).nullable(),
 };
@@ -309,7 +309,7 @@ const EXPENSE_WRITE_TOOLS = [
     description: `新增一筆支出（一次一筆）。${EXPENSE_RULES}${SPLIT_RULES}需要 trips:write，且你在該行程是擁有者或成員。`,
     input: z.object({
       tripId, expenseId: clientId('支出'), currency: currencyCode, amount: moneyInput, payerId: entityId.describe('付款的分帳成員 id'),
-      splitMethod: splitMethodInput, splits: splitsInput, ...z.object(expenseExtras).partial().shape,
+      splitMethod: splitMethodInput, splits: splitsInput, date: expenseDate, ...z.object(expenseExtras).partial().shape,
     }),
     handler: h(expensePut),
     derive: (data) => presentExpense(data),
@@ -327,7 +327,7 @@ const EXPENSE_WRITE_TOOLS = [
     input: z.object({
       tripId, expenseId: entityId, expectedVersion: expectedVersion(1),
       currency: currencyCode.optional(), amount: moneyInput.optional(), payerId: entityId.optional(),
-      splitMethod: splitMethodInput.optional(), splits: splitsInput.optional(), ...z.object(expenseExtras).partial().shape,
+      splitMethod: splitMethodInput.optional(), splits: splitsInput.optional(), date: expenseDate.optional(), ...z.object(expenseExtras).partial().shape,
     }),
     handler: h(expensePatch),
     derive: (data) => presentExpense(data),

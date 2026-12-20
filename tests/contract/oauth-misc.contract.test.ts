@@ -15,8 +15,8 @@ import { createApp } from '../../src/app';
 import { ApiError } from '../../src/schemas/common';
 import {
   OauthMisc_AuthRequestInfo, OauthMisc_AuthRequestIntentBody, OauthMisc_AuthorizeQuery, OauthMisc_ClientInfo, OauthMisc_ClientInfoQuery,
-  OauthMisc_DownscopeBody, OauthMisc_RevokeBody, OauthMisc_JwkSet, OauthMisc_OAuthError,
-  OauthMisc_OpenIdConfiguration, OauthMisc_RedirectTo, OauthMisc_RestrictedToken, OauthMisc_UserInfo,
+  OauthMisc_RevokeBody, OauthMisc_JwkSet, OauthMisc_OAuthError,
+  OauthMisc_OpenIdConfiguration, OauthMisc_RedirectTo, OauthMisc_UserInfo,
 } from '../../src/schemas/oauth-misc';
 import { contractIssues, expectContract } from './support';
 import type { Env } from '../../src/env';
@@ -297,23 +297,6 @@ describe('client-info', () => {
   });
 });
 
-describe('downscope', () => {
-  it('POST downscope：200／400／401／403', async () => {
-    const K = 'POST downscope';
-    const ok = track(K, await api.request('POST', '/api/oauth/downscope', { as: OWNER, json: sent(OauthMisc_DownscopeBody, { trip_id: TRIP }) }));
-    expect(ok.status).toBe(200);
-    expectContract(OauthMisc_RestrictedToken, await json(ok));
-    docRejects(OauthMisc_DownscopeBody, {});
-    docRejects(OauthMisc_DownscopeBody, { trip_id: 5 });
-    const r400 = track(K, await api.request('POST', '/api/oauth/downscope', { as: OWNER, json: {} }));
-    expect(r400.status).toBe(400); await errBody(r400);
-    const r401 = track(K, await api.request('POST', '/api/oauth/downscope', { json: sent(OauthMisc_DownscopeBody, { trip_id: TRIP }) }));
-    expect(r401.status).toBe(401); await errBody(r401);
-    const r403 = track(K, await api.request('POST', '/api/oauth/downscope', { as: `${P}outsider@test.com`, json: sent(OauthMisc_DownscopeBody, { trip_id: TRIP }) }));
-    expect(r403.status).toBe(403); await errBody(r403);
-  });
-});
-
 describe('revoke', () => {
   const revoke = (fields: Record<string, string>) => api.fetch(new Request('https://x.com/api/oauth/revoke', {
     method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(fields).toString(),
@@ -382,7 +365,6 @@ describe('OpenAPI 文件與實測一致', () => {
     ['post', '/api/oauth/authorize/requests/{id}/deny', 'required', false],
     ['post', '/api/oauth/authorize/requests/{id}/intent', 'required', true],
     ['get', '/api/oauth/client-info', 'none', false],
-    ['post', '/api/oauth/downscope', 'required', true],
     ['post', '/api/oauth/revoke', 'none', true],
     ['get', '/api/oauth/logout', 'required', false],
     ['post', '/api/oauth/logout', 'required', false],
@@ -424,7 +406,7 @@ describe('OpenAPI 文件與實測一致', () => {
       '/api/oauth/authorize': 'authorize', '/api/oauth/authorize/requests/{id}': 'requests',
       '/api/oauth/authorize/requests/{id}/approve': 'approve', '/api/oauth/authorize/requests/{id}/deny': 'deny',
       '/api/oauth/authorize/requests/{id}/intent': 'intent',
-      '/api/oauth/client-info': 'client-info', '/api/oauth/downscope': 'downscope',
+      '/api/oauth/client-info': 'client-info',
       '/api/oauth/revoke': 'revoke', '/api/oauth/logout': 'logout', '/api/oauth/userinfo': 'userinfo',
     };
     for (const [method, path] of ROUTES) {

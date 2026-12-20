@@ -36,8 +36,6 @@ const users: string[] = [];
 beforeAll(async () => {
   db = await createTestDb();
   env = mockEnv(db, { ALLOWED_ORIGINS: 'https://trip-planner-dby.pages.dev' });
-  // 模擬 companion service token client_id 設定
-  env.TP_REQUEST_CLIENT_ID = 'tp-request';
   api = createApi({ env });
   validPoiId = await seedPoi(db, { name: 'sec2-test-poi' });
 });

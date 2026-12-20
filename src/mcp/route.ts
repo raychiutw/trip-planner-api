@@ -7,7 +7,7 @@
  * - 只接受存取權杖與 audience 是本服務的 MCP OAuth token（#113）。web／App 的 token、其他第三方 OAuth token、
  *   service token 一律 401：token 只給發給它的服務用（MCP 禁止 token passthrough）。
  * - Origin：全域 cors middleware 已處理（帶 Origin 但不在白名單 → 403；沒帶 Origin 的伺服器端請求放行）。
- * - `/mcp` 不在 `/api/*` 底下，沒有 legacyGates：api_logs 在這裡另外掛（#109）；companion 白名單與 body 編碼檢查
+ * - `/mcp` 不在 `/api/*` 底下，沒有 legacyGates：api_logs 在這裡另外掛（#109）；body 編碼檢查
  *   由工具內部的 callHandler 以等效方式處理（見 call-handler.ts）。
  * - 限流：每張委派憑證每分鐘 60 次 tool call（見 rate-limit.ts）。
  */

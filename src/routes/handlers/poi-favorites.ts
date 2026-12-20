@@ -26,9 +26,7 @@ interface PoiFavoritePostBody {
 
 export const onRequestGet: PagesFunction<Env> = async (context) => {
   const auth = (context.data as { auth?: AuthData }).auth ?? null;
-  // restrict_trip token 不可碰跨 trip 的 user 收藏（favorites 是 user-scoped，非單 trip）
-  // — security-auditor HIGH：v2.55.56 downscoped token 的 user_id=owner，此 user-path
-  //   會列舉 owner 全跨 trip 收藏。containment。委派憑證（ADR-0014）要 favorites:read。
+  // 委派憑證（ADR-0014）要 favorites:read。
   if (auth) assertDelegatedScopeAllowed(auth, 'favorites:read');
 
   // anonymous / service-token without userId → []
@@ -102,7 +100,6 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
 };
 
 export const onRequestPost: PagesFunction<Env> = async (context) => {
-  // restrict_trip token 不可寫跨 trip 的 user 收藏（favorites user-scoped）— containment。
   // 委派憑證（ADR-0014）要 favorites:write。
   const auth = (context.data as { auth?: AuthData }).auth ?? null;
   if (auth) assertDelegatedScopeAllowed(auth, 'favorites:write');

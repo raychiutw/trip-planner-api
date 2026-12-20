@@ -69,19 +69,6 @@ describe('PATCH /api/account/profile — 認證', () => {
   });
 });
 
-describe('PATCH /api/account/profile — restrict_trip containment（defense-in-depth）', () => {
-  it('受限 token 改帳號名稱 → 403（不得以行程受限身份改擁有者資料）', async () => {
-    await callPatch({ displayName: 'before-hijack' });
-    const resp = await api.request('PATCH', '/api/account/profile', {
-      as: userEmail,
-      restrictTrip: 'some-trip',
-      json: { displayName: 'hijack' },
-    });
-    expect(resp.status).toBe(403);
-    expect((await fetchUser())!.display_name, '受限 token 不得改動資料').toBe('before-hijack');
-  });
-});
-
 describe('PATCH /api/account/profile — display_name lifecycle', () => {
   it('字串 → trim 後寫入', async () => {
     const res = await callPatch({ displayName: '  Ray Chiu  ' });

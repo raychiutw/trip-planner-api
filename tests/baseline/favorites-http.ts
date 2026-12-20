@@ -7,14 +7,13 @@ import { D1Adapter } from '../../src/lib/oauth-d1-adapter';
 import { seedUser, userIdFor } from './helpers';
 import { cleanupTrips } from './cleanup-trips';
 
-export const TP_REQUEST_CLIENT_ID = 'tripline-internal-cli';
+const SERVICE_CLIENT_ID = 'tripline-internal-cli';
 
 interface MintOptions {
   /** 有值 → 綁使用者的 token；省略 → service token（user_id = null）。 */
   email?: string;
   clientId?: string;
   scopes?: string[];
-  restrictTrip?: string;
 }
 
 /** 在進程內的 D1 建立一顆真實的 AccessToken，回傳 bearer 字串。 */
@@ -29,16 +28,15 @@ export async function mintToken(env: Env, options: MintOptions = {}): Promise<st
       user_id: userId,
       scopes: options.scopes ?? ['trips:read', 'trips:write'],
       grantId: `grant-${token}`,
-      ...(options.restrictTrip ? { restrict_trip: options.restrictTrip } : {}),
     },
     300,
   );
   return token;
 }
 
-/** companion service token：user_id 為 null、帶 companion scope、client 為 tp-request 的 client。 */
+/** companion service token：user_id 為 null、帶 companion scope、client 為內部 client。 */
 export function companionToken(env: Env, overrides: Pick<MintOptions, 'scopes' | 'clientId'> = {}): Promise<string> {
-  return mintToken(env, { clientId: TP_REQUEST_CLIENT_ID, scopes: ['companion'], ...overrides });
+  return mintToken(env, { clientId: SERVICE_CLIENT_ID, scopes: ['companion'], ...overrides });
 }
 
 /** 建立一筆 trip_request，回 id（預設 processing）。 */

@@ -32,8 +32,6 @@ export interface Env {
   TELEGRAM_CHAT_ID?: string;
   GOOGLE_CLOUD_PROJECT_ID?: string;
   GOOGLE_CLOUD_SA_KEY?: string;
-  /** companion gate 鎖定的 OAuth client_id（tp-request）。 */
-  TP_REQUEST_CLIENT_ID?: string;
   ASSETS?: { fetch: (request: Request) => Promise<Response> };
   /** session / invitation token 簽章用的 secret（HKDF 衍生子金鑰）。 */
   SESSION_SECRET?: string;

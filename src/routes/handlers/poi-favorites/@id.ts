@@ -12,7 +12,6 @@ import type { Env, AuthData } from '../../../env';
 
 export const onRequestDelete: PagesFunction<Env, 'id'> = async (context) => {
   const auth = (context.data as { auth?: AuthData }).auth ?? null;
-  // restrict_trip token 不可刪跨 trip 的 user 收藏（favorites user-scoped）— containment。
   // 委派憑證（ADR-0014）要 favorites:write。
   if (auth) assertDelegatedScopeAllowed(auth, 'favorites:write');
   const id = parseIntParam(context.params.id as string);

@@ -8,7 +8,7 @@ import type { Env } from '../../../../env';
 async function setArchived(context: Parameters<PagesFunction<Env>>[0], archived: boolean) {
   const auth = requireAuth(context);
   const { id } = context.params as { id: string };
-  // 受限 token 一律拒絕（行為不變）；委派憑證要 trips:write 且行程在範圍內（#118），擁有者檢查照舊在下面。
+  // 委派憑證要 trips:write 且行程在範圍內（#118），擁有者檢查照舊在下面。
   assertDelegatedScopeAllowed(auth, TRIP_WRITE_SCOPE, id);
   if (!auth.userId || !hasTripScope(auth, TRIP_WRITE_SCOPE)) throw new AppError('PERM_DENIED');
 

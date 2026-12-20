@@ -123,7 +123,7 @@ describe('還款：新增', () => {
     expect((await putRepayment('rep-create-other', uuid(1), { currency: 'TWD', amount: 1, fromId: other.owner, toId: other.member, date: '2027-03-06' })).status).toBe(404);
   });
 
-  it('付款與收款是同一位、幣別不在本國或旅行幣別、成員不存在、金額不是正整數 → 400 EXPENSE_INVALID 並帶 reason', async () => {
+  it('付款與收款是同一位、幣別不在本國或旅行幣別、成員不存在、金額不是正整數 → 400 DATA_VALIDATION 並帶 reason', async () => {
     const base = { currency: 'JPY', amount: 1000, fromId: ids.owner, toId: ids.member, date: '2027-03-06' };
     const cases: Array<[Record<string, unknown>, string]> = [
       [{ toId: ids.owner }, 'SAME_MEMBER'],
@@ -138,7 +138,7 @@ describe('還款：新增', () => {
       expect(res.status, reason).toBe(400);
       const body = await res.json() as { error: { code: string; reason: string } };
       expectContract(S.ExpenseInvalidError, body);
-      expect(body.error).toMatchObject({ code: 'EXPENSE_INVALID', reason });
+      expect(body.error).toMatchObject({ code: 'DATA_VALIDATION', reason });
     }
     expect((await ledger(T)).repayments.map((r) => r.id)).toEqual([uuid(1)]);
   });

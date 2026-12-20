@@ -1,5 +1,5 @@
 import { z } from '@hono/zod-openapi';
-import { ApiError } from './common';
+import { ApiError, BotSource } from './common';
 import { ExpenseSettings } from './expense-settings';
 import { CURRENCIES } from '../lib/currencies';
 import { EXPENSE_CATEGORIES, EXPENSE_ID_PATTERN, EXPENSE_INVALID_REASONS, MEMBER_NAME_MAX, NOTE_MAX, TITLE_MAX } from '../lib/expense-ledger-rules';
@@ -18,14 +18,14 @@ export const ExpenseMember = z.object({
   defaultShares: z.number().int().openapi({ description: '預設份數（正整數）' }),
   sortOrder: z.number().int(),
   version: z.number().int().openapi({ description: '樂觀鎖版本。自動帶入、還沒存進資料庫的成員為 0；存進資料庫時為 1，之後每次修改加 1' }),
+  createdByBot: BotSource,
+  updatedByBot: BotSource,
 }).openapi('ExpenseMember');
 
 const Split = z.object({
   memberId: z.string(),
   value: z.number().int().optional().openapi({ description: '均分不帶；指定金額為最小單位整數；百分比為萬分比整數（加總 10000）；份數為正整數' }),
 });
-
-const BotSource = z.object({ name: z.string(), credentialId: z.string() }).nullable().openapi({ description: '經由 Bot（委派憑證）寫入時的 Bot 名稱與憑證 id；人工寫入為 null' });
 
 export const Expense = z.object({
   id: z.string(),
@@ -130,7 +130,7 @@ export const ExpectedVersionQuery = z.object({
 const errorBase = { message: z.string(), detail: z.string().optional() };
 
 export const ExpenseInvalidError = z.object({
-  error: z.object({ code: z.literal('EXPENSE_INVALID'), reason: z.enum(EXPENSE_INVALID_REASONS as unknown as [string, ...string[]]), ...errorBase }),
+  error: z.object({ code: z.literal('DATA_VALIDATION'), reason: z.enum(EXPENSE_INVALID_REASONS as unknown as [string, ...string[]]), ...errorBase }),
 }).openapi('ExpenseInvalidError', { description: '違反分帳規則；reason 說明原因（分帳核心的驗證錯誤碼，或 USER_NOT_TRIP_MEMBER）' });
 
 export const ExpenseMemberStaleError = z.object({
@@ -146,7 +146,7 @@ export const RepaymentStaleError = z.object({
 }).openapi('RepaymentStaleError');
 
 const ERR: Record<number, string> = {
-  400: '驗證失敗：DATA_VALIDATION（JSON 或欄位格式不符、id 不是 UUID、缺 expectedVersion）或 EXPENSE_INVALID（違反分帳規則，見 reason）',
+  400: '驗證失敗（DATA_VALIDATION）：JSON 或欄位格式不符、id 不是 UUID、缺 expectedVersion；違反分帳規則時另帶 reason',
   401: '未帶或無效的 bearer（AUTH_REQUIRED／AUTH_INVALID）',
   403: '不是這趟行程的成員（PERM_DENIED）；寫入時 viewer 或沒有 trips:write（刪除為 trips:delete）的憑證也是 403。已發布行程的非成員同樣讀不到',
   404: '行程不存在，或這個 id 不屬於這趟行程、已被刪除（DATA_NOT_FOUND）',

@@ -45,6 +45,9 @@ export interface Env {
   /** 寄信走 mac mini mailer：URL 與 Bearer token（src/lib/email.ts 的 EmailEnv）。 */
   TRIPLINE_API_URL?: string;
   TRIPLINE_API_SECRET?: string;
+  /** 寄信改走 Google Apps Script Web App（#1861）；兩個都設才啟用，未設沿用上面的 mac mini 路徑。 */
+  MAIL_APPS_SCRIPT_URL?: string;
+  MAIL_APPS_SCRIPT_SECRET?: string;
 }
 
 /** Hono 的型別參數：bindings 加上 middleware 掛在 context 的變數。 */

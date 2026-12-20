@@ -542,23 +542,59 @@ function materializeReferenced(db: D1Database, tripId: string, state: MemberStat
 
 const expenseMemberIds = (expense: FullExpense) => [expense.payerId, ...expense.splits.map((s) => s.memberId)];
 
-async function loadExpenseRow(db: D1Database, id: string): Promise<ExpenseRow | null> {
-  return db.prepare('SELECT * FROM trip_expenses WHERE id = ?').bind(id).first<ExpenseRow>();
+interface VersionedRow {
+  trip_id: string;
+  version: number;
 }
 
-function staleExpense(row: ExpenseRow): never {
-  throw new AppError('STALE_ENTRY', `current version ${row.version}`, { current: presentExpense(row) });
+interface VersionedRecords<Row, View> {
+  loadInTrip(db: D1Database, tripId: string, id: string): Promise<Row>;
+  stale(row: Row): never;
+  existing(db: D1Database, tripId: string, id: string): Promise<WriteResult<View> | null>;
+  remove(db: D1Database, tripId: string, id: string, expected: unknown): Promise<{ id: string; deleted: true }>;
+}
+
+function versionedRecords<Row extends VersionedRow, View>(table: 'trip_expenses' | 'trip_expense_repayments', present: (row: Row) => View): VersionedRecords<Row, View> {
+  const loadRow = (db: D1Database, id: string) => db.prepare(`SELECT * FROM ${table} WHERE id = ?`).bind(id).first<Row>();
+
+  async function loadInTrip(db: D1Database, tripId: string, id: string): Promise<Row> {
+    const row = await loadRow(db, id);
+    if (!row || row.trip_id !== tripId) throw new AppError('DATA_NOT_FOUND');
+    return row;
+  }
+
+  function stale(row: Row): never {
+    throw new AppError('STALE_ENTRY', `current version ${row.version}`, { current: present(row) });
+  }
+
+  async function existing(db: D1Database, tripId: string, id: string): Promise<WriteResult<View> | null> {
+    const row = await loadRow(db, id);
+    if (!row) return null;
+    if (row.trip_id !== tripId) throw new AppError('DATA_NOT_FOUND');
+    return { status: 200, body: present(row) };
+  }
+
+  async function remove(db: D1Database, tripId: string, id: string, expected: unknown): Promise<{ id: string; deleted: true }> {
+    assertEntityId(id);
+    const expectedVersion = parseExpectedVersion(expected, 1);
+    const current = await loadInTrip(db, tripId, id);
+    if (current.version !== expectedVersion) stale(current);
+    const res = await db.prepare(`DELETE FROM ${table} WHERE id = ? AND trip_id = ? AND version = ?`).bind(id, tripId, expectedVersion).run();
+    if (!res.meta?.changes) stale(await loadInTrip(db, tripId, id));
+    return { id, deleted: true };
+  }
+
+  return { loadInTrip, stale, existing, remove };
 }
 
 export type ExpenseView = ReturnType<typeof presentExpense>;
 
+const expenseRecords: VersionedRecords<ExpenseRow, ExpenseView> = versionedRecords('trip_expenses', presentExpense);
+
 export async function createExpense(db: D1Database, auth: AuthData, tripId: string, id: string, rawBody: unknown): Promise<WriteResult<ExpenseView>> {
   assertEntityId(id);
-  const existing = await loadExpenseRow(db, id);
-  if (existing) {
-    if (existing.trip_id !== tripId) throw new AppError('DATA_NOT_FOUND');
-    return { status: 200, body: presentExpense(existing) };
-  }
+  const existing = await expenseRecords.existing(db, tripId, id);
+  if (existing) return existing;
   const body = requireObjectBody(rawBody);
   for (const f of REQUIRED_EXPENSE_FIELDS) if (!(f in body)) invalid(`${f} 必填`);
   const fields = parseExpenseFields(body);
@@ -587,20 +623,14 @@ export async function createExpense(db: D1Database, auth: AuthData, tripId: stri
   return { status: 201, body: presentExpense(row) };
 }
 
-async function loadTripExpense(db: D1Database, tripId: string, id: string): Promise<ExpenseRow> {
-  const row = await loadExpenseRow(db, id);
-  if (!row || row.trip_id !== tripId) throw new AppError('DATA_NOT_FOUND');
-  return row;
-}
-
 export async function patchExpense(db: D1Database, auth: AuthData, tripId: string, id: string, rawBody: unknown): Promise<ExpenseView> {
   assertEntityId(id);
   const body = requireObjectBody(rawBody);
   const expectedVersion = parseExpectedVersion(body.expectedVersion, 1);
   const fields = parseExpenseFields(body);
   if (!EXPENSE_FIELDS.some((f) => f in body)) invalid('沒有可修改的欄位');
-  const current = await loadTripExpense(db, tripId, id);
-  if (current.version !== expectedVersion) staleExpense(current);
+  const current = await expenseRecords.loadInTrip(db, tripId, id);
+  if (current.version !== expectedVersion) expenseRecords.stale(current);
   const before = presentExpense(current);
   const expense: FullExpense = {
     currency: before.currency, amount: before.amount, payerId: before.payerId, splitMethod: before.splitMethod, splits: before.splits,
@@ -625,19 +655,11 @@ export async function patchExpense(db: D1Database, auth: AuthData, tripId: strin
     ),
   ]);
   const row = results[results.length - 1]!.results?.[0] as ExpenseRow | undefined;
-  if (!row) staleExpense(await loadTripExpense(db, tripId, id));
+  if (!row) expenseRecords.stale(await expenseRecords.loadInTrip(db, tripId, id));
   return presentExpense(row);
 }
 
-export async function deleteExpense(db: D1Database, tripId: string, id: string, expected: unknown): Promise<{ id: string; deleted: true }> {
-  assertEntityId(id);
-  const expectedVersion = parseExpectedVersion(expected, 1);
-  const current = await loadTripExpense(db, tripId, id);
-  if (current.version !== expectedVersion) staleExpense(current);
-  const res = await db.prepare('DELETE FROM trip_expenses WHERE id = ? AND trip_id = ? AND version = ?').bind(id, tripId, expectedVersion).run();
-  if (!res.meta?.changes) staleExpense(await loadTripExpense(db, tripId, id));
-  return { id, deleted: true };
-}
+export const deleteExpense = expenseRecords.remove;
 
 interface RepaymentFields {
   currency?: string;
@@ -686,29 +708,14 @@ async function checkRepaymentRules(db: D1Database, tripId: string, id: string, r
   if (error) ruleBroken(error);
 }
 
-async function loadRepaymentRow(db: D1Database, id: string): Promise<RepaymentRow | null> {
-  return db.prepare('SELECT * FROM trip_expense_repayments WHERE id = ?').bind(id).first<RepaymentRow>();
-}
-
-async function loadTripRepayment(db: D1Database, tripId: string, id: string): Promise<RepaymentRow> {
-  const row = await loadRepaymentRow(db, id);
-  if (!row || row.trip_id !== tripId) throw new AppError('DATA_NOT_FOUND');
-  return row;
-}
-
-function staleRepayment(row: RepaymentRow): never {
-  throw new AppError('STALE_ENTRY', `current version ${row.version}`, { current: presentRepayment(row) });
-}
-
 export type RepaymentView = ReturnType<typeof presentRepayment>;
+
+const repaymentRecords: VersionedRecords<RepaymentRow, RepaymentView> = versionedRecords('trip_expense_repayments', presentRepayment);
 
 export async function createRepayment(db: D1Database, auth: AuthData, tripId: string, id: string, rawBody: unknown): Promise<WriteResult<RepaymentView>> {
   assertEntityId(id);
-  const existing = await loadRepaymentRow(db, id);
-  if (existing) {
-    if (existing.trip_id !== tripId) throw new AppError('DATA_NOT_FOUND');
-    return { status: 200, body: presentRepayment(existing) };
-  }
+  const existing = await repaymentRecords.existing(db, tripId, id);
+  if (existing) return existing;
   const body = requireObjectBody(rawBody);
   for (const f of REQUIRED_REPAYMENT_FIELDS) if (!(f in body)) invalid(`${f} 必填`);
   const repayment: FullRepayment = { note: null, ...parseRepaymentFields(body) } as FullRepayment;
@@ -741,8 +748,8 @@ export async function patchRepayment(db: D1Database, auth: AuthData, tripId: str
   const expectedVersion = parseExpectedVersion(body.expectedVersion, 1);
   const fields = parseRepaymentFields(body);
   if (!REPAYMENT_FIELDS.some((f) => f in body)) invalid('沒有可修改的欄位');
-  const current = await loadTripRepayment(db, tripId, id);
-  if (current.version !== expectedVersion) staleRepayment(current);
+  const current = await repaymentRecords.loadInTrip(db, tripId, id);
+  if (current.version !== expectedVersion) repaymentRecords.stale(current);
   const before = presentRepayment(current);
   const repayment: FullRepayment = {
     currency: before.currency, amount: before.amount, fromId: before.fromId, toId: before.toId, date: before.date ?? '', note: before.note, ...fields,
@@ -765,16 +772,8 @@ export async function patchRepayment(db: D1Database, auth: AuthData, tripId: str
     ),
   ]);
   const row = results[results.length - 1]!.results?.[0] as RepaymentRow | undefined;
-  if (!row) staleRepayment(await loadTripRepayment(db, tripId, id));
+  if (!row) repaymentRecords.stale(await repaymentRecords.loadInTrip(db, tripId, id));
   return presentRepayment(row);
 }
 
-export async function deleteRepayment(db: D1Database, tripId: string, id: string, expected: unknown): Promise<{ id: string; deleted: true }> {
-  assertEntityId(id);
-  const expectedVersion = parseExpectedVersion(expected, 1);
-  const current = await loadTripRepayment(db, tripId, id);
-  if (current.version !== expectedVersion) staleRepayment(current);
-  const res = await db.prepare('DELETE FROM trip_expense_repayments WHERE id = ? AND trip_id = ? AND version = ?').bind(id, tripId, expectedVersion).run();
-  if (!res.meta?.changes) staleRepayment(await loadTripRepayment(db, tripId, id));
-  return { id, deleted: true };
-}
+export const deleteRepayment = repaymentRecords.remove;

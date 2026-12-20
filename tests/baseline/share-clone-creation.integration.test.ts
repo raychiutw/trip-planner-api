@@ -200,10 +200,9 @@ it('未知、撤銷、過期分享維持 404；未登入及受限身分不能複
     expect((await post(share.token)).status).toBe(404);
   }
   const cloneUrl = `/api/share/${token}/clone`;
-  // 未登入（有 Origin 的瀏覽器請求）、service token（無使用者）→ 401；單一行程受限 token → 403
+  // 未登入（有 Origin 的瀏覽器請求）、service token（無使用者）→ 401
   expect((await api().request('POST', cloneUrl, { headers: ipHeaders })).status).toBe(401);
   expect((await api().request('POST', cloneUrl, { bearer: await serviceToken(db, ['companion']), headers: ipHeaders })).status).toBe(401);
-  expect((await api().request('POST', cloneUrl, { as: email, restrictTrip: sourceId, headers: ipHeaders })).status).toBe(403);
 });
 
 it('同一 IP 的 clone 次數達上限 → 429，且不建立行程（per-IP 預檢）', async () => {

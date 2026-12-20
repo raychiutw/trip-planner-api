@@ -14,7 +14,7 @@ const member = 'archive-member@example.test';
 const viewer = 'archive-viewer@example.test';
 const outsider = 'archive-outsider@example.test';
 
-const archive = (email: string, method: 'PUT' | 'DELETE', extra: { restrictTrip?: string; scopes?: string[] } = {}) =>
+const archive = (email: string, method: 'PUT' | 'DELETE', extra: { scopes?: string[] } = {}) =>
   api.request(method, `/api/trips/${tripId}/archive`, { as: email, ...extra });
 
 async function listFor(email: string) {
@@ -75,12 +75,11 @@ describe('owner-wide trip archive', () => {
     }
   });
 
-  it('rejects member, viewer, outsider, service token and restricted owner token without mutation', async () => {
+  it('rejects member, viewer, outsider, service token and under-scoped owner token without mutation', async () => {
     for (const email of [member, viewer, outsider]) {
       expect((await archive(email, 'PUT')).status).toBe(403);
     }
     expect((await api.request('PUT', `/api/trips/${tripId}/archive`, { bearer: await serviceToken() })).status).toBe(403);
-    expect((await archive(owner, 'PUT', { restrictTrip: tripId })).status).toBe(403);
     expect((await archive(owner, 'PUT', { scopes: ['trips:read'] })).status).toBe(403);
     expect((await listFor(owner)).find((trip) => trip.tripId === tripId)?.archivedAt).toBeNull();
   });

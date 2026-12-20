@@ -205,9 +205,8 @@ describe('封存行程（trips:write，限擁有者）', () => {
 });
 
 describe('既有憑證行為不變', () => {
-  it('自家受限 token（restrictTrip）照舊不能建立行程；第一方 session 照舊可以', async () => {
+  it('第一方 session 照舊可以建立行程', async () => {
     const body = { name: 'REST 建立', startDate: '2027-05-01', endDate: '2027-05-01' };
-    expect((await api.request('POST', '/api/trips', { as: OWNER, restrictTrip: TRIP, json: body })).status).toBe(403);
     expect((await api.request('POST', '/api/trips', { as: OWNER, json: body })).status).toBe(201);
   });
 });

@@ -1,10 +1,5 @@
 /**
  * poi-favorites 共用 helper：actor 解析、per-IP 前置限流、bucket 命名、ownership 檢查。
- *
- * 2026-11-02：companion 分支已移除。`X-Request-Scope: companion` 的請求在全域白名單
- * （src/middleware/companion-scope.ts 的 companionViolation）就被擋下，收藏的 4 個路由不在名單內，
- * 因此 companion 路徑（resolveCompanionUserId／companion_request_actions／companion bucket）不可達。
- * （companion_request_actions 資料表依「migration 只加不刪」保留。）
  */
 import { AppError, buildRateLimitResponse } from '../errors';
 import { bumpRateLimit, checkRateLimit, clientIp, RATE_LIMITS } from './rate-limit';

@@ -145,7 +145,7 @@ export const Account_DevAppCreateBody = z.object({
   app_description: z.string().max(500).optional(),
   homepage_url: z.string().optional().openapi({ description: 'https（localhost 可 http）；空字串視為未提供' }),
   allowed_scopes: z.array(z.enum(['openid', 'profile', 'email', 'offline_access'])).optional().openapi({
-    description: '只允許這四個；省略或空陣列＝[openid, profile, email]。companion／ops:* 一律 400',
+    description: '只允許這四個；省略或空陣列＝[openid, profile, email]。ops:* 一律 400',
   }),
 }).openapi('Account_DevAppCreateBody');
 

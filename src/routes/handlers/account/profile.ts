@@ -10,7 +10,7 @@
  *
  * Response: 200 + updated user shape mirror /api/oauth/userinfo
  */
-import { requireAuth, assertNotTripRestricted } from '../../../lib/permissions';
+import { requireAuth, assertNotDelegated } from '../../../lib/permissions';
 import { AppError } from '../../../errors';
 import { json, parseJsonBody } from '../../../lib/utils';
 import { logAudit, auditActor } from '../../../lib/audit';
@@ -27,8 +27,8 @@ export const onRequestPatch: PagesFunction<Env> = async (context) => {
   if (!auth.userId) {
     throw new AppError('AUTH_REQUIRED');
   }
-  // restrict_trip token 是行程範圍的受限身份，不得改擁有者帳號資料（defense-in-depth）
-  assertNotTripRestricted(auth);
+  // 委派憑證不得改帳號資料
+  assertNotDelegated(auth);
 
   const body = await parseJsonBody<ProfilePatchBody>(context.request);
 

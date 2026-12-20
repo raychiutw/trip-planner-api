@@ -40,7 +40,7 @@ function allowedOrigins(env: Env): Set<string> {
 }
 
 const ALLOW_METHODS = 'GET, POST, PUT, PATCH, DELETE, OPTIONS';
-const ALLOW_HEADERS = 'Authorization, Content-Type, DPoP, Idempotency-Key, X-Request-Scope';
+const ALLOW_HEADERS = 'Authorization, Content-Type, DPoP, Idempotency-Key';
 
 /**
  * 公開的探索文件（PRM、授權伺服器探索文件、JWKS）：不含任何使用者資料、不收憑證，任何 Origin 都可讀。

@@ -131,8 +131,6 @@ describe('POST /api/trips', () => {
     await err('POST', '/api/trips', '/api/trips', 400, { as: OWNER, json: bad(S.Trips_CreateBody, { name: 123, startDate: '2026-05-05', endDate: '2026-05-01' }) });
   });
   it('401：未登入', () => err('POST', '/api/trips', '/api/trips', 401, { json: { name: 'n', startDate: '2026-05-01', endDate: '2026-05-02' } }));
-  it('403：受限 token 不可建立行程', () =>
-    err('POST', '/api/trips', '/api/trips', 403, { as: OWNER, restrictTrip: PUB, json: { name: 'n', startDate: '2026-05-01', endDate: '2026-05-02' } }));
   it('429：帳號建立行程超過頻率上限（#119）', async () => {
     const key = `trip-create:user:${userIdFor(OWNER)}`;
     await db.prepare('INSERT OR REPLACE INTO rate_limit_buckets (bucket_key, count, window_start, locked_until) VALUES (?, 30, ?, NULL)').bind(key, Date.now()).run();
@@ -167,7 +165,6 @@ describe('POST /api/trips/import', () => {
   it('400：原文超過 512KB', () =>
     err('POST', '/api/trips/import', '/api/trips/import', 400, { as: OWNER, json: { ...file, notes: { pad: 'x'.repeat(520 * 1024) } } }));
   it('401：未登入', () => err('POST', '/api/trips/import', '/api/trips/import', 401, { json: file }));
-  it('403：受限 token 不可匯入', () => err('POST', '/api/trips/import', '/api/trips/import', 403, { as: OWNER, restrictTrip: PUB, json: file }));
   it('429：帳號匯入超過頻率上限（#120）', async () => {
     const key = `trip-import:user:${userIdFor(OWNER)}`;
     await db.prepare('INSERT OR REPLACE INTO rate_limit_buckets (bucket_key, count, window_start, locked_until) VALUES (?, 30, ?, NULL)').bind(key, Date.now()).run();
@@ -228,10 +225,9 @@ describe('PUT／DELETE /api/trips/:id/archive', () => {
     await err('PUT', t, p, 401);
     await err('DELETE', t, p, 401);
   });
-  it('403：非 owner／受限 token', async () => {
+  it('403：非 owner', async () => {
     await err('PUT', t, p, 403, { as: STRANGER });
     await err('DELETE', t, p, 403, { as: STRANGER });
-    await err('PUT', t, p, 403, { as: OWNER, restrictTrip: EMPTY });
   });
   it('404：行程不存在', async () => {
     await err('PUT', t, `/api/trips/${MISSING}/archive`, 404, { as: OWNER });

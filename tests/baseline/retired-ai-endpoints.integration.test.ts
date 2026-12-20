@@ -44,6 +44,7 @@ const RETIRED: Array<[method: string, path: string, doc: string, json?: unknown]
   ['POST', '/api/account/ai-data-consent', '/api/account/ai-data-consent', { version: 'ai-data-v1' }],
   ['DELETE', '/api/account/ai-data-consent', '/api/account/ai-data-consent'],
   ['POST', '/api/oauth/mint-restricted', '/api/oauth/mint-restricted', { request_id: 1 }],
+  ['POST', '/api/oauth/downscope', '/api/oauth/downscope', { trip_id: TRIP }],
 ];
 
 describe('已退場的端點', () => {

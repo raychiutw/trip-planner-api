@@ -103,7 +103,7 @@ describe('整本讀取', () => {
     expect(n!.n).toBe(0);
   });
 
-  it('沒有顯示名稱的成員叫「旅伴」；回應不含任何 email', async () => {
+  it('沒有顯示名稱的成員用 email @ 之前的部分；回應不含完整 email', async () => {
     const T = 'led-noname-trip';
     await newTrip(T);
     await setRole(T, NONAME, 'member');
@@ -111,7 +111,7 @@ describe('整本讀取', () => {
     const text = await res.text();
     expect(text).not.toContain('@test.com');
     const body = JSON.parse(text) as Ledger;
-    expect(body.members.find((m) => m.userId === userIdFor(NONAME))!.name).toBe('旅伴');
+    expect(body.members.find((m) => m.userId === userIdFor(NONAME))!.name).toBe('led-noname');
   });
 
   it('只放行成員：匿名 401；非成員 403（已發布的行程也一樣）；只有 favorites 範圍的第三方憑證 403；行程不存在 404', async () => {

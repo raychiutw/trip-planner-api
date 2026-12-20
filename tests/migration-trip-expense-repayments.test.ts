@@ -4,12 +4,12 @@ import { createD1 } from './support/d1';
 let d1: ReturnType<typeof createD1>;
 afterEach(() => d1?.close());
 
-describe('0115 還款', () => {
+describe('0116 還款', () => {
   it('不用 CHECK 寫死幣別；既有行程套用後沒有任何資料列', () => {
-    d1 = createD1({ through: 114 });
+    d1 = createD1({ through: 115 });
     d1.raw.prepare("INSERT INTO users (id, email) VALUES ('u1', 'a@example.com')").run();
     d1.raw.prepare("INSERT INTO trips (id, name, owner_user_id, title, countries) VALUES ('t1', 't1', 'u1', 'T', 'JP')").run();
-    d1.applyMigrationsAfter(114);
+    d1.applyMigrationsAfter(115);
     const sql = (d1.raw.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'trip_expense_repayments'").get() as { sql: string } | undefined)?.sql;
     expect(sql).toBeDefined();
     expect(sql).not.toMatch(/\bCHECK\b/i);

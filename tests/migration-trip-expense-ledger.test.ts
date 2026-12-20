@@ -10,12 +10,12 @@ const tableSql = (raw: ReturnType<typeof createD1>['raw'], table: string) =>
 const fks = (raw: ReturnType<typeof createD1>['raw'], table: string) =>
   raw.prepare(`PRAGMA foreign_key_list(${table})`).all() as { table: string; from: string; on_delete: string }[];
 
-describe('0114 分帳成員與支出', () => {
+describe('0115 分帳成員與支出', () => {
   it('兩張表都不用 CHECK 寫死幣別、分類、分攤方式；既有行程套用後沒有任何資料列', () => {
-    d1 = createD1({ through: 113 });
+    d1 = createD1({ through: 114 });
     d1.raw.prepare("INSERT INTO users (id, email) VALUES ('u1', 'a@example.com')").run();
     d1.raw.prepare("INSERT INTO trips (id, name, owner_user_id, title, countries) VALUES ('t1', 't1', 'u1', 'T', 'JP')").run();
-    d1.applyMigrationsAfter(113);
+    d1.applyMigrationsAfter(114);
     for (const table of ['trip_expense_members', 'trip_expenses']) {
       const sql = tableSql(d1.raw, table);
       expect(sql, table).toBeDefined();

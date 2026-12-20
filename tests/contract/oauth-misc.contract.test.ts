@@ -28,7 +28,6 @@ const CB = 'https://web.example/cb';
 const WEB = 'https://web.example';
 const PKCE = { code_challenge: 'c'.repeat(43), code_challenge_method: 'S256' };
 const OWNER = `${P}owner@test.com`;
-const SECRET = `${P}api-secret`;
 const TRIP = `${P}trip`;
 const configured = { PUBLIC_ORIGIN: 'https://x.com', WEB_ORIGIN: WEB };
 
@@ -55,7 +54,7 @@ const expectGone = async (res: Response) => {
 
 beforeAll(async () => {
   db = await createTestDb();
-  api = createApi({ env: mockEnv(db, { TRIPLINE_API_SECRET: SECRET, ...configured } as Partial<Env>) });
+  api = createApi({ env: mockEnv(db, { ...configured } as Partial<Env>) });
   const secretHash = await hashPassword('ct-om-secret');
   await db.prepare(`INSERT OR REPLACE INTO client_apps (client_id, client_type, app_name, app_description, app_logo_url, homepage_url, redirect_uris, allowed_scopes, status, first_party)
     VALUES (?, 'public', 'CT App', 'desc', NULL, 'https://web.example', ?, ?, 'active', 1)`).bind(CLIENT, JSON.stringify([CB]), JSON.stringify(['openid', 'profile', 'email'])).run();

@@ -3,20 +3,16 @@ import { auditActor, logAudit } from '../../../../lib/audit';
 import { botSourceFromAuth } from '../../../../lib/bot-source';
 import { requireAuth, requireTripMemberRead, requireTripWrite } from '../../../../lib/permissions';
 import { isSupportedCurrency, isValidRate } from '../../../../lib/currencies';
-import { parseJsonBody } from '../../../../lib/utils';
+import { parseJsonBody, rawJson } from '../../../../lib/utils';
 import { currenciesInUse } from '../../../../lib/expense-ledger';
-import { loadSettingsRow as loadRow, presentSettings as present, type SettingsRow } from '../../../../lib/expense-settings';
+import { loadSettingsRow, presentSettings, type SettingsRow } from '../../../../lib/expense-settings';
 import type { Env } from '../../../../env';
-
-function respond(body: unknown): Response {
-  return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
-}
 
 export const onRequestGet: PagesFunction<Env> = async (context) => {
   const auth = requireAuth(context);
   const tripId = context.params.id as string;
   await requireTripMemberRead(context.env.DB, auth, tripId);
-  return respond(present(tripId, await loadRow(context.env.DB, tripId)));
+  return rawJson(presentSettings(tripId, await loadSettingsRow(context.env.DB, tripId)));
 };
 
 interface Settings {
@@ -84,8 +80,8 @@ export const onRequestPatch: PagesFunction<Env> = async (context) => {
 
   const body = await parseJsonBody<Record<string, unknown>>(context.request);
   if (!body || typeof body !== 'object' || Array.isArray(body)) throw new AppError('DATA_VALIDATION', 'body 必須是物件');
-  const oldRow = await loadRow(db, tripId);
-  const current = present(tripId, oldRow);
+  const oldRow = await loadSettingsRow(db, tripId);
+  const current = presentSettings(tripId, oldRow);
   const { expectedVersion, next } = parsePatch(body, current);
   const kept = new Set([next.homeCurrency, ...next.travelCurrencies]);
   const removed = [current.homeCurrency, ...current.travelCurrencies].filter((c) => !kept.has(c));
@@ -115,11 +111,11 @@ export const onRequestPatch: PagesFunction<Env> = async (context) => {
       ).bind(tripId, ...values, ...botValues, ...botValues).first<SettingsRow>()
       : null;
   if (!row) {
-    const cur = await loadRow(db, tripId);
+    const cur = await loadSettingsRow(db, tripId);
     throw new AppError('STALE_ENTRY', `expected version ${expectedVersion}, current ${cur?.version ?? 0}`);
   }
 
-  const result = present(tripId, row);
+  const result = presentSettings(tripId, row);
   await logAudit(db, {
     tripId,
     tableName: 'trip_expense_settings',
@@ -128,5 +124,5 @@ export const onRequestPatch: PagesFunction<Env> = async (context) => {
     changedBy: auditActor(auth),
     diffJson: JSON.stringify(oldRow ? { old: current, new: result } : result),
   });
-  return respond(result);
+  return rawJson(result);
 };

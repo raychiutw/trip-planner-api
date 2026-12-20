@@ -93,7 +93,7 @@ describe('addExpense', () => {
   it('金額與指定金額的分攤值用十進位字串輸入，存成最小單位，回傳十進位字串並標示 Bot 來源', async () => {
     const id = uuid();
     const body = await ok(OWNER, WRITE, 'addExpense', {
-      tripId: TRIP, expenseId: id, currency: 'HKD', amount: '100.5', payerId: ownerMid, splitMethod: 'exact',
+      tripId: TRIP, date: '2027-03-01', expenseId: id, currency: 'HKD', amount: '100.5', payerId: ownerMid, splitMethod: 'exact',
       splits: [{ memberId: ownerMid, value: '60.25' }, { memberId: memberMid, value: '40.25' }], title: '燒臘',
     });
     expect(body).toMatchObject({ id, currency: 'HKD', amount: '100.50', splits: [{ memberId: ownerMid, value: '60.25' }, { memberId: memberMid, value: '40.25' }] });
@@ -109,12 +109,12 @@ describe('分攤值 value 一律是字串', () => {
     const pid = uuid();
     const sid = uuid();
     const p = await ok(OWNER, WRITE, 'addExpense', {
-      tripId: TRIP, expenseId: pid, currency: 'JPY', amount: '3000', payerId: ownerMid, splitMethod: 'percent',
+      tripId: TRIP, date: '2027-03-01', expenseId: pid, currency: 'JPY', amount: '3000', payerId: ownerMid, splitMethod: 'percent',
       splits: [{ memberId: ownerMid, value: '66.67' }, { memberId: memberMid, value: '33.33' }],
     });
     expect(p.splits).toEqual([{ memberId: ownerMid, value: '66.67' }, { memberId: memberMid, value: '33.33' }]);
     const s = await ok(OWNER, WRITE, 'addExpense', {
-      tripId: TRIP, expenseId: sid, currency: 'JPY', amount: '3000', payerId: ownerMid, splitMethod: 'shares',
+      tripId: TRIP, date: '2027-03-01', expenseId: sid, currency: 'JPY', amount: '3000', payerId: ownerMid, splitMethod: 'shares',
       splits: [{ memberId: ownerMid, value: '2' }, { memberId: memberMid, value: '1' }],
     });
     expect(s.splits).toEqual([{ memberId: ownerMid, value: '2' }, { memberId: memberMid, value: '1' }]);
@@ -131,7 +131,7 @@ describe('分攤值 value 一律是字串', () => {
   it('整數百分比輸出時不補小數', async () => {
     const id = uuid();
     const body = await ok(OWNER, WRITE, 'addExpense', {
-      tripId: TRIP, expenseId: id, currency: 'JPY', amount: '1000', payerId: ownerMid, splitMethod: 'percent',
+      tripId: TRIP, date: '2027-03-01', expenseId: id, currency: 'JPY', amount: '1000', payerId: ownerMid, splitMethod: 'percent',
       splits: [{ memberId: ownerMid, value: '50' }, { memberId: memberMid, value: '50.0' }],
     });
     expect(body.splits).toEqual([{ memberId: ownerMid, value: '50' }, { memberId: memberMid, value: '50' }]);
@@ -148,13 +148,15 @@ describe('分攤值 value 一律是字串', () => {
     ['份數是 0', { currency: 'JPY', amount: '100', splitMethod: 'shares', splits: [{ memberId: 'A', value: '0' }] }, '資料格式不正確：splits[0].value'],
     ['份數是數字不是字串', { currency: 'JPY', amount: '100', splitMethod: 'shares', splits: [{ memberId: 'A', value: 2 }] }, 'splits.0.value: Invalid input: expected string'],
     ['均分帶 value', { currency: 'JPY', amount: '100', splitMethod: 'equal', splits: [{ memberId: 'A', value: '1' }] }, '資料格式不正確：均分（equal）不帶 splits[0].value'],
+    ['沒給日期', { currency: 'JPY', amount: '100', splitMethod: 'equal', splits: [{ memberId: 'A' }], date: undefined }, 'date'],
+    ['日期是 null', { currency: 'JPY', amount: '100', splitMethod: 'equal', splits: [{ memberId: 'A' }], date: null }, 'date'],
     ['金額是數字不是字串', { currency: 'JPY', amount: 100, splitMethod: 'equal', splits: [{ memberId: 'A' }] }, 'amount: Invalid input: expected string'],
   ];
   for (const [label, args, expected] of bad) {
     it(`不合法的值被擋：${label}`, async () => {
       const id = uuid();
       const splits = (args.splits as Array<{ memberId: string; value?: unknown }>).map((s) => ({ ...s, memberId: s.memberId === 'A' ? ownerMid : memberMid }));
-      const r = await call(OWNER, WRITE, 'addExpense', { tripId: TRIP, expenseId: id, payerId: ownerMid, ...args, splits });
+      const r = await call(OWNER, WRITE, 'addExpense', { tripId: TRIP, expenseId: id, payerId: ownerMid, date: '2027-03-01', ...args, splits });
       expect(r.isError, text(r)).toBe(true);
       expect(text(r)).toContain(expected);
       expect((await restLedger()).expenses.some((e: any) => e.id === id)).toBe(false);
@@ -165,12 +167,12 @@ describe('分攤值 value 一律是字串', () => {
 describe('id 與重送', () => {
   it('不給 id 時由伺服器產生；重送同一個 id 不會重複新增', async () => {
     const generated = await ok(OWNER, WRITE, 'addExpense', {
-      tripId: TRIP, currency: 'TWD', amount: '300', payerId: ownerMid, splitMethod: 'equal', splits: [{ memberId: ownerMid }],
+      tripId: TRIP, date: '2027-03-01', currency: 'TWD', amount: '300', payerId: ownerMid, splitMethod: 'equal', splits: [{ memberId: ownerMid }],
     });
     expect(generated.id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$/);
 
     const id = uuid();
-    const args = { tripId: TRIP, expenseId: id, currency: 'TWD', amount: '120', payerId: ownerMid, splitMethod: 'equal', splits: [{ memberId: ownerMid }] };
+    const args = { tripId: TRIP, expenseId: id, date: '2027-03-01', currency: 'TWD', amount: '120', payerId: ownerMid, splitMethod: 'equal', splits: [{ memberId: ownerMid }] };
     await ok(OWNER, WRITE, 'addExpense', args);
     const again = await ok(OWNER, WRITE, 'addExpense', args);
     expect(again).toMatchObject({ id, amount: '120', version: 1 });
@@ -182,7 +184,7 @@ describe('updateExpense', () => {
   it('只給金額時依原幣別換算；只給分攤時依原分攤方式解析；修改者記成 Bot', async () => {
     const id = uuid();
     await api.request('PUT', `/api/trips/${TRIP}/expenses/${id}`, {
-      as: OWNER, json: { currency: 'HKD', amount: 1000, payerId: ownerMid, splitMethod: 'exact', splits: [{ memberId: ownerMid, value: 500 }, { memberId: memberMid, value: 500 }] },
+      as: OWNER, json: { currency: 'HKD', amount: 1000, payerId: ownerMid, splitMethod: 'exact', splits: [{ memberId: ownerMid, value: 500 }, { memberId: memberMid, value: 500 }], date: '2027-03-01' },
     });
     const body = await ok(MEMBER, ['trips:write'], 'updateExpense', {
       tripId: TRIP, expenseId: id, expectedVersion: 1, amount: '20.4', splits: [{ memberId: ownerMid, value: '10.2' }, { memberId: memberMid, value: '10.20' }],
@@ -195,7 +197,7 @@ describe('updateExpense', () => {
 
   it('改幣別時沒給金額會被擋', async () => {
     const id = uuid();
-    await ok(OWNER, WRITE, 'addExpense', { tripId: TRIP, expenseId: id, currency: 'TWD', amount: '100', payerId: ownerMid, splitMethod: 'equal', splits: [{ memberId: ownerMid }] });
+    await ok(OWNER, WRITE, 'addExpense', { tripId: TRIP, date: '2027-03-01', expenseId: id, currency: 'TWD', amount: '100', payerId: ownerMid, splitMethod: 'equal', splits: [{ memberId: ownerMid }] });
     const r = await call(OWNER, WRITE, 'updateExpense', { tripId: TRIP, expenseId: id, expectedVersion: 1, currency: 'JPY' });
     expect(r.isError).toBe(true);
     expect(text(r)).toContain('DATA_VALIDATION');
@@ -272,7 +274,7 @@ describe('updateExpenseSettings', () => {
 
 describe('權限：存取範圍與成員角色的交集', () => {
   const writes = (): Array<[string, Record<string, unknown>]> => [
-    ['addExpense', { tripId: TRIP, expenseId: uuid(), currency: 'TWD', amount: '1', payerId: ownerMid, splitMethod: 'equal', splits: [{ memberId: ownerMid }] }],
+    ['addExpense', { tripId: TRIP, date: '2027-03-01', expenseId: uuid(), currency: 'TWD', amount: '1', payerId: ownerMid, splitMethod: 'equal', splits: [{ memberId: ownerMid }] }],
     ['addRepayment', { tripId: TRIP, repaymentId: uuid(), currency: 'TWD', amount: '1', fromId: ownerMid, toId: memberMid, date: '2026-04-05' }],
     ['addExpenseMember', { tripId: TRIP, memberId: uuid(), name: '路人' }],
     ['updateExpenseSettings', { tripId: TRIP, expectedVersion: 99, homeCurrency: 'TWD' }],
@@ -298,7 +300,7 @@ describe('權限：存取範圍與成員角色的交集', () => {
 
   it('刪除需要 trips:delete；viewer 的 Bot 有 trips:delete 也刪不了', async () => {
     const id = uuid();
-    await ok(OWNER, WRITE, 'addExpense', { tripId: TRIP, expenseId: id, currency: 'TWD', amount: '1', payerId: ownerMid, splitMethod: 'equal', splits: [{ memberId: ownerMid }] });
+    await ok(OWNER, WRITE, 'addExpense', { tripId: TRIP, date: '2027-03-01', expenseId: id, currency: 'TWD', amount: '1', payerId: ownerMid, splitMethod: 'equal', splits: [{ memberId: ownerMid }] });
     const noScope = await call(OWNER, WRITE, 'deleteExpense', { tripId: TRIP, expenseId: id, expectedVersion: 1 });
     expect(noScope.isError).toBe(true);
     expect(text(noScope)).toContain('trips:delete');
@@ -312,7 +314,7 @@ describe('權限：存取範圍與成員角色的交集', () => {
 
   it('viewer 的 Bot 改支出時，先讀原幣別也不會繞過寫入權限', async () => {
     const id = uuid();
-    await ok(OWNER, WRITE, 'addExpense', { tripId: TRIP, expenseId: id, currency: 'TWD', amount: '1', payerId: ownerMid, splitMethod: 'equal', splits: [{ memberId: ownerMid }] });
+    await ok(OWNER, WRITE, 'addExpense', { tripId: TRIP, date: '2027-03-01', expenseId: id, currency: 'TWD', amount: '1', payerId: ownerMid, splitMethod: 'equal', splits: [{ memberId: ownerMid }] });
     const r = await call(VIEWER, WRITE, 'updateExpense', { tripId: TRIP, expenseId: id, expectedVersion: 1, amount: '5' });
     expect(r.isError).toBe(true);
     expect(text(r)).toContain('PERM_DENIED');

@@ -268,7 +268,7 @@ describe('使用中不能移除：幣別', () => {
   }
   beforeAll(async () => {
     ids = await newTrip(T, { travel: ['JPY', 'USD', 'KRW'] });
-    expect((await call('PUT', ET, expenseUrl(T, uuid(300)), { as: OWNER, json: { currency: 'JPY', amount: 1000, payerId: ids.owner, splitMethod: 'equal', splits: [{ memberId: ids.owner }] } })).status).toBe(201);
+    expect((await call('PUT', ET, expenseUrl(T, uuid(300)), { as: OWNER, json: { currency: 'JPY', amount: 1000, payerId: ids.owner, splitMethod: 'equal', splits: [{ memberId: ids.owner }], date: '2027-03-01' } })).status).toBe(201);
     expect((await putRepayment(T, uuid(301), { currency: 'USD', amount: 500, fromId: ids.member, toId: ids.owner, date: '2027-03-01' })).status).toBe(201);
   });
 
@@ -300,7 +300,7 @@ describe('行程連動', () => {
   async function fillLedger(t: string, base: number): Promise<{ owner: string; member: string; viewer: string }> {
     const ids = await newTrip(t, { travel: ['JPY'] });
     expect((await call('PUT', MT, memberUrl(t, uuid(base)), { as: OWNER, json: { name: '名字型' } })).status).toBe(201);
-    expect((await call('PUT', ET, expenseUrl(t, uuid(base + 1)), { as: OWNER, json: { currency: 'JPY', amount: 1000, payerId: ids.owner, splitMethod: 'equal', splits: [{ memberId: ids.owner }, { memberId: ids.member }] } })).status).toBe(201);
+    expect((await call('PUT', ET, expenseUrl(t, uuid(base + 1)), { as: OWNER, json: { currency: 'JPY', amount: 1000, payerId: ids.owner, splitMethod: 'equal', splits: [{ memberId: ids.owner }, { memberId: ids.member }], date: '2027-03-01' } })).status).toBe(201);
     expect((await putRepayment(t, uuid(base + 2), { currency: 'JPY', amount: 500, fromId: ids.member, toId: ids.owner, date: '2027-03-01' })).status).toBe(201);
     return ids;
   }

@@ -462,7 +462,7 @@ interface ExpenseFields {
 }
 
 const EXPENSE_FIELDS = ['currency', 'amount', 'payerId', 'splitMethod', 'splits', 'title', 'date', 'category', 'note'] as const;
-const REQUIRED_EXPENSE_FIELDS = ['currency', 'amount', 'payerId', 'splitMethod', 'splits'] as const;
+const REQUIRED_EXPENSE_FIELDS = ['currency', 'amount', 'payerId', 'splitMethod', 'splits', 'date'] as const;
 
 function isRealDate(value: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
@@ -510,8 +510,9 @@ function parseExpenseFields(body: Body): ExpenseFields {
   if ('title' in body) out.title = optionalText(body, 'title', TITLE_MAX);
   if ('note' in body) out.note = optionalText(body, 'note', NOTE_MAX);
   if ('date' in body) {
-    if (body.date !== null && (typeof body.date !== 'string' || !isRealDate(body.date))) invalid('date 必須是 YYYY-MM-DD 或 null');
-    out.date = body.date as string | null;
+    // 日期必填（2026-12-20 owner 決定，和還款一致）：新增必帶，修改也不能清成 null。
+    if (typeof body.date !== 'string' || !isRealDate(body.date)) invalid('date 必填，格式 YYYY-MM-DD');
+    out.date = body.date;
   }
   if ('category' in body) {
     if (body.category !== null && !(EXPENSE_CATEGORIES as readonly unknown[]).includes(body.category)) invalid(`category 必須是 ${EXPENSE_CATEGORIES.join('、')} 之一或 null`);

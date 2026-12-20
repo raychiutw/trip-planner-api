@@ -56,15 +56,6 @@ describe('GET /api/my-trips', () => {
     expect(data.length).toBe(0);
   });
 
-  it('受限 token（restrict_trip）只看自己那個 trip，不列舉 owner 其他 trip（v2.55.56 confused-deputy 偵察面）', async () => {
-    // ME 擁有兩個行程，但受限到 T1 的 token 只該看到 T1。
-    const resp = await api.get('/api/my-trips', { as: ME, restrictTrip: T1 });
-    expect(resp.status).toBe(200);
-    const data = await resp.json() as Array<Record<string, unknown>>;
-    expect(data.length).toBe(1);
-    expect(data[0]!.tripId).toBe(T1);
-  });
-
   it('未認證 → 401（由 middleware 在 handler 之前攔截）', async () => {
     // 原本是「直接呼叫 handler 會 crash」；走 HTTP 邊界後可直接驗真實對外行為。
     const resp = await api.get('/api/my-trips');

@@ -13,7 +13,7 @@ import { D1Adapter } from '../../src/lib/oauth-d1-adapter';
 const PREFIX = 'chgpw';
 const OLD = 'old-password-12345';
 const NEW = 'brand-new-pass-678';
-const MAILER = { TRIPLINE_API_URL: 'https://mac-mini.tail.ts.net:8443', TRIPLINE_API_SECRET: 'test-bearer' };
+const MAILER = { MAIL_APPS_SCRIPT_URL: 'https://script.google.com/macros/s/AKfycbxTEST/exec', MAIL_APPS_SCRIPT_SECRET: 'test-gas-secret' };
 
 let db: D1Database;
 let api: Api;
@@ -62,7 +62,7 @@ const stubMailer = (res: Response = new Response(JSON.stringify({ ok: true, mess
   vi.stubGlobal('fetch', fetchMock);
   return fetchMock;
 };
-const mails = (m: ReturnType<typeof vi.fn>) => m.mock.calls.filter((c) => typeof c[0] === 'string' && (c[0] as string).includes('/internal/mail/send'));
+const mails = (m: ReturnType<typeof vi.fn>) => m.mock.calls.filter((c) => typeof c[0] === 'string' && c[0] === MAILER.MAIL_APPS_SCRIPT_URL);
 const change = (bearer: string | undefined, json: unknown) => api.request('POST', '/api/account/password', { bearer, json });
 const code = async (res: Response) => ((await res.json()) as { error: { code: string } }).error.code;
 const storedHash = async (userId: string) =>

@@ -224,7 +224,7 @@ export const Trips_RollbackResult = z.object({
 export const Trips_HealthReport = z.object({
   tripId: z.string(),
   userId: z.string().nullable(),
-  /** `pending`／`completed`／`failed`（由 PATCH /api/requests/:id 的完成 hook 寫入）。 */
+  /** `pending`／`completed`／`failed`（由 Bot 透過公開 MCP 的 saveHealthReport，即 `PUT /api/trips/:id/health-check` 寫入）。 */
   status: z.string(),
   requestId: z.number().int().nullable(),
   findings: z.array(z.record(z.string(), z.unknown())),

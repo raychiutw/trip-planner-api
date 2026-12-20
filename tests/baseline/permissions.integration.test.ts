@@ -41,13 +41,6 @@ describe('GET /api/permissions', () => {
     expect(resp.status).toBe(403);
   });
 
-  it('受限 token（restrict_trip）→ 403，即使是 owner 且目標就是 scoped trip（v2.55.56 confused-deputy）', async () => {
-    // owner 的 token 若被 downscope 成 restrict_trip，仍不可管理共編 —
-    // 邀請成員是持久性提權，超出「只做內容編輯」的受限 agent 職權。
-    const resp = await api.get(URL_, { as: OWNER, restrictTrip: TRIP });
-    expect(resp.status).toBe(403);
-  });
-
   it('未認證 → 401（middleware 在 handler 前攔截）', async () => {
     const resp = await api.get(URL_);
     expect(resp.status).toBe(401);

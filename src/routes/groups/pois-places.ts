@@ -63,7 +63,6 @@ export function registerPoisPlacesRoutes(app: OpenAPIHono<AppEnv>): void {
       responses: {
         200: { description: '目前使用者的收藏（新到舊）；匿名或沒有使用者身分的 service token 不會到這裡（401）', schema: S.Pois_FavoriteListResponse },
         401: E401,
-        403: err('受限（restrict_trip）token 不可讀取跨行程的收藏（PERM_DENIED）'),
       },
     },
   });
@@ -75,7 +74,6 @@ export function registerPoisPlacesRoutes(app: OpenAPIHono<AppEnv>): void {
         201: { description: '收藏資料列（含重新啟用先前取消的收藏）', schema: S.Pois_FavoriteRow },
         400: err('poiId 缺少或無效（DATA_VALIDATION）'),
         401: E401,
-        403: err('受限 token 不可寫入收藏（PERM_DENIED）'),
         404: err('POI 不存在（DATA_NOT_FOUND）'),
         409: err('該 POI 已收藏（DATA_CONFLICT）'),
         429: E429Flat,
@@ -89,7 +87,7 @@ export function registerPoisPlacesRoutes(app: OpenAPIHono<AppEnv>): void {
         204: { description: '已取消收藏（soft delete；已取消的再刪一次也回 204）' },
         400: err('id 須為正整數（DATA_VALIDATION）'),
         401: E401,
-        403: err('不是自己的收藏，或受限 token（PERM_DENIED）'),
+        403: err('不是自己的收藏（PERM_DENIED）'),
         404: err('找不到該收藏（DATA_NOT_FOUND）'),
         429: E429Flat,
       },
@@ -103,7 +101,7 @@ export function registerPoisPlacesRoutes(app: OpenAPIHono<AppEnv>): void {
         201: { description: '已建立 entry', schema: S.Pois_AddToTripResponse },
         400: err('欄位缺少或格式錯誤，或收藏備註含疑似亂碼（DATA_VALIDATION／DATA_ENCODING）；position／anchorEntryId 已廢除'),
         401: E401,
-        403: err('不是自己的收藏、對該行程沒有寫入權限，或受限 token（PERM_DENIED）'),
+        403: err('不是自己的收藏、或對該行程沒有寫入權限（PERM_DENIED）'),
         404: err('收藏或該天不存在（DATA_NOT_FOUND）'),
         409: { description: '時間與既有 entry 重疊；注意 error 是字串 CONFLICT', schema: S.Pois_AddToTripConflict },
         429: E429Flat,

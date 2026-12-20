@@ -10,14 +10,13 @@ import { createTestDb, disposeMiniflare } from './setup';
 import { mockAuth, mockEnv, seedTrip, seedUser, userIdFor } from './helpers';
 import {
   assertDelegatedScopeAllowed,
-  assertNotTripRestricted,
+  assertNotDelegated,
   hasPermission,
   hasWritePermission,
   requireTripReadAccess,
 } from '../../src/lib/permissions';
 import { requireAccountUser } from '../../src/lib/account-user';
 import { onRequestGet as myTrips } from '../../src/routes/handlers/my-trips';
-import { onRequestPost as downscope } from '../../src/routes/handlers/oauth/downscope';
 import type { AuthData, TripRange } from '../../src/env';
 
 const OWNER = 'delegated-owner@test.com';
@@ -74,19 +73,13 @@ describe('行程範圍：指定行程', () => {
   });
 });
 
-describe('存取範圍：委派憑證不套 restrictTrip／第一方 client 豁免', () => {
+describe('存取範圍：委派憑證不套任何豁免', () => {
   it('帶 trips:read 卻嘗試寫入 → 拒絕，即使同時指定了行程', async () => {
     const auth = delegated(OWNER, ['trips:read'], { kind: 'selected', tripIds: [TRIP_A] });
     expect(await hasPermission(db, auth, TRIP_A)).toBe(true);
     expect(await hasWritePermission(db, auth, TRIP_A)).toBe(false);
   });
 
-  it('即使帶了 restrictTrip 或被標成第一方 client，委派憑證仍要檢查存取範圍', async () => {
-    const restricted = delegated(OWNER, ['trips:read'], { kind: 'selected', tripIds: [TRIP_A] }, { restrictTrip: TRIP_A });
-    expect(await hasWritePermission(db, restricted, TRIP_A)).toBe(false);
-    const firstParty = delegated(OWNER, ['trips:read'], { kind: 'all' }, { isFirstPartyClient: true });
-    expect(await hasWritePermission(db, firstParty, TRIP_A)).toBe(false);
-  });
 });
 
 describe('與成員角色取交集', () => {
@@ -153,9 +146,9 @@ describe('帳號層級與擁有者層級操作', () => {
     await expect(requireAccountUser({ data: { auth }, env: mockEnv(db) })).rejects.toMatchObject({ code: 'PERM_DENIED' });
   });
 
-  it('assertNotTripRestricted（帳號層級守衛）對委派憑證一律拒絕，不論存取範圍', () => {
+  it('assertNotDelegated（帳號層級守衛）對委派憑證一律拒絕，不論存取範圍', () => {
     const auth = delegated(OWNER, ['trips:manage', 'trips:delete', 'favorites:write']);
-    expect(() => assertNotTripRestricted(auth)).toThrow(expect.objectContaining({ code: 'PERM_DENIED' }));
+    expect(() => assertNotDelegated(auth)).toThrow(expect.objectContaining({ code: 'PERM_DENIED' }));
   });
 
   it('assertDelegatedScopeAllowed：委派憑證依存取範圍＋行程範圍放行（#110）', () => {
@@ -169,28 +162,15 @@ describe('帳號層級與擁有者層級操作', () => {
     expect(() => assertDelegatedScopeAllowed(delegated(OWNER, ['favorites:write']), 'favorites:read')).not.toThrow();
   });
 
-  it('assertDelegatedScopeAllowed：自家受限 token 一律拒絕、第一方 session 放行（行為不變）', () => {
+  it('assertDelegatedScopeAllowed：第一方 session 放行（行為不變）', () => {
     const session = mockAuth({ email: OWNER, userId: userIdFor(OWNER) });
     expect(() => assertDelegatedScopeAllowed(session, 'trips:delete', TRIP_A)).not.toThrow();
-    expect(() => assertDelegatedScopeAllowed({ ...session, scopes: [], restrictTrip: TRIP_A }, 'trips:delete', TRIP_A)).toThrow(expect.objectContaining({ code: 'PERM_DENIED' }));
   });
 
-  it('委派憑證不能換發受限 token（否則會拿到繞過存取範圍的 restrictTrip）', async () => {
-    const auth = delegated(OWNER, ['trips:write'], { kind: 'selected', tripIds: [TRIP_A] });
-    const request = new Request('https://x.com/api/oauth/downscope', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ trip_id: TRIP_A }),
-    });
-    const call = downscope({ data: { auth }, env: mockEnv(db), request } as unknown as Parameters<typeof downscope>[0]);
-    await expect(call).rejects.toMatchObject({ code: 'PERM_DENIED' });
-  });
-
-  it('第一方 session 與自家受限 token 的帳號／擁有者守衛行為不變', async () => {
+  it('第一方 session 的帳號守衛行為不變', async () => {
     const session = mockAuth({ email: OWNER, userId: userIdFor(OWNER) });
-    expect(() => assertNotTripRestricted(session)).not.toThrow();
+    expect(() => assertNotDelegated(session)).not.toThrow();
     await expect(requireAccountUser({ data: { auth: session }, env: mockEnv(db) })).resolves.toMatchObject({ uid: userIdFor(OWNER) });
-    expect(() => assertNotTripRestricted({ ...session, scopes: [], restrictTrip: TRIP_A })).toThrow();
   });
 });
 

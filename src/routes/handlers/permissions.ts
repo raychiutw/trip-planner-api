@@ -37,8 +37,6 @@ export async function ensureCanManageTripPerms(
   auth: AuthData,
   tripId: string,
 ): Promise<void> {
-  // v2.55.56: 受限 token（tp-request downscope）一律不可管理共編 — 邀請成員是持久性
-  // 提權，就算對自己那個 trip 也不該讓被注入的自動化 agent 碰。
   // 委派憑證（ADR-0014）要 trips:manage 且行程在範圍內；仍須是擁有者（下方 owner 檢查）。
   assertDelegatedScopeAllowed(auth, 'trips:manage', tripId);
   // V2 cutover phase 2: 純 owner_user_id check (owner email column dropped)

@@ -112,16 +112,6 @@ export const OauthMisc_ClientInfo = z.object({
 
 export const OauthMisc_ClientInfoQuery = z.object({ client_id: z.string() });
 
-/** downscope 與 mint-restricted 的回應相同。 */
-export const OauthMisc_RestrictedToken = z.object({
-  access_token: z.string(),
-  token_type: z.string().openapi({ example: 'Bearer' }),
-  expires_in: z.number().int(),
-  restrict_trip: z.string(),
-}).openapi('OauthMisc_RestrictedToken');
-
-/** handler 同時接受 form 與 JSON，文件以 JSON 描述。 */
-export const OauthMisc_DownscopeBody = z.object({ trip_id: z.string() });
 /** RFC 7009；handler 同時接受 form 與 JSON，文件以 JSON 描述。 */
 export const OauthMisc_RevokeBody = z.object({
   token: z.string(),

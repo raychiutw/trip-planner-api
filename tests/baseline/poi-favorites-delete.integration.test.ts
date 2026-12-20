@@ -17,7 +17,7 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import { createTestDb, disposeMiniflare } from './setup';
 import { mockEnv, seedPoi, seedUser } from './helpers';
 import { createApi, type Api } from './http';
-import { mintToken, cleanupFavorites, TP_REQUEST_CLIENT_ID } from './favorites-http';
+import { mintToken, cleanupFavorites } from './favorites-http';
 import type { Env } from '../../src/env';
 
 const PREFIX = 'favdel-';
@@ -31,7 +31,7 @@ const requestIds: number[] = [];
 
 beforeAll(async () => {
   db = await createTestDb();
-  env = mockEnv(db, { TP_REQUEST_CLIENT_ID, ALLOWED_ORIGINS: 'https://trip-planner-dby.pages.dev' });
+  env = mockEnv(db, { ALLOWED_ORIGINS: 'https://trip-planner-dby.pages.dev' });
   api = createApi({ env });
   await seedUser(db, SUBMITTER_EMAIL);
 });
@@ -65,21 +65,6 @@ async function seedPoiFavorite(userId: string, poiId: number): Promise<number> {
     .first<{ id: number }>();
   return row!.id;
 }
-
-describe('DELETE /api/poi-favorites/:id — restrict_trip containment（回歸；security-auditor HIGH）', () => {
-  it('受限 token 刪收藏 → 403（favorites user-scoped，restrict token 不可碰）', async () => {
-    const email = `${PREFIX}restrict@test.com`;
-    const userId = await seedUser(db, email);
-    const poiId = await seedPoi(db, { name: `${PREFIX}restrict POI` });
-    const favId = await seedPoiFavorite(userId, poiId);
-
-    const bearer = await mintToken(env, { email, restrictTrip: 'some-trip' });
-    const resp = await del(favId, { bearer });
-    expect(resp.status).toBe(403);
-    const after = await db.prepare('SELECT deleted_at FROM poi_favorites WHERE id = ?').bind(favId).first<{ deleted_at: string | null }>();
-    expect(after!.deleted_at).toBeNull();
-  });
-});
 
 // ----- §8.1 V2 user -----
 

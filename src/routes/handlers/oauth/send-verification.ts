@@ -91,7 +91,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     EMAIL_VERIFY_TOKEN_TTL_SEC,
   );
 
-  // 2026-05-02 cutover: sync send via mac mini tunnel + audit + telegram alert.
+  // 2026-05-02 cutover: sync send via Apps Script（MAIL_APPS_SCRIPT_URL）+ audit + telegram alert.
   // Q7: 失敗時誠實回 500「寄送失敗」(no anti-enumeration exception even though
   // existence vs failure is partially observable to attacker — UX > 安全 trade-off).
   // Token 仍存 D1，user 之後可重寄。

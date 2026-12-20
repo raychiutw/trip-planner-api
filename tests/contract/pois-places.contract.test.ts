@@ -177,11 +177,9 @@ describe('poi-favorites', () => {
     const withUsage = body.find((b) => b.usages.length === 2)!;
     expect(withUsage.usages.map((u) => u.entryId).sort()).toEqual([entry!.id, null].sort());
   });
-  it('GET 匿名 → 401（requireAuth）；受限 token → 403', async () => {
+  it('GET 匿名 → 401（requireAuth）', async () => {
     const anon = await req('GET', FAVS, FAVS, {});
     expect(anon.status).toBe(401); await apiErr(anon, 'AUTH_REQUIRED');
-    const restricted = await req('GET', FAVS, FAVS, { as: owner, restrictTrip: TRIP });
-    expect(restricted.status).toBe(403); await apiErr(restricted, 'PERM_DENIED');
   });
 
   it('POST 201（新建與重新啟用 soft-deleted 都是同一個形狀）', async () => {
@@ -198,12 +196,10 @@ describe('poi-favorites', () => {
     expectContract(S.Pois_FavoriteRow, await again.json());
     expect(userId).toBeTruthy();
   });
-  it('POST 400／401／403／404／409／429', async () => {
+  it('POST 400／401／404／409／429', async () => {
     await apiErr(await req('POST', FAVS, FAVS, { as: owner, json: { poiId: 'x' } }), 'DATA_VALIDATION');
     const anon = await req('POST', FAVS, FAVS, { json: { poiId: 1 } });
     expect(anon.status).toBe(401); await apiErr(anon, 'AUTH_REQUIRED');
-    const restricted = await req('POST', FAVS, FAVS, { as: owner, restrictTrip: TRIP, json: { poiId: 1 } });
-    expect(restricted.status).toBe(403); await apiErr(restricted, 'PERM_DENIED');
     const missing = await req('POST', FAVS, FAVS, { as: owner, json: { poiId: 987654 } });
     expect(missing.status).toBe(404); await apiErr(missing, 'DATA_NOT_FOUND');
     const poiId = await seedPoi(db, { name: 'pp-dup-poi' });

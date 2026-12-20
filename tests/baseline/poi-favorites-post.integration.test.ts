@@ -20,7 +20,7 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import { createTestDb, disposeMiniflare } from './setup';
 import { mockEnv, seedPoi, seedUser, userIdFor } from './helpers';
 import { createApi, type Api } from './http';
-import { mintToken, cleanupFavorites, TP_REQUEST_CLIENT_ID } from './favorites-http';
+import { mintToken, cleanupFavorites } from './favorites-http';
 import type { Env } from '../../src/env';
 
 const PREFIX = 'favpost-';
@@ -36,7 +36,7 @@ const requestIds: number[] = [];
 
 beforeAll(async () => {
   db = await createTestDb();
-  env = mockEnv(db, { TP_REQUEST_CLIENT_ID });
+  env = mockEnv(db);
   api = createApi({ env });
   poiBase = await seedPoi(db, { name: `${PREFIX}POI base for poi-favorites-post` });
   await seedUser(db, SUBMITTER_EMAIL);
@@ -63,19 +63,6 @@ function post(body: Record<string, unknown>, auth: Auth, headers: Record<string,
   return api.request('POST', URL_POST, { json: body, headers: { 'CF-Connecting-IP': TEST_IP, ...headers }, ...auth });
 }
 
-
-describe('POST /api/poi-favorites — restrict_trip containment（回歸；security-auditor HIGH）', () => {
-  it('受限 token 寫收藏 → 403（favorites user-scoped，restrict token 不可碰）', async () => {
-    const bearer = await mintToken(env, { email: `${PREFIX}restrict@test.com`, restrictTrip: 'some-trip' });
-    const resp = await post({ poiId: poiBase, note: 'restrict' }, { bearer });
-    expect(resp.status).toBe(403);
-    const written = await db
-      .prepare('SELECT id FROM poi_favorites WHERE user_id = ?')
-      .bind(userIdFor(`${PREFIX}restrict@test.com`))
-      .first();
-    expect(written).toBeNull();
-  });
-});
 
 // ----- §6.1 V2 user 成功 / 失敗 -----
 

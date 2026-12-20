@@ -50,8 +50,6 @@ function hhmmToMin(t: string): number {
 
 export const onRequestPost: PagesFunction<Env, 'id'> = async (context) => {
   const auth = (context.data as { auth?: AuthData }).auth ?? null;
-  // restrict_trip token 不可經收藏 fast-path 把 owner 跨 trip 收藏（含私人 note）加進 trip
-  // — hasWritePermission 只擋跨 trip 寫、不擋讀 owner 收藏。containment（security-auditor HIGH）。
   // 委派憑證（ADR-0014）：讀收藏要 favorites:read；寫行程的 trips:write＋行程範圍＋角色由下方 hasWritePermission 檢查。
   if (auth) assertDelegatedScopeAllowed(auth, 'favorites:read');
   const favoriteId = parseIntParam(context.params.id as string);

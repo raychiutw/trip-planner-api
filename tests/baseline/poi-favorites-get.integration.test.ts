@@ -16,7 +16,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { createTestDb, disposeMiniflare } from './setup';
 import { mockEnv, seedPoi, seedUser, seedTrip } from './helpers';
 import { createApi, type Api } from './http';
-import { mintToken, companionToken, cleanupFavorites, TP_REQUEST_CLIENT_ID } from './favorites-http';
+import { mintToken, companionToken, cleanupFavorites } from './favorites-http';
 import type { Env } from '../../src/env';
 
 const PREFIX = 'favget-';
@@ -30,7 +30,7 @@ const requestIds: number[] = [];
 
 beforeAll(async () => {
   db = await createTestDb();
-  env = mockEnv(db, { TP_REQUEST_CLIENT_ID });
+  env = mockEnv(db);
   api = createApi({ env });
   await seedUser(db, SUBMITTER_EMAIL);
 });
@@ -80,18 +80,6 @@ describe('GET /api/poi-favorites — §7.1 V2 user / anonymous', () => {
     expect(resp.status).toBe(200);
     const data = await resp.json() as unknown[];
     expect(data).toEqual([]);
-  });
-
-  it('受限 token（restrict_trip）→ 403，不可列舉 owner 跨 trip 收藏（containment 回歸；security-auditor HIGH）', async () => {
-    // v2.55.56 downscoped token user_id=owner；未擋則此 user-path 會列舉 owner 全跨 trip 收藏。
-    const email = `${PREFIX}restrict@test.com`;
-    const userId = await seedUser(db, email);
-    const poiR = await seedPoi(db, { name: `${PREFIX}restrict GET POI` });
-    await db.prepare('INSERT INTO poi_favorites (user_id, poi_id) VALUES (?, ?)').bind(userId, poiR).run();
-
-    const bearer = await mintToken(env, { email, restrictTrip: 'some-trip' });
-    const resp = await api.get(URL_BASE, { bearer });
-    expect(resp.status).toBe(403);
   });
 
   it('已軟刪除（deleted_at）的收藏不列出；多筆依 favorited_at 由新到舊', async () => {

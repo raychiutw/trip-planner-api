@@ -87,7 +87,7 @@ describe('recordEmailEvent', () => {
       template: 'verification',
       recipient: 'a@b.c',
       status: 'config-missing',
-      error: 'TRIPLINE_API_URL not set',
+      error: 'MAIL_APPS_SCRIPT_URL not set',
     });
     const diff = JSON.parse(captured.bindings[6] as string);
     expect(diff.status).toBe('config-missing');

@@ -1,6 +1,6 @@
 /**
  * sendEmail — Google Apps Script 傳輸（#1861，ADR-0018）
- * 兩個新 secret 都設定 → 走 Apps Script；否則沿用舊 agent 路徑（過渡期，#1865 才移除）。
+ * 兩個 secret 都設定 → 走 Apps Script；都沒設 → 未設定（舊 agent 路徑已於 #1865 移除）；只設一個 → 設定錯誤。
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { sendEmail, isEmailConfigured, EmailError } from '../../src/lib/email';
@@ -91,22 +91,20 @@ describe('sendEmail (Apps Script)', () => {
     await expect(sendEmail({ MAIL_APPS_SCRIPT_SECRET: 's' }, params)).rejects.toThrow(/MAIL_APPS_SCRIPT_URL/);
   });
 
-  it('Apps Script 設定優先於舊路徑；未設定新 secret 時仍走舊路徑', async () => {
-    const f = vi.fn().mockResolvedValue({
-      ok: true, status: 200, json: () => Promise.resolve({ ok: true, messageId: 'm', elapsed: 1 }),
-    });
+  it('兩個 secret 都沒設 → EmailError（未設定），不發出任何請求；舊 agent 設定不再生效', async () => {
+    const f = vi.fn();
     globalThis.fetch = f as never;
-    await sendEmail({ TRIPLINE_API_URL: 'https://x.ts.net', TRIPLINE_API_SECRET: 's' }, params);
-    expect((f.mock.calls[0] as [string])[0]).toBe('https://x.ts.net/internal/mail/send');
-    f.mockClear();
-    f.mockResolvedValue(res({ ok: true }));
-    await sendEmail({ ...env, TRIPLINE_API_URL: 'https://x.ts.net', TRIPLINE_API_SECRET: 's' }, params);
-    expect((f.mock.calls[0] as [string])[0]).toBe(GAS_URL);
+    await expect(sendEmail({}, params)).rejects.toThrow(/MAIL_APPS_SCRIPT_URL/);
+    const legacy = { TRIPLINE_API_URL: 'https://x.ts.net', TRIPLINE_API_SECRET: 's', AGENT_SIGNING_KEY_MAIL: 'k' };
+    await expect(sendEmail(legacy as never, params)).rejects.toThrow(EmailError);
+    expect(f).not.toHaveBeenCalled();
   });
 
   it('isEmailConfigured 認得新的兩個 secret', () => {
     expect(isEmailConfigured(env)).toBe(true);
     expect(isEmailConfigured({})).toBe(false);
+    // 舊 agent 路徑已移除：只有舊設定 = 未設定
+    expect(isEmailConfigured({ TRIPLINE_API_URL: 'https://x.ts.net', TRIPLINE_API_SECRET: 's' } as never)).toBe(false);
   });
 
   it('只設一個新 secret：isEmailConfigured 與 sendEmail 一致視為設定錯誤，並 warn（不印值）', async () => {

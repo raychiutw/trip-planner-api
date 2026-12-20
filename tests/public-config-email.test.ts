@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import { createApp } from '../src/app';
 import type { Env } from '../src/env';
 import { createD1 } from './support/d1';
@@ -15,14 +15,15 @@ const emailVerification = async (extra: Record<string, string>) => {
 };
 
 describe('emailVerification 開關', () => {
-  it('設了 mailer 網址與 Bearer secret → true', async () => {
-    expect(await emailVerification({ TRIPLINE_API_URL: 'https://mac.tail.ts.net', TRIPLINE_API_SECRET: 's' })).toBe(true);
+  it('Apps Script 網址與密鑰都設 → true', async () => {
+    expect(await emailVerification({ MAIL_APPS_SCRIPT_URL: 'https://script.google.com/macros/s/X/exec', MAIL_APPS_SCRIPT_SECRET: 's' })).toBe(true);
   });
-  it('設了 mailer 網址與簽章 key（不需 secret）→ true', async () => {
-    expect(await emailVerification({ TRIPLINE_API_URL: 'https://mac.tail.ts.net', AGENT_SIGNING_KEY_MAIL: 'k' })).toBe(true);
+  it('只設其中一個 → false', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    expect(await emailVerification({ MAIL_APPS_SCRIPT_URL: 'https://script.google.com/macros/s/X/exec' })).toBe(false);
   });
-  it('只有網址、沒有任何憑證 → false', async () => {
-    expect(await emailVerification({ TRIPLINE_API_URL: 'https://mac.tail.ts.net' })).toBe(false);
+  it('只剩舊 agent 設定（已移除）→ false', async () => {
+    expect(await emailVerification({ TRIPLINE_API_URL: 'https://mac.tail.ts.net', TRIPLINE_API_SECRET: 's' })).toBe(false);
   });
   it('只設 Resend（已停用）→ false', async () => {
     expect(await emailVerification({ RESEND_API_KEY: 're_x', EMAIL_FROM: 'a@b.c' } as Record<string, string>)).toBe(false);

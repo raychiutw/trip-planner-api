@@ -11,7 +11,8 @@ import type { Env } from '../env';
 // 新 callback：web 主站路徑（與 issuer 的 workers.dev 主機刻意不同；raychiutw/trip-planner#1482）。
 export const MOBILE_CALLBACK_HOST = 'https://trip-planner-dby.pages.dev';
 export const MOBILE_PROD_REDIRECT = `${MOBILE_CALLBACK_HOST}/mobile/oauth/callback`;
-export const MOBILE_UAT_REDIRECT = `${MOBILE_CALLBACK_HOST}/mobile/uat/oauth/callback`;
+// Beta（Tripline Beta App，連 stage；0112 由 uat 改名，raychiutw/trip-planner.flutter#687）。
+export const MOBILE_BETA_REDIRECT = `${MOBILE_CALLBACK_HOST}/mobile/beta/oauth/callback`;
 export const MOBILE_DEV_REDIRECT = 'http://127.0.0.1:8765';
 
 /** redirectUri 是偏好（新）值；redirectUris 是該環境允許的精確集合（authorize／consent／token 以此比對）。 */
@@ -21,7 +22,7 @@ export function mobileOAuthContract(env: Env, request: Request): { clientId: str
     return { clientId: 'tripline-mobile', redirectUri: MOBILE_PROD_REDIRECT, redirectUris: [MOBILE_PROD_REDIRECT] };
   }
   if (env.ENVIRONMENT === 'preview' && env.PUBLIC_ORIGIN && origin === env.PUBLIC_ORIGIN.replace(/\/+$/, '')) {
-    return { clientId: 'tripline-mobile-uat', redirectUri: MOBILE_UAT_REDIRECT, redirectUris: [MOBILE_UAT_REDIRECT] };
+    return { clientId: 'tripline-mobile-beta', redirectUri: MOBILE_BETA_REDIRECT, redirectUris: [MOBILE_BETA_REDIRECT] };
   }
   if (env.ENVIRONMENT === 'development' && /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) {
     return { clientId: 'tripline-mobile-dev', redirectUri: MOBILE_DEV_REDIRECT, redirectUris: [MOBILE_DEV_REDIRECT] };
@@ -30,7 +31,7 @@ export function mobileOAuthContract(env: Env, request: Request): { clientId: str
 }
 
 export function isMobileClientId(clientId: string): boolean {
-  return clientId === 'tripline-mobile' || clientId === 'tripline-mobile-uat' || clientId === 'tripline-mobile-dev';
+  return clientId === 'tripline-mobile' || clientId === 'tripline-mobile-beta' || clientId === 'tripline-mobile-dev';
 }
 
 /**

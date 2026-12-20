@@ -2,7 +2,7 @@
  * PATCH /api/pois/:id — 修改 master POI (C2)
  * DELETE /api/pois/:id — 刪除 master POI（ops:poi 維運 token only，會先刪除所有關聯）
  *
- * ops:poi 維運 token: 可不帶 tripId（向下相容 tp-patch/tp-rebuild）
+ * ops:poi 維運 token: 可不帶 tripId（向下相容舊的維運呼叫）
  * 一般 user: 必須帶 tripId，檢查 hasWritePermission + POI 屬於該 trip（requirePoiWrite）
  */
 

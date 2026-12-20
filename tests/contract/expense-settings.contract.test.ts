@@ -81,7 +81,7 @@ describe('分帳設定：讀取', () => {
     expect(res.status).toBe(200);
     const body = await res.json();
     expectContract(S.ExpenseSettings, body);
-    expect(body).toEqual({ tripId: TRIP, homeCurrency: 'TWD', travelCurrencies: [], settlementCurrency: null, rates: {}, version: 0, updatedAt: null });
+    expect(body).toEqual({ tripId: TRIP, homeCurrency: 'TWD', travelCurrencies: [], settlementCurrency: null, rates: {}, version: 0, updatedAt: null, createdByBot: null, updatedByBot: null });
   });
 
   it('viewer、member 都讀得到', async () => {

@@ -1,5 +1,5 @@
 import { z } from '@hono/zod-openapi';
-import { ApiError } from './common';
+import { ApiError, BotSource } from './common';
 import { ExpenseSettings } from './expense-settings';
 import { CURRENCIES } from '../lib/currencies';
 import { EXPENSE_CATEGORIES, EXPENSE_ID_PATTERN, EXPENSE_INVALID_REASONS, MEMBER_NAME_MAX, NOTE_MAX, TITLE_MAX } from '../lib/expense-ledger-rules';
@@ -18,14 +18,14 @@ export const ExpenseMember = z.object({
   defaultShares: z.number().int().openapi({ description: '預設份數（正整數）' }),
   sortOrder: z.number().int(),
   version: z.number().int().openapi({ description: '樂觀鎖版本。自動帶入、還沒存進資料庫的成員為 0；存進資料庫時為 1，之後每次修改加 1' }),
+  createdByBot: BotSource,
+  updatedByBot: BotSource,
 }).openapi('ExpenseMember');
 
 const Split = z.object({
   memberId: z.string(),
   value: z.number().int().optional().openapi({ description: '均分不帶；指定金額為最小單位整數；百分比為萬分比整數（加總 10000）；份數為正整數' }),
 });
-
-const BotSource = z.object({ name: z.string(), credentialId: z.string() }).nullable().openapi({ description: '經由 Bot（委派憑證）寫入時的 Bot 名稱與憑證 id；人工寫入為 null' });
 
 export const Expense = z.object({
   id: z.string(),

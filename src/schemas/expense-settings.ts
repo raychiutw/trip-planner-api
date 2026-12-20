@@ -1,5 +1,5 @@
 import { z } from '@hono/zod-openapi';
-import { ApiError } from './common';
+import { ApiError, BotSource } from './common';
 import { CURRENCIES, RATE_PATTERN, isValidRate } from '../lib/currencies';
 
 const CurrencyCode = z.enum(CURRENCIES.map((c) => c.code) as [string, ...string[]]).openapi({ description: '幣別代碼，必須在 GET /api/currencies 的清單內' });
@@ -22,6 +22,8 @@ export const ExpenseSettings = z.object({
   rates: z.record(z.string(), z.string()).openapi({ example: { TWD: '0.2' }, description: '其他幣別 → 結算幣別的匯率（十進位字串）：1 單位該幣別＝多少結算幣別' }),
   version: z.number().int().openapi({ description: '樂觀鎖版本；沒設定過為 0，每次修改加 1' }),
   updatedAt: z.string().nullable(),
+  createdByBot: BotSource,
+  updatedByBot: BotSource,
 }).openapi('ExpenseSettings');
 
 const ERR: Record<number, string> = {

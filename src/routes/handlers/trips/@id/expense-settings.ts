@@ -1,5 +1,6 @@
 import { AppError } from '../../../../errors';
 import { auditActor, logAudit } from '../../../../lib/audit';
+import { botSourceFromAuth } from '../../../../lib/bot-source';
 import { requireAuth, requireTripMemberRead, requireTripWrite } from '../../../../lib/permissions';
 import { isSupportedCurrency, isValidRate } from '../../../../lib/currencies';
 import { parseJsonBody } from '../../../../lib/utils';
@@ -95,19 +96,23 @@ export const onRequestPatch: PagesFunction<Env> = async (context) => {
   }
 
   const values = [next.homeCurrency, JSON.stringify(next.travelCurrencies), next.settlementCurrency, JSON.stringify(next.rates)];
+  const bot = botSourceFromAuth(auth);
+  const botValues = [bot?.name ?? null, bot?.credentialId ?? null];
   const row = oldRow
     ? await db.prepare(
       `UPDATE trip_expense_settings
        SET home_currency = ?, travel_currencies = ?, settlement_currency = ?, rates = ?,
+           updated_by_bot_name = ?, updated_by_credential_id = ?,
            version = version + 1, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
        WHERE trip_id = ? AND version = ? RETURNING *`,
-    ).bind(...values, tripId, expectedVersion).first<SettingsRow>()
+    ).bind(...values, ...botValues, tripId, expectedVersion).first<SettingsRow>()
     : expectedVersion === 0
       ? await db.prepare(
-        `INSERT INTO trip_expense_settings (trip_id, home_currency, travel_currencies, settlement_currency, rates, version)
-         VALUES (?, ?, ?, ?, ?, 1)
+        `INSERT INTO trip_expense_settings (trip_id, home_currency, travel_currencies, settlement_currency, rates,
+           created_by_bot_name, created_by_credential_id, updated_by_bot_name, updated_by_credential_id, version)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
          ON CONFLICT(trip_id) DO NOTHING RETURNING *`,
-      ).bind(tripId, ...values).first<SettingsRow>()
+      ).bind(tripId, ...values, ...botValues, ...botValues).first<SettingsRow>()
       : null;
   if (!row) {
     const cur = await loadRow(db, tripId);

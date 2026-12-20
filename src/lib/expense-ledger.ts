@@ -1,6 +1,6 @@
 import { AppError } from '../errors';
 import type { AuthData } from '../env';
-import { botSourceFromAuth } from './bot-source';
+import { botSourceFromAuth, presentBotSource, type BotSource, type BotSourceColumns } from './bot-source';
 import { isSupportedCurrency } from './currencies';
 import { loadSettingsRow, presentSettings } from './expense-settings';
 import {
@@ -44,9 +44,11 @@ export interface MemberView {
   defaultShares: number;
   sortOrder: number;
   version: number;
+  createdByBot: BotSource | null;
+  updatedByBot: BotSource | null;
 }
 
-interface MemberRow {
+interface MemberRow extends BotSourceColumns {
   id: string;
   trip_id: string;
   name: string;
@@ -91,6 +93,7 @@ function viewOf(row: MemberRow, tripUserIds: Set<string>): MemberView {
     defaultShares: row.default_shares,
     sortOrder: row.sort_order,
     version: row.version,
+    ...presentBotSource(row),
   };
 }
 
@@ -121,6 +124,8 @@ async function loadMemberState(db: D1Database, tripId: string): Promise<MemberSt
       defaultShares: 1,
       sortOrder: index,
       version: 0,
+      createdByBot: null,
+      updatedByBot: null,
     };
     derived.set(id, view);
     live.push(view);
@@ -129,7 +134,7 @@ async function loadMemberState(db: D1Database, tripId: string): Promise<MemberSt
   return { live, stored, derived, tripUserIds };
 }
 
-interface ExpenseRow {
+interface ExpenseRow extends BotSourceColumns {
   id: string;
   trip_id: string;
   currency: string;
@@ -143,16 +148,10 @@ interface ExpenseRow {
   note: string | null;
   created_by: string | null;
   updated_by: string | null;
-  created_by_bot_name: string | null;
-  created_by_credential_id: string | null;
-  updated_by_bot_name: string | null;
-  updated_by_credential_id: string | null;
   version: number;
   created_at: string;
   updated_at: string;
 }
-
-const botOf = (name: string | null, credentialId: string | null) => (name !== null && credentialId !== null ? { name, credentialId } : null);
 
 function presentExpense(row: ExpenseRow) {
   return {
@@ -168,15 +167,14 @@ function presentExpense(row: ExpenseRow) {
     note: row.note,
     createdBy: row.created_by,
     updatedBy: row.updated_by,
-    createdByBot: botOf(row.created_by_bot_name, row.created_by_credential_id),
-    updatedByBot: botOf(row.updated_by_bot_name, row.updated_by_credential_id),
+    ...presentBotSource(row),
     version: row.version,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
 }
 
-interface RepaymentRow {
+interface RepaymentRow extends BotSourceColumns {
   id: string;
   trip_id: string;
   currency: string;
@@ -187,10 +185,6 @@ interface RepaymentRow {
   note: string | null;
   created_by: string | null;
   updated_by: string | null;
-  created_by_bot_name: string | null;
-  created_by_credential_id: string | null;
-  updated_by_bot_name: string | null;
-  updated_by_credential_id: string | null;
   version: number;
   created_at: string;
   updated_at: string;
@@ -207,8 +201,7 @@ function presentRepayment(row: RepaymentRow) {
     note: row.note,
     createdBy: row.created_by,
     updatedBy: row.updated_by,
-    createdByBot: botOf(row.created_by_bot_name, row.created_by_credential_id),
-    updatedByBot: botOf(row.updated_by_bot_name, row.updated_by_credential_id),
+    ...presentBotSource(row),
     version: row.version,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -315,13 +308,19 @@ function findLiveMember(state: MemberState, id: string): MemberView {
   return view;
 }
 
-function insertMemberStmt(db: D1Database, tripId: string, view: MemberView, actor: string | null, deleted = false): D1PreparedStatement {
+function insertMemberStmt(db: D1Database, tripId: string, view: MemberView, auth: AuthData, deleted = false): D1PreparedStatement {
+  const actor = auth.userId ?? null;
+  const bot = botSourceFromAuth(auth);
   return db.prepare(
     `INSERT INTO trip_expense_members
-       (id, trip_id, name, user_id, default_included, default_shares, sort_order, deleted_at, created_by, updated_by, version)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ${deleted ? NOW : 'NULL'}, ?, ?, 1)
+       (id, trip_id, name, user_id, default_included, default_shares, sort_order, deleted_at,
+        created_by, updated_by, created_by_bot_name, created_by_credential_id, updated_by_bot_name, updated_by_credential_id, version)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ${deleted ? NOW : 'NULL'}, ?, ?, ?, ?, ?, ?, 1)
      ON CONFLICT(id) DO NOTHING RETURNING *`,
-  ).bind(view.id, tripId, view.name, deleted ? null : view.userId, view.defaultIncluded ? 1 : 0, view.defaultShares, view.sortOrder, actor, actor);
+  ).bind(
+    view.id, tripId, view.name, deleted ? null : view.userId, view.defaultIncluded ? 1 : 0, view.defaultShares, view.sortOrder,
+    actor, actor, bot?.name ?? null, bot?.credentialId ?? null, bot?.name ?? null, bot?.credentialId ?? null,
+  );
 }
 
 export interface WriteResult<T> {
@@ -350,10 +349,12 @@ export async function createMember(db: D1Database, auth: AuthData, tripId: strin
     defaultShares: fields.defaultShares ?? 1,
     sortOrder: fields.sortOrder ?? state.live.reduce((max, m) => Math.max(max, m.sortOrder + 1), 0),
     version: 1,
+    createdByBot: null,
+    updatedByBot: null,
   };
   let row: MemberRow | null;
   try {
-    row = await insertMemberStmt(db, tripId, view, auth.userId ?? null).first<MemberRow>();
+    row = await insertMemberStmt(db, tripId, view, auth).first<MemberRow>();
   } catch (err) {
     if (isUniqueViolation(err)) throw new AppError('EXPENSE_MEMBER_USER_TAKEN');
     throw err;
@@ -375,21 +376,22 @@ export async function patchMember(db: D1Database, auth: AuthData, tripId: string
   if (fields.userId !== undefined && fields.userId !== null) assertUserAssignable(state, fields.userId, id);
 
   const actor = auth.userId ?? null;
+  const bot = botSourceFromAuth(auth);
   const next: MemberView = { ...current, ...fields, version: current.version + 1 };
   let row: MemberRow | null;
   try {
     if (state.derived.has(id)) {
-      row = await insertMemberStmt(db, tripId, next, actor).first<MemberRow>();
+      row = await insertMemberStmt(db, tripId, next, auth).first<MemberRow>();
     } else {
       const storedUserId = state.stored.get(id)!.user_id;
       row = await db.prepare(
         `UPDATE trip_expense_members
          SET name = ?, user_id = ?, default_included = ?, default_shares = ?, sort_order = ?,
-             updated_by = ?, version = version + 1, updated_at = ${NOW}
+             updated_by = ?, updated_by_bot_name = ?, updated_by_credential_id = ?, version = version + 1, updated_at = ${NOW}
          WHERE id = ? AND trip_id = ? AND version = ? AND deleted_at IS NULL RETURNING *`,
       ).bind(
         next.name, fields.userId !== undefined ? fields.userId : storedUserId, next.defaultIncluded ? 1 : 0, next.defaultShares, next.sortOrder,
-        actor, id, tripId, expectedVersion,
+        actor, bot?.name ?? null, bot?.credentialId ?? null, id, tripId, expectedVersion,
       ).first<MemberRow>();
     }
   } catch (err) {
@@ -431,13 +433,15 @@ export async function deleteMember(db: D1Database, auth: AuthData, tripId: strin
   if (current.version !== expectedVersion) staleMember(current);
   if (await memberInUse(db, tripId, id)) throw new AppError('EXPENSE_MEMBER_IN_USE');
   const actor = auth.userId ?? null;
+  const bot = botSourceFromAuth(auth);
   const row = state.derived.has(id)
-    ? await insertMemberStmt(db, tripId, current, actor, true).first<MemberRow>()
+    ? await insertMemberStmt(db, tripId, current, auth, true).first<MemberRow>()
     : await db.prepare(
       `UPDATE trip_expense_members
-       SET deleted_at = ${NOW}, user_id = NULL, updated_by = ?, version = version + 1, updated_at = ${NOW}
+       SET deleted_at = ${NOW}, user_id = NULL, updated_by = ?, updated_by_bot_name = ?, updated_by_credential_id = ?,
+           version = version + 1, updated_at = ${NOW}
        WHERE id = ? AND trip_id = ? AND version = ? AND deleted_at IS NULL RETURNING *`,
-    ).bind(actor, id, tripId, expectedVersion).first<MemberRow>();
+    ).bind(actor, bot?.name ?? null, bot?.credentialId ?? null, id, tripId, expectedVersion).first<MemberRow>();
   if (!row) {
     const fresh = await loadMemberState(db, tripId);
     staleMember(findLiveMember(fresh, id));
@@ -529,10 +533,10 @@ async function checkExpenseRules(db: D1Database, tripId: string, id: string, exp
   return splits;
 }
 
-function materializeReferenced(db: D1Database, tripId: string, state: MemberState, memberIds: string[], actor: string | null): D1PreparedStatement[] {
+function materializeReferenced(db: D1Database, tripId: string, state: MemberState, memberIds: string[], auth: AuthData): D1PreparedStatement[] {
   return [...new Set(memberIds)].flatMap((memberId) => {
     const view = state.derived.get(memberId);
-    return view ? [insertMemberStmt(db, tripId, view, actor)] : [];
+    return view ? [insertMemberStmt(db, tripId, view, auth)] : [];
   });
 }
 
@@ -565,7 +569,7 @@ export async function createExpense(db: D1Database, auth: AuthData, tripId: stri
   const actor = auth.userId ?? null;
   const bot = botSourceFromAuth(auth);
   const results = await db.batch([
-    ...materializeReferenced(db, tripId, state, expenseMemberIds(expense), actor),
+    ...materializeReferenced(db, tripId, state, expenseMemberIds(expense), auth),
     db.prepare(
       `INSERT INTO trip_expenses
          (id, trip_id, currency, amount, payer_id, split_method, splits, title, date, category, note,
@@ -608,7 +612,7 @@ export async function patchExpense(db: D1Database, auth: AuthData, tripId: strin
   const actor = auth.userId ?? null;
   const bot = botSourceFromAuth(auth);
   const results = await db.batch([
-    ...materializeReferenced(db, tripId, state, expenseMemberIds(expense), actor),
+    ...materializeReferenced(db, tripId, state, expenseMemberIds(expense), auth),
     db.prepare(
       `UPDATE trip_expenses
        SET currency = ?, amount = ?, payer_id = ?, split_method = ?, splits = ?, title = ?, date = ?, category = ?, note = ?,
@@ -714,7 +718,7 @@ export async function createRepayment(db: D1Database, auth: AuthData, tripId: st
   const actor = auth.userId ?? null;
   const bot = botSourceFromAuth(auth);
   const results = await db.batch([
-    ...materializeReferenced(db, tripId, state, [repayment.fromId, repayment.toId], actor),
+    ...materializeReferenced(db, tripId, state, [repayment.fromId, repayment.toId], auth),
     db.prepare(
       `INSERT INTO trip_expense_repayments
          (id, trip_id, currency, amount, from_id, to_id, date, note,
@@ -749,7 +753,7 @@ export async function patchRepayment(db: D1Database, auth: AuthData, tripId: str
   const actor = auth.userId ?? null;
   const bot = botSourceFromAuth(auth);
   const results = await db.batch([
-    ...materializeReferenced(db, tripId, state, [repayment.fromId, repayment.toId], actor),
+    ...materializeReferenced(db, tripId, state, [repayment.fromId, repayment.toId], auth),
     db.prepare(
       `UPDATE trip_expense_repayments
        SET currency = ?, amount = ?, from_id = ?, to_id = ?, date = ?, note = ?,

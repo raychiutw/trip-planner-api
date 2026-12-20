@@ -6,6 +6,7 @@ import { onRequestGet as ledgerGet } from '../../src/routes/handlers/trips/@id/l
 import * as expenses from '../../src/routes/handlers/trips/@id/expenses/@expenseId';
 import * as members from '../../src/routes/handlers/trips/@id/expense-members/@memberId';
 import * as repayments from '../../src/routes/handlers/trips/@id/repayments/@repaymentId';
+import * as settings from '../../src/routes/handlers/trips/@id/expense-settings';
 import type { AuthData, TripRange } from '../../src/env';
 
 const OWNER = 'led-bot-owner@test.com';
@@ -94,6 +95,41 @@ describe('委派憑證（Bot）讀寫帳本', () => {
     expect(denied.status).toBe(403);
     const ok = await run(repayments.onRequestDelete as LegacyHandlerFn, bot(OWNER, ['trips:delete']), 'DELETE', path, params, undefined, { expectedVersion: '1' });
     expect(ok.status).toBe(200);
+  });
+
+  it('分帳成員：Bot 新增時記下建立與修改的 Bot 來源，人工修改後只清掉修改的那組；自動帶入的成員兩組都是 null', async () => {
+    const MID = '00000000-0000-4000-8000-00000000b005';
+    const path = `/api/trips/${TRIP}/expense-members/${MID}`;
+    const params = { id: TRIP, memberId: MID };
+    const put = await run(members.onRequestPut as LegacyHandlerFn, bot(OWNER, ['trips:write']), 'PUT', path, params, { name: '阿明' });
+    expect(put.status).toBe(201);
+    expect(put.body).toMatchObject({ createdByBot: { name: 'MuseBot', credentialId: 'pat-ledger' }, updatedByBot: { name: 'MuseBot', credentialId: 'pat-ledger' } });
+
+    const human = mockAuth({ email: OWNER, userId: userIdFor(OWNER) });
+    const patch = await run(members.onRequestPatch as LegacyHandlerFn, human, 'PATCH', path, params, { expectedVersion: 1, name: '阿明二號' });
+    expect(patch.status).toBe(200);
+    expect(patch.body).toMatchObject({ createdByBot: { name: 'MuseBot', credentialId: 'pat-ledger' }, updatedByBot: null });
+
+    const l = (await readLedger(human)).body;
+    expect(l.members.find((m: { id: string }) => m.id === MID)).toMatchObject({ createdByBot: { name: 'MuseBot' }, updatedByBot: null });
+    expect((await readLedger(human, PUB)).body.members).toEqual([expect.objectContaining({ version: 0, createdByBot: null, updatedByBot: null })]);
+  });
+
+  it('分帳設定：Bot 第一次寫入記下建立與修改的 Bot 來源，人工修改後只清掉修改的那組；還沒寫過時兩組都是 null', async () => {
+    const path = `/api/trips/${PUB}/expense-settings`;
+    const params = { id: PUB };
+    const human = mockAuth({ email: OWNER, userId: userIdFor(OWNER) });
+    const before = await run(settings.onRequestGet as LegacyHandlerFn, human, 'GET', path, params);
+    expect(before.body).toMatchObject({ version: 0, createdByBot: null, updatedByBot: null });
+
+    const first = await run(settings.onRequestPatch as LegacyHandlerFn, bot(OWNER, ['trips:write']), 'PATCH', path, params, { expectedVersion: 0, travelCurrencies: ['JPY'] });
+    expect(first.status).toBe(200);
+    expect(first.body).toMatchObject({ createdByBot: { name: 'MuseBot', credentialId: 'pat-ledger' }, updatedByBot: { name: 'MuseBot', credentialId: 'pat-ledger' } });
+
+    const second = await run(settings.onRequestPatch as LegacyHandlerFn, human, 'PATCH', path, params, { expectedVersion: 1, travelCurrencies: ['JPY', 'KRW'] });
+    expect(second.status).toBe(200);
+    expect(second.body).toMatchObject({ createdByBot: { name: 'MuseBot' }, updatedByBot: null });
+    expect((await run(settings.onRequestGet as LegacyHandlerFn, human, 'GET', path, params)).body).toMatchObject({ createdByBot: { name: 'MuseBot' }, updatedByBot: null });
   });
 
   it('Bot 不能幫分帳成員對應或取消對應帳號：handler 也擋（不只靠 MCP 工具的輸入欄位）', async () => {

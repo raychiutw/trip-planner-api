@@ -154,7 +154,7 @@ describe('分帳成員：新增', () => {
     expect(res.status).toBe(201);
     const m = await res.json() as Member;
     expectContract(S.ExpenseMember, m);
-    expect(m).toEqual({ id: uuid(1), name: '阿明的媽媽', userId: null, defaultIncluded: true, defaultShares: 1, sortOrder: 3, version: 1 });
+    expect(m).toEqual({ id: uuid(1), name: '阿明的媽媽', userId: null, defaultIncluded: true, defaultShares: 1, sortOrder: 3, version: 1, createdByBot: null, updatedByBot: null });
     expect((await ledger(T)).members.map((x) => x.name)).toEqual(['阿東', '小美', '老王', '阿明的媽媽']);
   });
 

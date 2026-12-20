@@ -1,5 +1,6 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { createApp } from '../src/app';
 import type { Env } from '../src/env';
 import { createD1 } from './support/d1';
@@ -26,7 +27,7 @@ function seed(clientId: string) {
 }
 
 const TP = 'tripline-tp-request';
-const suspend = () => d1.raw.exec(readFileSync(new URL('../migrations/0110_retire_tp_request_client.sql', import.meta.url), 'utf8'));
+const suspend = () => d1.raw.exec(readFileSync(join(__dirname, '..', 'migrations', '0110_retire_tp_request_client.sql'), 'utf8'));
 
 describe('舊版限單一行程 token（payload 仍帶 restrict_trip）', () => {
   it('tripline-tp-request client 已依 migration 0110 停用：打 my-trips／收藏／行程 一律 401', async () => {

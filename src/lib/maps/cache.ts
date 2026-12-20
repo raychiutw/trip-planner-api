@@ -16,6 +16,12 @@ import type { PlacesSearchTextResult } from './google-client';
 const TTL_HOURS = 24;
 
 /**
+ * 寫入、讀取、清理都用同一個 JS 時鐘，格式是 SQLite 的 'YYYY-MM-DD HH:MM:SS'（UTC）。
+ * 不混用 SQLite 的 datetime('now')：兩個時鐘不一致時（例如測試的假時鐘），快取會永遠過期或永不過期（#149）。
+ */
+const sqliteTime = (ms: number) => new Date(ms).toISOString().replace('T', ' ').slice(0, 19);
+
+/**
  * SHA-256 cache key from normalized query string.
  * NFD-normalize collapses 「壽司」/「寿司」 variants; trim + lowercase removes whitespace bias.
  */
@@ -42,9 +48,9 @@ export async function getCachedSearch(
   const row = await db
     .prepare(
       `SELECT results_json FROM pois_search_cache
-       WHERE query_hash = ? AND expires_at > datetime('now')`,
+       WHERE query_hash = ? AND expires_at > ?`,
     )
-    .bind(key)
+    .bind(key, sqliteTime(Date.now()))
     .first<{ results_json: string }>();
   if (!row) return null;
   try {
@@ -65,9 +71,9 @@ export async function setCachedSearch(
 ): Promise<void> {
   const key = await buildKey(query, region);
   // SQLite-native 'YYYY-MM-DD HH:MM:SS' (not ISO) — the read/cleanup queries
-  // compare against datetime('now'); an ISO 'T'/'.SSSZ' string sorts lexically
+  // compare against the same SQLite-format string (sqliteTime); an ISO 'T'/'.SSSZ' string sorts lexically
   // greater than the space-format, so ISO rows would never expire intra-day.
-  const expiresAt = new Date(Date.now() + TTL_HOURS * 3600_000).toISOString().replace('T', ' ').slice(0, 19);
+  const expiresAt = sqliteTime(Date.now() + TTL_HOURS * 3600_000);
   await db
     .prepare(
       `INSERT INTO pois_search_cache (query_hash, query_text, region, results_json, expires_at)
@@ -87,7 +93,8 @@ export async function setCachedSearch(
  */
 export async function cleanupExpiredCache(db: D1Database): Promise<number> {
   const r = await db
-    .prepare(`DELETE FROM pois_search_cache WHERE expires_at < datetime('now')`)
+    .prepare(`DELETE FROM pois_search_cache WHERE expires_at < ?`)
+    .bind(sqliteTime(Date.now()))
     .run();
   return r.meta.changes || 0;
 }

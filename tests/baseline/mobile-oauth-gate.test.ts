@@ -15,7 +15,7 @@ import { createTestDb, disposeMiniflare } from './setup';
 import { mockEnv, userIdFor } from './helpers';
 import { createApi } from './http';
 import { createAuthRequest } from '../../src/lib/auth-request';
-import { MOBILE_PROD_REDIRECT, MOBILE_UAT_REDIRECT, MOBILE_DEV_REDIRECT } from '../../src/lib/mobile-oauth';
+import { MOBILE_PROD_REDIRECT, MOBILE_BETA_REDIRECT, MOBILE_DEV_REDIRECT } from '../../src/lib/mobile-oauth';
 import type { Env } from '../../src/env';
 
 const PROD = 'https://api.prod.test';
@@ -54,8 +54,8 @@ describe('authorize：環境閘門', () => {
     expect(valid.headers.get('Location')).toMatch(new RegExp(`^${PROD}/oauth/authorize\\?request_id=`));
     const cases: Array<[string, string]> = [
       ['tripline-mobile', MOBILE_DEV_REDIRECT],
-      ['tripline-mobile', MOBILE_UAT_REDIRECT],
-      ['tripline-mobile-uat', MOBILE_UAT_REDIRECT],
+      ['tripline-mobile', MOBILE_BETA_REDIRECT],
+      ['tripline-mobile-beta', MOBILE_BETA_REDIRECT],
       ['tripline-mobile-dev', MOBILE_DEV_REDIRECT],
     ];
     for (const [clientId, redirectUri] of cases) {
@@ -66,12 +66,12 @@ describe('authorize：環境閘門', () => {
     }
   });
 
-  it('UAT（preview）只放行 tripline-mobile-uat，且請求 origin 必須是設定的 PUBLIC_ORIGIN', async () => {
+  it('UAT（preview）只放行 tripline-mobile-beta，且請求 origin 必須是設定的 PUBLIC_ORIGIN', async () => {
     const api = stgApi();
-    const valid = await api.get(authUrl(STG, 'tripline-mobile-uat', MOBILE_UAT_REDIRECT));
+    const valid = await api.get(authUrl(STG, 'tripline-mobile-beta', MOBILE_BETA_REDIRECT));
     expect(valid.status).toBe(302);
     expect(valid.headers.get('Location')).toMatch(/\/oauth\/authorize\?request_id=/);
-    const otherHost = await api.get(authUrl('https://random-preview.stg.test', 'tripline-mobile-uat', MOBILE_UAT_REDIRECT));
+    const otherHost = await api.get(authUrl('https://random-preview.stg.test', 'tripline-mobile-beta', MOBILE_BETA_REDIRECT));
     expect(otherHost.status).toBe(400);
     expect(await errorOf(otherHost)).toMatchObject({ error: 'unauthorized_client' });
     expect((await api.get(authUrl(STG, 'tripline-mobile', MOBILE_PROD_REDIRECT))).status, 'preview 不認 production client').toBe(400);
@@ -79,7 +79,7 @@ describe('authorize：環境閘門', () => {
 
   it('沒設 PUBLIC_ORIGIN 的 preview 一律拒絕；development 只認 localhost／127.0.0.1 與 dev client', async () => {
     const noOrigin = apiFor({ ENVIRONMENT: 'preview' });
-    expect((await noOrigin.get(authUrl(STG, 'tripline-mobile-uat', MOBILE_UAT_REDIRECT))).status).toBe(400);
+    expect((await noOrigin.get(authUrl(STG, 'tripline-mobile-beta', MOBILE_BETA_REDIRECT))).status).toBe(400);
     const dev = devApi();
     expect((await dev.get(authUrl(DEV, 'tripline-mobile-dev', MOBILE_DEV_REDIRECT))).status).toBe(302);
     expect((await dev.get(authUrl(DEV, 'tripline-mobile', MOBILE_PROD_REDIRECT))).status).toBe(400);
@@ -89,7 +89,7 @@ describe('authorize：環境閘門', () => {
   });
 
   it('client 與 redirect_uri 必須成對：同一環境內 client 搭別人的 callback 被拒', async () => {
-    const res = await stgApi().get(authUrl(STG, 'tripline-mobile-uat', 'https://operator.example/cb'));
+    const res = await stgApi().get(authUrl(STG, 'tripline-mobile-beta', 'https://operator.example/cb'));
     expect(res.status).toBe(400);
     expect(res.headers.get('Location')).toBeNull();
   });
@@ -114,11 +114,11 @@ describe('approve：環境閘門（取代舊 consent）', () => {
     api.request('POST', `${origin}/api/oauth/authorize/requests/${id}/${decision}`, { as: USER, json: {} });
 
   it('在別的環境建立的 request（UAT client）拿到 production 來同意 → 400 unauthorized_client，不發 code', async () => {
-    const id = await putRequest('tripline-mobile-uat', MOBILE_UAT_REDIRECT);
+    const id = await putRequest('tripline-mobile-beta', MOBILE_BETA_REDIRECT);
     const res = await approve(prodApi(), PROD, id);
     expect(res.status).toBe(400);
     expect(await errorOf(res)).toMatchObject({ error: 'unauthorized_client' });
-    const n = await db.prepare("SELECT count(*) AS n FROM oauth_models WHERE name = 'AuthorizationCode' AND json_extract(payload, '$.client_id') = 'tripline-mobile-uat'").first<{ n: number }>();
+    const n = await db.prepare("SELECT count(*) AS n FROM oauth_models WHERE name = 'AuthorizationCode' AND json_extract(payload, '$.client_id') = 'tripline-mobile-beta'").first<{ n: number }>();
     expect(n!.n).toBe(0);
   });
 
@@ -135,7 +135,7 @@ describe('approve：環境閘門（取代舊 consent）', () => {
 describe('token：環境閘門', () => {
   it('production 的 token endpoint 拒絕 UAT／dev client（任何 grant）→ 400 invalid_client', async () => {
     const api = prodApi();
-    for (const clientId of ['tripline-mobile-uat', 'tripline-mobile-dev']) {
+    for (const clientId of ['tripline-mobile-beta', 'tripline-mobile-dev']) {
       const res = await api.request('POST', `${PROD}/api/oauth/token`, {
         form: { grant_type: 'refresh_token', client_id: clientId, refresh_token: 'unknown' },
       });
@@ -179,19 +179,19 @@ describe('UAT public client 的 PKCE code-to-token 往返', () => {
   async function issueCode(verifier: string): Promise<string> {
     const api = stgApi();
     const challenge = await pkce(verifier);
-    const start = await api.get(authUrl(STG, 'tripline-mobile-uat', MOBILE_UAT_REDIRECT, { scope: 'profile', state: 'state-preserved', code_challenge: challenge }));
+    const start = await api.get(authUrl(STG, 'tripline-mobile-beta', MOBILE_BETA_REDIRECT, { scope: 'profile', state: 'state-preserved', code_challenge: challenge }));
     expect(start.status).toBe(302);
     const requestId = new URL(start.headers.get('Location')!).searchParams.get('request_id')!;
     const approved = await api.request('POST', `${STG}/api/oauth/authorize/requests/${requestId}/approve`, { as: USER, json: {} });
     expect(approved.status).toBe(200);
     const callback = new URL(((await approved.json()) as { redirect_to: string }).redirect_to);
-    expect(callback.origin + callback.pathname).toBe(MOBILE_UAT_REDIRECT);
+    expect(callback.origin + callback.pathname).toBe(MOBILE_BETA_REDIRECT);
     expect(callback.searchParams.get('state')).toBe('state-preserved');
     return callback.searchParams.get('code')!;
   }
-  const exchange = (code: string, codeVerifier: string, redirectUri = MOBILE_UAT_REDIRECT, api = stgApi(), origin = STG) =>
+  const exchange = (code: string, codeVerifier: string, redirectUri = MOBILE_BETA_REDIRECT, api = stgApi(), origin = STG) =>
     api.request('POST', `${origin}/api/oauth/token`, {
-      form: { grant_type: 'authorization_code', client_id: 'tripline-mobile-uat', redirect_uri: redirectUri, code, code_verifier: codeVerifier },
+      form: { grant_type: 'authorization_code', client_id: 'tripline-mobile-beta', redirect_uri: redirectUri, code, code_verifier: codeVerifier },
     });
 
   it('精確 redirect＋PKCE：錯的 verifier 被拒；對的換到 token；同一個 code 重放被拒', async () => {
@@ -209,7 +209,7 @@ describe('UAT public client 的 PKCE code-to-token 往返', () => {
   it('跨環境：在 UAT 發的 code 拿到 production 換 token → 400 invalid_client（不是 invalid_grant 之外的放行）', async () => {
     const verifier = 'mobile-pkce-cross-env-'.repeat(3);
     const code = await issueCode(verifier);
-    const res = await exchange(code, verifier, MOBILE_UAT_REDIRECT, prodApi(), PROD);
+    const res = await exchange(code, verifier, MOBILE_BETA_REDIRECT, prodApi(), PROD);
     expect(res.status).toBe(400);
     expect(await res.json()).toMatchObject({ error: 'invalid_client' });
     expect((await exchange(code, verifier)).status, '被閘門擋下不得消耗 code').toBe(200);
@@ -222,7 +222,7 @@ describe('舊 callback（mobile-callback 別名）已退役（#1663）', () => {
 
   it.each([
     ['production', 'tripline-mobile', OLD_PROD, PROD, prodApi],
-    ['UAT', 'tripline-mobile-uat', OLD_UAT, STG, stgApi],
+    ['UAT', 'tripline-mobile-beta', OLD_UAT, STG, stgApi],
   ] as const)('%s：舊 redirect 的 authorize 與 token 都回 400', async (_n, clientId, redirect, origin, mk) => {
     const api = mk();
     expect((await api.get(authUrl(origin, clientId, redirect))).status).toBe(400);

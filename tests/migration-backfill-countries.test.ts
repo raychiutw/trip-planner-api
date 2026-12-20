@@ -85,7 +85,7 @@ describe('0118 依地點的地址與經緯度回填國家', () => {
     expect(countryOf()).toEqual({ 1: 'JP', 2: 'CN', 3: 'KR', 4: 'TW' });
   });
 
-  it('行程國家改為行程內判斷得出的地點國家，依出現次數多到少；沒有地點或判斷不出的行程不動', () => {
+  it('行程國家空白就補上、與地點完全不符就更正，依出現次數多到少；沒有地點或判斷不出的行程不動', () => {
     setup();
     addPois([
       { id: 1, address: '929台灣屏東縣琉球鄉中福村三民路210號' },
@@ -102,13 +102,13 @@ describe('0118 依地點的地址與經緯度回填國家', () => {
     addTrip('t-unknown', 'TW', [{ pois: [5] }]);
     addTrip('t-null', null, [{ pois: [4] }]);
     d1.applyMigrationsAfter(117);
-    expect(countriesOf()).toEqual({ 't-tw': 'TW', 't-cn': 'CN', 't-mix': 'JP,TW', 't-empty': 'KR', 't-unknown': 'TW', 't-null': 'JP' });
+    expect(countriesOf()).toEqual({ 't-tw': 'TW', 't-cn': 'CN', 't-mix': 'JP', 't-empty': 'KR', 't-unknown': 'TW', 't-null': 'JP' });
   });
 
   it('重跑結果相同，且不動分帳設定', () => {
     setup();
     addPois([{ id: 1, address: '110台灣臺北市信義區西村里信義路五段No. 7號' }, { id: 2, lat: 26.4425, lng: 127.7734 }]);
-    addTrip('t1', 'JP', [{ pois: [1, 1, 2] }]);
+    addTrip('t1', 'KR', [{ pois: [1, 1, 2] }]);
     d1.raw.prepare("INSERT INTO trip_expense_settings (trip_id, travel_currencies, version) VALUES ('t1', '[\"JPY\"]', 0)").run();
     d1.applyMigrationsAfter(117);
     const first = { pois: countryOf(), trips: countriesOf() };
@@ -132,5 +132,30 @@ describe('0118 依地點的地址與經緯度回填國家', () => {
     d1.applyMigrationsAfter(117);
     expect(countryOf()).toEqual({ 1: 'TW', 2: 'JP', 3: 'JP', 4: 'JP', 5: 'JP' });
     expect(countriesOf()).toEqual({ 't-okinawa': 'JP', 't-airports': 'KR' });
+  });
+
+  it('行程原本有國家時只更正完全不符的：原國家仍出現在地點裡就不動，部分出現也不動', () => {
+    setup();
+    addPois([
+      { id: 1, name: '臺北市', address: '台灣臺北市', lat: 25.0329636, lng: 121.5654268 },
+      { id: 2, address: '150 Kagamizu, Naha, Okinawa 901-0142' },
+      { id: 3, address: '日本東京都中央区銀座6-9-5', country: 'TW' },
+      { id: 4, address: '中國上海市浦东新区花木路409号' },
+    ]);
+    addTrip('t-okinawa', 'JP', [{ pois: [1, 2] }, { pois: [2, 3] }]);
+    addTrip('t-minor', 'TW', [{ pois: [1, 2, 3] }]);
+    addTrip('t-partial', 'JP,KR', [{ pois: [2, 3] }]);
+    addTrip('t-format', ' jp , tw ', [{ pois: [2, 1] }]);
+    addTrip('t-wrong', 'JP,KR', [{ pois: [4] }]);
+    addTrip('t-blank', '', [{ pois: [1, 4, 4] }]);
+    d1.applyMigrationsAfter(117);
+    expect(countriesOf()).toEqual({
+      't-blank': 'CN,TW',
+      't-format': ' jp , tw ',
+      't-minor': 'TW',
+      't-okinawa': 'JP',
+      't-partial': 'JP,KR',
+      't-wrong': 'CN',
+    });
   });
 });

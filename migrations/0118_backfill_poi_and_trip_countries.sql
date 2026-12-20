@@ -201,4 +201,7 @@ WITH
   )
 UPDATE trips SET countries = derived.countries
 FROM derived
-WHERE derived.trip_id = trips.id AND trips.countries IS NOT derived.countries;
+WHERE derived.trip_id = trips.id AND trips.countries IS NOT derived.countries
+  AND (trim(coalesce(trips.countries, '')) = '' OR NOT EXISTS (
+  SELECT 1 FROM counted c WHERE c.trip_id = trips.id AND instr(',' || replace(upper(trips.countries), ' ', '') || ',', ',' || c.country || ',') > 0
+));

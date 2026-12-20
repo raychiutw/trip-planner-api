@@ -81,7 +81,6 @@ export const ErrorCode = {
   ACCESS_TOKEN_NOT_FOUND: 'ACCESS_TOKEN_NOT_FOUND',
   // 第三方授權：授權請求不存在、已過期、已使用或已失效（410；重送也沒用，要回 client 重新發起，#121）
   OAUTH_REQUEST_GONE: 'OAUTH_REQUEST_GONE',
-  EXPENSE_INVALID: 'EXPENSE_INVALID',
   EXPENSE_MEMBER_IN_USE: 'EXPENSE_MEMBER_IN_USE',
   EXPENSE_MEMBER_USER_TAKEN: 'EXPENSE_MEMBER_USER_TAKEN',
   EXPENSE_CURRENCY_IN_USE: 'EXPENSE_CURRENCY_IN_USE',
@@ -149,7 +148,6 @@ export const ERROR_MESSAGES: Record<ErrorCodeType, string> = {
   ACCESS_TOKEN_LIMIT_REACHED: '存取權杖已達上限，請先撤銷不用的存取權杖',
   ACCESS_TOKEN_NOT_FOUND: '找不到此存取權杖',
   OAUTH_REQUEST_GONE: '授權請求不存在、已過期或已使用',
-  EXPENSE_INVALID: '分帳資料不符合規則',
   EXPENSE_MEMBER_IN_USE: '這位分帳成員已出現在支出或還款裡，不能刪除；可以改成取消「新支出預設包含」',
   EXPENSE_MEMBER_USER_TAKEN: '這個帳號已經對應到其他分帳成員',
   EXPENSE_CURRENCY_IN_USE: '這個幣別已有支出或還款使用，不能從分帳設定移除',

@@ -77,7 +77,7 @@ function invalid(message: string): never {
 }
 
 function ruleBroken(reason: ExpenseInvalidReason, detail?: string): never {
-  throw new AppError('EXPENSE_INVALID', detail ?? reason, { reason });
+  throw new AppError('DATA_VALIDATION', detail ?? reason, { reason });
 }
 
 export function assertEntityId(id: string): void {

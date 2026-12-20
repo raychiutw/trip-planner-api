@@ -130,7 +130,7 @@ export const ExpectedVersionQuery = z.object({
 const errorBase = { message: z.string(), detail: z.string().optional() };
 
 export const ExpenseInvalidError = z.object({
-  error: z.object({ code: z.literal('EXPENSE_INVALID'), reason: z.enum(EXPENSE_INVALID_REASONS as unknown as [string, ...string[]]), ...errorBase }),
+  error: z.object({ code: z.literal('DATA_VALIDATION'), reason: z.enum(EXPENSE_INVALID_REASONS as unknown as [string, ...string[]]), ...errorBase }),
 }).openapi('ExpenseInvalidError', { description: '違反分帳規則；reason 說明原因（分帳核心的驗證錯誤碼，或 USER_NOT_TRIP_MEMBER）' });
 
 export const ExpenseMemberStaleError = z.object({
@@ -146,7 +146,7 @@ export const RepaymentStaleError = z.object({
 }).openapi('RepaymentStaleError');
 
 const ERR: Record<number, string> = {
-  400: '驗證失敗：DATA_VALIDATION（JSON 或欄位格式不符、id 不是 UUID、缺 expectedVersion）或 EXPENSE_INVALID（違反分帳規則，見 reason）',
+  400: '驗證失敗（DATA_VALIDATION）：JSON 或欄位格式不符、id 不是 UUID、缺 expectedVersion；違反分帳規則時另帶 reason',
   401: '未帶或無效的 bearer（AUTH_REQUIRED／AUTH_INVALID）',
   403: '不是這趟行程的成員（PERM_DENIED）；寫入時 viewer 或沒有 trips:write（刪除為 trips:delete）的憑證也是 403。已發布行程的非成員同樣讀不到',
   404: '行程不存在，或這個 id 不屬於這趟行程、已被刪除（DATA_NOT_FOUND）',

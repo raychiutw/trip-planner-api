@@ -188,7 +188,7 @@ describe('分帳成員：新增', () => {
     expect(l.myMemberId).toBe(uuid(2));
   });
 
-  it('驗證：名字空白、太長、份數不是正整數、id 不是 UUID → 400 DATA_VALIDATION；對應非成員 → 400 EXPENSE_INVALID；帳號已被對應 → 409', async () => {
+  it('驗證：名字空白、太長、份數不是正整數、id 不是 UUID → 400 DATA_VALIDATION；對應非成員 → 400 DATA_VALIDATION 並帶 reason；帳號已被對應 → 409', async () => {
     for (const body of [{}, { name: '   ' }, { name: 'x'.repeat(51) }, { name: 'a', defaultShares: 0 }, { name: 'a', defaultShares: 1.5 }, { name: 'a', defaultIncluded: 'yes' }, { name: 'a', sortOrder: 'x' }, { name: 1 }]) {
       const res = await putMember(T, uuid(10), body);
       expect(res.status, JSON.stringify(body)).toBe(400);
@@ -204,7 +204,7 @@ describe('分帳成員：新增', () => {
     expect(stranger.status).toBe(400);
     const sb = await stranger.json();
     expectContract(S.ExpenseInvalidError, sb);
-    expect(sb).toMatchObject({ error: { code: 'EXPENSE_INVALID', reason: 'USER_NOT_TRIP_MEMBER' } });
+    expect(sb).toMatchObject({ error: { code: 'DATA_VALIDATION', reason: 'USER_NOT_TRIP_MEMBER' } });
     expect((await putMember(T, uuid(11), { name: 'b', userId: userIdFor(MEMBER) })).status).toBe(201);
     const taken = await putMember(T, uuid(12), { name: 'c', userId: userIdFor(MEMBER) });
     expect(taken.status).toBe(409);
@@ -405,7 +405,7 @@ describe('支出：新增', () => {
     }
   });
 
-  it('違反分帳規則 → 400 EXPENSE_INVALID 並帶 reason', async () => {
+  it('違反分帳規則 → 400 DATA_VALIDATION 並帶 reason', async () => {
     const base = { currency: 'JPY', amount: 1000, payerId: ids.owner, splitMethod: 'equal', splits: [{ memberId: ids.owner }] };
     const cases: Array<[Record<string, unknown>, string]> = [
       [{ currency: 'EUR' }, 'CURRENCY_NOT_ALLOWED'],
@@ -425,7 +425,7 @@ describe('支出：新增', () => {
       expect(res.status, reason).toBe(400);
       const b = await res.json();
       expectContract(S.ExpenseInvalidError, b);
-      expect(b, reason).toMatchObject({ error: { code: 'EXPENSE_INVALID', reason } });
+      expect(b, reason).toMatchObject({ error: { code: 'DATA_VALIDATION', reason } });
     }
     expect((await ledger(T)).expenses.some((e) => e.id === uuid(200))).toBe(false);
   });
@@ -495,7 +495,7 @@ describe('支出：修改與刪除', () => {
   it('驗證以修改後的整筆為準：改成指定金額但加總不符 → 400', async () => {
     const res = await patchExpense(T, uuid(400), { expectedVersion: 2, splitMethod: 'exact', splits: [{ memberId: a, value: 1000 }, { memberId: b, value: 1000 }] });
     expect(res.status).toBe(400);
-    expect(await res.json()).toMatchObject({ error: { code: 'EXPENSE_INVALID', reason: 'SPLIT_SUM_MISMATCH' } });
+    expect(await res.json()).toMatchObject({ error: { code: 'DATA_VALIDATION', reason: 'SPLIT_SUM_MISMATCH' } });
     const ok = await patchExpense(T, uuid(400), { expectedVersion: 2, amount: 2000, splitMethod: 'exact', splits: [{ memberId: a, value: 1000 }, { memberId: b, value: 1000 }] });
     expect(ok.status).toBe(200);
   });

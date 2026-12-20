@@ -147,7 +147,7 @@ describe('GET /api/account/connected-apps', () => {
   });
 
   it('migration 標記的自家 client（web、Mobile、UAT、Development）都不列出', async () => {
-    const firstParty = ['tripline-web', 'tripline-mobile', 'tripline-mobile-uat', 'tripline-mobile-dev'];
+    const firstParty = ['tripline-web', 'tripline-mobile', 'tripline-mobile-beta', 'tripline-mobile-dev'];
     for (const id of firstParty) await seedConsent(U1, id);
     await seedConsent(U1, APP);
     const res = await api.get('/api/account/connected-apps', { bearer: cookie1 });

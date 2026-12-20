@@ -1,6 +1,6 @@
 import { z } from '@hono/zod-openapi';
 import { ApiError, BotSource } from './common';
-import { CURRENCIES, RATE_PATTERN, isValidRate } from '../lib/currencies';
+import { CURRENCIES, DEFAULT_HOME_CURRENCY, RATE_PATTERN, isValidRate } from '../lib/currencies';
 
 const CurrencyCode = z.enum(CURRENCIES.map((c) => c.code) as [string, ...string[]]).openapi({ description: '幣別代碼，必須在 GET /api/currencies 的清單內' });
 const Rate = z.string().regex(RATE_PATTERN).refine(isValidRate, '匯率必須大於 0').openapi({ example: '0.2134', description: '正的十進位字串，最多 8 位小數' });
@@ -16,7 +16,7 @@ export const CurrencyList = z.object({ items: z.array(Currency) }).openapi('Curr
 
 export const ExpenseSettings = z.object({
   tripId: z.string(),
-  homeCurrency: z.string().openapi({ example: 'TWD', description: '本國幣別；沒設定過為 TWD' }),
+  homeCurrency: z.string().openapi({ example: DEFAULT_HOME_CURRENCY, description: `本國幣別；沒設定過為 ${DEFAULT_HOME_CURRENCY}` }),
   travelCurrencies: z.array(z.string()).openapi({ example: ['JPY'], description: '旅行幣別，有序；第一個是預設幣別；可以為空' }),
   settlementCurrency: z.string().nullable().openapi({ description: '合併結算用的結算幣別；null＝只做分開結算' }),
   rates: z.record(z.string(), z.string()).openapi({ example: { TWD: '0.2' }, description: '其他幣別 → 結算幣別的匯率（十進位字串）：1 單位該幣別＝多少結算幣別' }),

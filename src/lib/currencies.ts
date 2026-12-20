@@ -45,6 +45,8 @@ export const CURRENCIES: readonly Currency[] = [
 
 const CODES = new Set(CURRENCIES.map((c) => c.code));
 
+export const DEFAULT_HOME_CURRENCY = 'TWD';
+
 export function isSupportedCurrency(code: unknown): code is string {
   return typeof code === 'string' && CODES.has(code);
 }

@@ -1,4 +1,5 @@
 import { presentBotSource, type BotSourceColumns } from './bot-source';
+import { DEFAULT_HOME_CURRENCY } from './currencies';
 
 export interface SettingsRow extends BotSourceColumns {
   trip_id: string;
@@ -12,7 +13,7 @@ export interface SettingsRow extends BotSourceColumns {
 
 export function presentSettings(tripId: string, row: SettingsRow | null) {
   if (!row) {
-    return { tripId, homeCurrency: 'TWD', travelCurrencies: [], settlementCurrency: null, rates: {}, version: 0, updatedAt: null, ...presentBotSource(null) };
+    return { tripId, homeCurrency: DEFAULT_HOME_CURRENCY, travelCurrencies: [], settlementCurrency: null, rates: {}, version: 0, updatedAt: null, ...presentBotSource(null) };
   }
   return {
     tripId,

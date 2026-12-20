@@ -108,11 +108,9 @@ describe('GET /api/account/sessions', () => {
     await db.prepare(`DELETE FROM oauth_models WHERE id IN ('sess-access-only','sess-refresh-only')`).run();
   });
 
-  it('service token（無使用者）→ 401；受限 token → 403', async () => {
+  it('service token（無使用者）→ 401', async () => {
     await new D1Adapter(db, 'AccessToken').upsert('sess-svc2', { client_id: 'svc', user_id: null, scopes: ['ops:read'], grantId: 'g-svc2' }, 3600);
     expect((await api.get('/api/account/sessions', { bearer: 'sess-svc2' })).status).toBe(401);
-    const restricted = await sessionFor(db, EMAIL1, U1, { restrictTrip: 't1' });
-    expect((await api.get('/api/account/sessions', { bearer: restricted.bearer })).status).toBe(403);
     await db.prepare(`DELETE FROM oauth_models WHERE id = 'sess-svc2'`).run();
   });
 });

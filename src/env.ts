@@ -32,8 +32,6 @@ export interface Env {
   TELEGRAM_CHAT_ID?: string;
   GOOGLE_CLOUD_PROJECT_ID?: string;
   GOOGLE_CLOUD_SA_KEY?: string;
-  /** companion gate 鎖定的 OAuth client_id（tp-request）。 */
-  TP_REQUEST_CLIENT_ID?: string;
   ASSETS?: { fetch: (request: Request) => Promise<Response> };
   /** api → agent HMAC 簽章 key（T17）；三種用途各一把，互不通用。輪替時 api 端只放新 key。 */
   AGENT_SIGNING_KEY_TRIGGER?: string;

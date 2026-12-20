@@ -44,7 +44,6 @@ function nullableNum(val: unknown): number | null {
 
 export const onRequestPost: PagesFunction<Env> = async (context) => {
   const auth = requireAuth(context);
-  // v2.55.56: 受限 token 只做單一 trip 的內容編輯 — 不可建立新 trip。
   // 委派憑證要 trips:write＋全部行程範圍（#118）。
   assertCanCreateTrip(auth);
 

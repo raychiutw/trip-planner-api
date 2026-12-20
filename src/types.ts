@@ -182,30 +182,10 @@ export interface AuthData {
   /** token 所屬 client 的 client_apps.first_party（1／0）；沒有 client 列為 null；未經 bearerAuth 解出的 auth 為 undefined。 */
   clientFirstParty?: number | null;
   /**
-   * Trip-scoped token restriction (v2.55.56, tp-request downscope). When set, the
-   * token may ONLY read/write this one trip — hasWritePermission / requireTripReadAccess
-   * deny any other tripId. Issued by /api/oauth/downscope so the automated tp-request
-   * agent, even if prompt-injected, physically cannot touch trips other than the one
-   * its current request belongs to. Undefined for normal (unrestricted) tokens.
-   */
-  restrictTrip?: string;
-  /**
-   * 這個 Bearer token 是否來自**第一方** client（自家 tp-request AI pipeline）。
-   * 由 middleware 依 `clientId === env.TP_REQUEST_CLIENT_ID` 判定 —— 判斷放在
-   * middleware 是因為只有那裡拿得到 env。
-   *
-   * 用途：OAuth scope gate（_auth.ts `hasTripScope`）豁免第一方 client。
-   * 它的授權來自 Consent + restrict_trip 機制而**非 scopes** ——
-   * `ai-authorization.ts` 的 Consent 只存 openid/profile，見該檔 authz-drift 警語。
-   * 不豁免的話，downscope（尚未取得 restrictTrip 的那一步）會被擋，整條 AI pipeline 斷掉。
-   */
-  isFirstPartyClient?: boolean;
-  /**
    * 委派憑證（ADR-0014）：使用者把部分能力委派給第三方工具的憑證。有值時：
    *   - `scopes` 是**存取範圍**（上限），缺少或空陣列一律拒絕（fail closed）；
-   *   - 不套用 `restrictTrip` 與第一方 client 的豁免；
    *   - 能碰的行程由 `tripRange` 決定，再與當下的成員角色取交集。
-   * 第一方 session、自家受限 token、第一方 client 都不會有這個欄位。
+   * 第一方 session 不會有這個欄位。
    */
   delegated?: DelegatedCredential;
 }

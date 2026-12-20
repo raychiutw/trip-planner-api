@@ -9,7 +9,7 @@
  *
  * ⚠ 為什麼逐表顯式刪除、不靠 CASCADE：
  *   ① live schema 有 6 張表帶 `trip_id` 卻**無** trips 外鍵
- *      （audit_log / error_reports / permissions / requests / trip_requests / trip_permissions）
+ *      （audit_log / error_reports / permissions / trip_permissions）
  *      → 刪 trip 會留孤兒列
  *   ② 有 14 張表存了使用者身分卻**無** users 外鍵 → 刪 user 完全不連動
  *      最嚴重的是 `session_devices`（刪帳號後 session 還在）與 `audit_log.changed_by`（明文 email 永久留存）
@@ -57,7 +57,7 @@ const TRIP_CHILD_TABLES = [
  * `audit_log` 不在此列：它走匿名化不走刪除（owner 決策）。
  */
 const TRIP_ORPHAN_TABLES = [
-  'error_reports', 'permissions', 'requests', 'trip_requests', 'trip_permissions',
+  'error_reports', 'permissions', 'trip_permissions',
 ] as const;
 
 /**
@@ -118,9 +118,6 @@ export async function eraseUserAccount(db: D1Database, userId: string): Promise<
     // 不用 LIKE：D1 的 pattern 上限 50 bytes，email 超過約 48 字元就整批 500、帳號刪不掉（trip-planner#1630）。
     // 以結尾字串精確比對；lower() 與 LIKE 同為只折疊 ASCII，email 內的 % _ 是字面字元。
     add('rate_limit_buckets', 'DELETE FROM rate_limit_buckets WHERE lower(substr(bucket_key, -length(?1))) = lower(?1)', `:${user.email}`);
-    for (const table of ['requests', 'trip_requests']) {
-      add(table, `DELETE FROM ${table} WHERE submitted_by = ?`, user.email);
-    }
     add('trip_invitations', 'DELETE FROM trip_invitations WHERE invited_by = ?', userId);
   }
   add('users', 'DELETE FROM users WHERE id = ?', userId);

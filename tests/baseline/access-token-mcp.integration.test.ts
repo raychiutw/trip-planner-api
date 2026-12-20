@@ -137,11 +137,6 @@ describe('token 只給發給它的服務用', () => {
     expect((await api.request('POST', '/api/account/access-tokens', { bearer: token, json: { name: 'x' } })).status).toBe(401);
     expect((await api.request('DELETE', `/api/account/access-tokens/${id}`, { bearer: token })).status).toBe(401);
   });
-
-  it('非第一方的 token（行程受限 token）不能管理存取權杖 → 403', async () => {
-    const restricted = await sessionFor(db, OWNER, userIdFor(OWNER), { restrictTrip: TRIP_MINE });
-    expect((await api.get('/api/account/access-tokens', { bearer: restricted.bearer })).status).toBe(403);
-  });
 });
 
 describe('Origin', () => {

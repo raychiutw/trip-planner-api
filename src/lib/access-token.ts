@@ -244,7 +244,6 @@ export async function resolveAccessToken(db: D1Database, token: string, now = Da
     isServiceToken: false,
     scopes: parseScopes(row.scopes),
     clientId: accessTokenClientId(row.id),
-    isFirstPartyClient: false,
     clientFirstParty: null,
     delegated: { kind: 'access_token', credentialId: row.id, tripRange: parseTripRange(row.trip_range), name: row.name },
   };

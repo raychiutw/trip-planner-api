@@ -7,8 +7,7 @@
  * 無條件 SELECT `u.email AS owner` + `u.display_name AS owner_display_name`。
  *
  * owner_display_name 一樣是個資：可能是真名，
- * 對齊 _share.ts:154「匿名連結 never expose the owner's name」。restrictTrip 降權
- * token 只該碰單一 trip，也不該撈全站 owner 清單。
+ * 對齊 _share.ts:154「匿名連結 never expose the owner's name」。
  *
  * 走 HTTP 邊界（tests/api/http.ts）真的打 API，不是 source-grep —— 重點是「回應裡到底有沒有那些欄／那些值」。
  */
@@ -43,7 +42,7 @@ describe('GET /api/trips — 擁有者個資不外洩給匿名／受限 token', 
     await disposeMiniflare();
   });
 
-  const call = async (auth: { as: string; restrictTrip?: string } | null) => {
+  const call = async (auth: { as: string } | null) => {
     const resp = await api.get('/api/trips', auth ?? {});
     expect(resp.status).toBe(200);
     return (await resp.json()) as Array<Record<string, unknown>>;
@@ -96,15 +95,4 @@ describe('GET /api/trips — 擁有者個資不外洩給匿名／受限 token', 
     }
   });
 
-  it('restrict_trip 降權 token → 拿不到 owner／ownerDisplayName（只該碰被授權的單一 trip）', async () => {
-    // isServiceToken=false + userId 有值，但 restrictTrip 綁死一個 trip。這種 token
-    // 若能撈全站 published owner email，就繞過了它自己的 scope。
-    const rows = await call({ as: 'owner-anon-agent@test.com', restrictTrip: 'some-other-trip' });
-    const blob = JSON.stringify(rows);
-    expect(blob).not.toMatch(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-z]{2,}/);
-    expect(blob).not.toContain(OWNER_REAL_NAME);
-    for (const r of rows) {
-      expect(Object.keys(r)).not.toContain('owner');
-    }
-  });
 });

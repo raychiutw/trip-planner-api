@@ -56,11 +56,6 @@ describe('requireTripMemberRead', () => {
     await expect(requireTripMemberRead(db, user(OWNER), 'member-read-missing')).rejects.toMatchObject({ code: 'DATA_NOT_FOUND' });
   });
 
-  it('自家受限 token 只能讀它綁定的行程', async () => {
-    await expect(requireTripMemberRead(db, user(OWNER, { scopes: [], restrictTrip: PRIV }), PRIV)).resolves.toMatchObject({ role: 'owner' });
-    await expect(requireTripMemberRead(db, user(OWNER, { scopes: [], restrictTrip: PRIV }), PUB)).rejects.toMatchObject({ code: 'PERM_DENIED' });
-  });
-
   it('委派憑證：要 trips:read 與行程範圍，能不能寫再看 trips:write 與成員角色', async () => {
     await expect(requireTripMemberRead(db, delegated(OWNER, ['trips:read']), PRIV)).resolves.toEqual({ role: 'owner', canWrite: false });
     await expect(requireTripMemberRead(db, delegated(OWNER, ['trips:write']), PRIV)).resolves.toEqual({ role: 'owner', canWrite: true });

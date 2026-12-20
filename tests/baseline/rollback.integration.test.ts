@@ -257,6 +257,12 @@ describe('POST /api/trips/:id/audit/:aid/rollback', () => {
     }
   });
 
+  it('指向已退場的 trip_requests 表的歷史 audit → 400 乾淨拒絕（不在回滾允許清單）', async () => {
+    const auditId = await insertAudit({ table: 'trip_requests', recordId: 1, action: 'update', diff: { message: { old: 'a', new: 'b' } } });
+    const resp = await rollback(auditId);
+    expect(resp.status).toBe(400);
+  });
+
   it('非 owner（無 trip 寫權限）→ 403', async () => {
     expect((await rollback(1, STRANGER)).status).toBe(403);
   });

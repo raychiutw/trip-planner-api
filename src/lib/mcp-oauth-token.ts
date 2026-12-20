@@ -80,7 +80,6 @@ export async function resolveMcpOAuthToken(db: D1Database, token: string, resour
     scopes,
     clientId: p.client_id,
     grantId: p.grantId,
-    isFirstPartyClient: false,
     clientFirstParty: null,
     delegated: { kind: 'mcp_oauth', credentialId: p.grantId, tripRange: parseTripRange(p.trip_range), name: row.app_name ?? row.cimd_name ?? hostOf(p.client_id) },
   };

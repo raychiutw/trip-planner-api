@@ -8,7 +8,8 @@ const MIGRATIONS_DIR = path.join(__dirname, '../../migrations');
 const REGISTRY_FILE = path.join(SRC_DIR, 'lib/expense-tables.ts');
 
 const FIRST_SPLIT_ERA_MIGRATION = 113;
-const NON_EXPENSE_TABLES_SINCE_SPLIT: readonly string[] = [];
+// 0119（#1866）重建 trip_health_reports 拿掉 request_id；重建用的暫存表與改名後的表都會被掃到，皆非分帳表。
+const NON_EXPENSE_TABLES_SINCE_SPLIT: readonly string[] = ['trip_health_reports_new', 'trip_health_reports'];
 const GATE_EXEMPT: Record<string, string> = {
   'routes/handlers/account/index.ts': '帳號刪除（lib/erasure.ts）：刪除自己擁有的行程的分帳列，並取消在別人行程裡的分帳成員對應；不是讀寫某趟行程的帳本',
 };

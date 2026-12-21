@@ -47,7 +47,6 @@ afterAll(async () => {
   for (const userId of users) {
     await db.prepare('DELETE FROM poi_favorites WHERE user_id = ?').bind(userId).run();
   }
-  await db.prepare('DELETE FROM audit_log WHERE request_id IN (999999, 888888)').run();
   await db.prepare("DELETE FROM pois WHERE name = 'sec2-test-poi'").run();
   await disposeMiniflare();
 });

@@ -43,7 +43,6 @@ interface AuditRow {
   record_id: number | null;
   action: 'insert' | 'update' | 'delete';
   changed_by: string | null;
-  request_id: number | null;
   diff_json: string | null;
   snapshot: string | null;
   created_at: string;

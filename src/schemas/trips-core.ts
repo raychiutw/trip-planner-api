@@ -188,8 +188,7 @@ export const Trips_ArchiveResult = z.object({
 /* ───────────── 稽核與還原 ───────────── */
 
 export const Trips_AuditQuery = z.object({
-  limit: z.coerce.number().optional().openapi({ description: '預設 20，範圍 1–100（超出會被夾住）。' }),
-  request_id: z.string().optional().openapi({ description: '只看某個 request 產生的紀錄；必須是正整數，否則 400。' }),
+  limit: z.coerce.number().optional().openapi({ description: '預設 20，範圍 1–100（超出會被夾住）。帶 `request_id` 參數會回 400（已於 #1866 移除）。' }),
 });
 
 /** audit_log 的一列（`SELECT *` 轉 camelCase）。`diffJson`／`snapshot` 是 JSON 字串，內容依 `tableName` 而異。 */
@@ -201,7 +200,6 @@ export const Trips_AuditEntry = z.object({
   action: z.enum(['insert', 'update', 'delete']),
   changedBy: z.string().nullable(),
   changedByUserId: z.string().nullable(),
-  requestId: z.number().int().nullable(),
   diffJson: z.string().nullable(),
   snapshot: z.string().nullable(),
   createdAt: z.string(),
@@ -226,7 +224,6 @@ export const Trips_HealthReport = z.object({
   userId: z.string().nullable(),
   /** `pending`／`completed`／`failed`（由 Bot 透過公開 MCP 的 saveHealthReport，即 `PUT /api/trips/:id/health-check` 寫入）。 */
   status: z.string(),
-  requestId: z.number().int().nullable(),
   findings: z.array(z.record(z.string(), z.unknown())),
   /** POST 回應不帶此欄位（只有 GET 有）。 */
   errorMessage: z.string().nullable().optional(),

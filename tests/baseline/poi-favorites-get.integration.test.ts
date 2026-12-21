@@ -26,7 +26,6 @@ const URL_BASE = 'https://test.com/api/poi-favorites';
 let db: D1Database;
 let env: Env;
 let api: Api;
-const requestIds: number[] = [];
 
 beforeAll(async () => {
   db = await createTestDb();
@@ -36,7 +35,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  await cleanupFavorites(db, PREFIX, requestIds);
+  await cleanupFavorites(db, PREFIX);
   await disposeMiniflare();
 });
 

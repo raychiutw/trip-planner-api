@@ -6,14 +6,14 @@
 import { AppError } from '../../../errors';
 import { logAudit, auditActor } from '../../../lib/audit';
 import { parseIntParam } from '../../../lib/utils';
-import { assertDelegatedScopeAllowed } from '../../../lib/permissions';
+import { assertFavoritesScope } from '../../../lib/permissions';
 import { assertFavoriteOwnership, preGateFavoriteThrottle, requireFavoriteActor } from '../../../lib/favorite-actor';
 import type { Env, AuthData } from '../../../env';
 
 export const onRequestDelete: PagesFunction<Env, 'id'> = async (context) => {
   const auth = (context.data as { auth?: AuthData }).auth ?? null;
   // 委派憑證（ADR-0014）要 favorites:write。
-  if (auth) assertDelegatedScopeAllowed(auth, 'favorites:write');
+  if (auth) assertFavoritesScope(auth, 'favorites:write');
   const id = parseIntParam(context.params.id as string);
   if (!id) throw new AppError('DATA_VALIDATION', 'id 須為正整數');
 

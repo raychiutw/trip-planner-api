@@ -63,10 +63,12 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
   // V2 cutover phase 2: 純 user_id-keyed query (email column dropped, '*' wildcard 也走了)
   // Phase 3（移除全域 admin）：無 admin 看全部分支，純 owner/member 自己的 trip。
   if (!auth.userId) return json([]);
+  // 沒有 trips:read 的 bearer token 一律回空清單（#1868）：開發者自行註冊的應用只拿得到身分 scope，
+  // 不能列出使用者的行程。session（scopes 為 undefined）與第一方 web／App token（帶 trips:read）不受影響。
+  if (!hasTripScope(auth, TRIP_READ_SCOPE)) return json([]);
   // 委派憑證（ADR-0014）：要有 trips:read，且只列行程範圍內的行程；「全部行程」不另過濾，
   // 每次請求依當下的 trip_permissions 即時判定。
   if (auth.delegated) {
-    if (!hasTripScope(auth, TRIP_READ_SCOPE)) return json([]);
     const range = auth.delegated.tripRange;
     if (range.kind === 'selected') {
       const { results } = await env.DB

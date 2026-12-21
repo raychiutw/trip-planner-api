@@ -46,6 +46,27 @@ export function assertDelegatedScopeAllowed(auth: AuthData, delegatedScope: Acce
 }
 
 /**
+ * 收藏（使用者層級資料）的守衛（#1868）。
+ *
+ * - 委派憑證：照 `assertDelegatedScopeAllowed` 要 `favorites:read`／`favorites:write`，不另要求 `trips:read`。
+ * - 沒有使用者的 service token：不在這裡擋，交給各端點既有邏輯。
+ * - 其他 bearer token：要有 `trips:read`（與讀行程同一門檻，見 `hasTripScope`）。第一方 web／App 的 token
+ *   都帶 `trips:read`；開發者自行註冊的應用只能拿到 openid／profile／email／offline_access，
+ *   它的 token 只能做身分識別，碰不到收藏。session（scopes 為 undefined）放行。
+ */
+export function assertFavoritesScope(auth: AuthData, delegatedScope: 'favorites:read' | 'favorites:write'): void {
+  if (auth.delegated !== undefined) {
+    assertDelegatedScopeAllowed(auth, delegatedScope);
+    return;
+  }
+  // 沒有使用者的 service token 交給各端點既有邏輯（寫入 401 AUTH_REQUIRED、讀取回空清單）。
+  if (!auth.userId) return;
+  if (!hasTripScope(auth, TRIP_READ_SCOPE)) {
+    throw new AppError('PERM_DENIED', `存取範圍不足：需要 ${TRIP_READ_SCOPE}`);
+  }
+}
+
+/**
  * 建立新行程（新建、匯入、從分享連結複製）的守衛（#118）。
  *
  * - 委派憑證：要 `trips:write`，且行程範圍必須是「全部行程」——新行程不在「指定行程」範圍內，

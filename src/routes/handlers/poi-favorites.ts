@@ -11,7 +11,7 @@ import { AppError } from '../../errors';
 import { buildRateLimitResponse } from '../../errors';
 import { json, parseJsonBody } from '../../lib/utils';
 import { bumpRateLimit, RATE_LIMITS } from '../../lib/rate-limit';
-import { assertDelegatedScopeAllowed, isTripInDelegatedRange } from '../../lib/permissions';
+import { assertFavoritesScope, isTripInDelegatedRange } from '../../lib/permissions';
 import {
   pickFavoriteBucketForActor,
   preGateFavoriteThrottle,
@@ -26,8 +26,8 @@ interface PoiFavoritePostBody {
 
 export const onRequestGet: PagesFunction<Env> = async (context) => {
   const auth = (context.data as { auth?: AuthData }).auth ?? null;
-  // 委派憑證（ADR-0014）要 favorites:read。
-  if (auth) assertDelegatedScopeAllowed(auth, 'favorites:read');
+  // 委派憑證要 favorites:read；其他有使用者的 bearer token 要 trips:read（#1868，見 assertFavoritesScope）。
+  if (auth) assertFavoritesScope(auth, 'favorites:read');
 
   // anonymous / service-token without userId → []
   let effectiveUserId: string;
@@ -100,9 +100,9 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
 };
 
 export const onRequestPost: PagesFunction<Env> = async (context) => {
-  // 委派憑證（ADR-0014）要 favorites:write。
+  // 委派憑證要 favorites:write；其他有使用者的 bearer token 要 trips:read（#1868，見 assertFavoritesScope）。
   const auth = (context.data as { auth?: AuthData }).auth ?? null;
-  if (auth) assertDelegatedScopeAllowed(auth, 'favorites:write');
+  if (auth) assertFavoritesScope(auth, 'favorites:write');
 
   // v2.33.105 SEC-2: pre-gate per-IP throttle 在 actor resolve 之前。寬鬆
   // 200/5min/IP，正常 user 不會打中；攻擊者 hammer 才會觸 lock。

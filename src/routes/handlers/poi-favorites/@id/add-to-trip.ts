@@ -15,7 +15,7 @@
  *
  * v2.29.0: travel_* DROPPED, trip_segments 由 /recompute-travel 在背景 fill。
  */
-import { assertDelegatedScopeAllowed, hasWritePermission } from '../../../../lib/permissions';
+import { assertFavoritesScope, hasWritePermission } from '../../../../lib/permissions';
 import { auditActor } from '../../../../lib/audit';
 import { createEntry } from '../../../../lib/entry-write';
 import { AppError, buildRateLimitResponse } from '../../../../errors';
@@ -50,8 +50,8 @@ function hhmmToMin(t: string): number {
 
 export const onRequestPost: PagesFunction<Env, 'id'> = async (context) => {
   const auth = (context.data as { auth?: AuthData }).auth ?? null;
-  // 委派憑證（ADR-0014）：讀收藏要 favorites:read；寫行程的 trips:write＋行程範圍＋角色由下方 hasWritePermission 檢查。
-  if (auth) assertDelegatedScopeAllowed(auth, 'favorites:read');
+  // 委派憑證：讀收藏要 favorites:read（其他有使用者的 bearer token 要 trips:read，#1868）；寫行程的 trips:write＋行程範圍＋角色由下方 hasWritePermission 檢查。
+  if (auth) assertFavoritesScope(auth, 'favorites:read');
   const favoriteId = parseIntParam(context.params.id as string);
   if (!favoriteId) throw new AppError('DATA_VALIDATION', 'favoriteId 須為正整數');
 

@@ -41,18 +41,16 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
       if (Array.isArray(parsed)) findings = parsed;
     } catch (err) {
       // findings 壞掉視為 0 項，但 alert 一次 admin 知道 DB 有壞 row
-      const reportRequestId = (row as Record<string, unknown>).request_id;
       const msg = err instanceof Error ? err.message : String(err);
       console.error('[health-check GET] findings_json JSON.parse failed', {
         tripId,
-        reportRequestId,
         error: msg,
         rawPreview: rawFindings.slice(0, 120),
       });
       void alertAdminTelegram(
         context.env,
         `🚨 AI 健檢 findings_json 壞 row\n` +
-          `trip=${tripId} request=${reportRequestId}\n` +
+          `trip=${tripId}\n` +
           `parse 失敗 (${msg}) → 回空 array；\n` +
           `rawFindings 前 120 字：${rawFindings.slice(0, 120)}`,
       );
@@ -64,7 +62,6 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
       tripId: row.trip_id,
       userId: row.user_id,
       status: row.status,
-      requestId: row.request_id,
       findings,
       errorMessage: row.error_message,
       createdAt: row.created_at,
@@ -91,12 +88,11 @@ export const onRequestPut: PagesFunction<Env> = async (context) => {
   const row = await env.DB
     .prepare(
       `INSERT INTO trip_health_reports
-         (trip_id, user_id, status, request_id, findings_json, error_message, created_at, completed_at, source_bot_name, source_credential_id)
-       VALUES (?, ?, 'completed', NULL, ?, NULL, datetime('now'), datetime('now'), ?, ?)
+         (trip_id, user_id, status, findings_json, error_message, created_at, completed_at, source_bot_name, source_credential_id)
+       VALUES (?, ?, 'completed', ?, NULL, datetime('now'), datetime('now'), ?, ?)
        ON CONFLICT(trip_id) DO UPDATE SET
          user_id = excluded.user_id,
          status = 'completed',
-         request_id = NULL,
          findings_json = excluded.findings_json,
          error_message = NULL,
          created_at = excluded.created_at,
@@ -113,7 +109,6 @@ export const onRequestPut: PagesFunction<Env> = async (context) => {
       tripId,
       userId: auth.userId,
       status: 'completed',
-      requestId: null,
       findings: parsed.findings,
       errorMessage: null,
       createdAt: row?.created_at ?? null,

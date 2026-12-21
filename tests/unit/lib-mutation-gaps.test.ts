@@ -81,7 +81,7 @@ describe('audit / pii / email 缺口', () => {
       tripId: 't', tableName: 'trips', recordId: 1, action: 'update', changedBy: 'u',
       diffJson: JSON.stringify({ name: 'bad�text' }),
     });
-    const written = bind.mock.calls[0][6] as string;
+    const written = bind.mock.calls[0][5] as string;
     expect(JSON.parse(written)._encoding_warning).toBe(true);
   });
 
@@ -92,7 +92,7 @@ describe('audit / pii / email 缺口', () => {
       tripId: 't', tableName: 'trips', recordId: 1, action: 'update', changedBy: 'u',
       diffJson: JSON.stringify({ name: '正常' }),
     });
-    expect(JSON.parse(bind.mock.calls[0][6])._encoding_warning).toBeUndefined();
+    expect(JSON.parse(bind.mock.calls[0][5])._encoding_warning).toBeUndefined();
   });
 
   it('maskEmail：網域沒有點 → 回佔位', () => {

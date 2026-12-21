@@ -111,32 +111,6 @@ describe('DELETE /api/account', () => {
     expect(trip!.n, '擁有的行程應一併刪除').toBe(0);
   });
 
-  it('DROP 前：舊 trip_requests 內該使用者的資料（submitted_by 明文 email、擁有行程的列）也要清掉；別人的不動', async () => {
-    const u = await seedUser('correct-horse-battery');
-    const other = await seedUser();
-    await db.prepare(`INSERT INTO trips (id, name, owner_user_id, published) VALUES (?, ?, ?, 0)`)
-      .bind('del-trip-legacy', '舊請求', u.id).run();
-    const seedLegacy = async (tripId: string, submittedBy: string) => {
-      await db.prepare(`INSERT INTO trip_requests (trip_id, message, submitted_by, reply, status) VALUES (?, 'msg', ?, 'rep', 'completed')`)
-        .bind(tripId, submittedBy).run();
-    };
-    await seedLegacy('del-legacy-unowned', u.email);   // 依 submitted_by
-    await seedLegacy('del-trip-legacy', other.email);        // 依擁有行程的 trip_id（無 trips 外鍵）
-    await seedLegacy('del-legacy-other', other.email);  // 別人的，不動
-    try {
-      expect((await del(u, { password: 'correct-horse-battery' })).status).toBe(200);
-      // `requests` 在 migration 0014 已改名為 trip_requests，migration 建出的 schema 沒有這張表（見 erasure 的存在性檢查）
-      for (const table of ['trip_requests']) {
-        const mine = await db.prepare(`SELECT count(*) AS n FROM ${table} WHERE submitted_by = ? OR trip_id = 'del-trip-legacy'`).bind(u.email).first<{ n: number }>();
-        expect(mine!.n, `${table} 不得殘留該使用者的資料`).toBe(0);
-        const theirs = await db.prepare(`SELECT count(*) AS n FROM ${table} WHERE trip_id = 'del-legacy-other'`).first<{ n: number }>();
-        expect(theirs!.n, `${table} 別人的資料不動`).toBe(1);
-      }
-    } finally {
-      await db.prepare(`DELETE FROM trip_requests WHERE trip_id LIKE 'del-%'`).run();
-    }
-  });
-
   it('成功時清除該使用者所有 token／授權，且既有 access token 立即失效；別人的不動', async () => {
     const u = await seedUser('correct-horse-battery');
     const other = await seedUser();

@@ -27,7 +27,6 @@ const TEST_IP = '198.51.100.22';
 let db: D1Database;
 let env: Env;
 let api: Api;
-const requestIds: number[] = [];
 
 beforeAll(async () => {
   db = await createTestDb();
@@ -38,7 +37,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await db.prepare('DELETE FROM rate_limit_buckets WHERE bucket_key LIKE ?').bind(`%${TEST_IP}`).run();
-  await cleanupFavorites(db, PREFIX, requestIds);
+  await cleanupFavorites(db, PREFIX);
   await disposeMiniflare();
 });
 

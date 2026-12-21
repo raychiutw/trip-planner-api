@@ -67,8 +67,7 @@ function safeParseJson(raw: string): unknown {
  * Cascade：trip_days（連帶 trip_entries）/ trip_segments / trip_destinations /
  * trip_flights / trip_lodgings / trip_reservations / trip_pretrip_notes /
  * trip_emergency_contacts / trip_invitations / trip_shares / trip_health_reports /
- * trip_note_ai_jobs / trip_note_ai_exclusions / trip_expense_settings /
- * trip_expense_members / trip_expenses / trip_expense_repayments 有 FK ON DELETE CASCADE，自動清。
+ * trip_expense_settings / trip_expense_members / trip_expenses / trip_expense_repayments 有 FK ON DELETE CASCADE，自動清。
  * trip_permissions 沒有指向 trips 的 FK，在同一批次顯式刪除。
  */
 export const onRequestDelete: PagesFunction<Env> = async (context) => {

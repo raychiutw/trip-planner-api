@@ -1,5 +1,7 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import { createD1 } from './support/d1';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 let d1: ReturnType<typeof createD1>;
 afterEach(() => d1?.close());
@@ -112,7 +114,8 @@ describe('0118 依地點的地址與經緯度回填國家', () => {
     d1.raw.prepare("INSERT INTO trip_expense_settings (trip_id, travel_currencies, version) VALUES ('t1', '[\"JPY\"]', 0)").run();
     d1.applyMigrationsAfter(117);
     const first = { pois: countryOf(), trips: countriesOf() };
-    d1.applyMigrationsAfter(117);
+    // 只重跑 0118 本身（0119 起的 migration 含 DROP，本來就不可重跑）
+    d1.raw.exec(readFileSync(join(__dirname, '../migrations/0118_backfill_poi_and_trip_countries.sql'), 'utf8'));
     expect({ pois: countryOf(), trips: countriesOf() }).toEqual(first);
     expect(first.trips).toEqual({ t1: 'TW,JP' });
     expect(d1.raw.prepare('SELECT travel_currencies, version FROM trip_expense_settings').all()).toEqual([{ travel_currencies: '["JPY"]', version: 0 }]);

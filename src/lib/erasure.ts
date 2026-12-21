@@ -8,8 +8,8 @@
  *   - `audit_log` → **匿名化保留列**（洗掉個資，保留行為紀錄供稽核）
  *
  * ⚠ 為什麼逐表顯式刪除、不靠 CASCADE：
- *   ① live schema 有 6 張表帶 `trip_id` 卻**無** trips 外鍵
- *      （audit_log / error_reports / permissions / requests / trip_requests / trip_permissions）
+ *   ① live schema 有 4 張表帶 `trip_id` 卻**無** trips 外鍵
+ *      （audit_log / error_reports / permissions / trip_permissions）
  *      → 刪 trip 會留孤兒列
  *   ② 有 14 張表存了使用者身分卻**無** users 外鍵 → 刪 user 完全不連動
  *      最嚴重的是 `session_devices`（刪帳號後 session 還在）與 `audit_log.changed_by`（明文 email 永久留存）
@@ -48,7 +48,7 @@ export interface ErasureSummary {
 const TRIP_CHILD_TABLES = [
   'trip_days', 'trip_destinations', 'trip_emergency_contacts', 'trip_expenses', 'trip_expense_repayments', 'trip_expense_members', 'trip_expense_settings',
   'trip_flights', 'trip_health_reports', 'trip_invitations', 'trip_lodgings',
-  'trip_note_ai_exclusions', 'trip_note_ai_jobs', 'trip_pois', 'trip_pretrip_notes', 'trip_reservations',
+  'trip_pois', 'trip_pretrip_notes', 'trip_reservations',
   'trip_segments', 'trip_shares',
 ] as const;
 
@@ -56,9 +56,8 @@ const TRIP_CHILD_TABLES = [
  * 有 `trip_id` 但**無** trips 外鍵的表 —— 刪行程時不會連動，必須顯式清。
  * `audit_log` 不在此列：它走匿名化不走刪除（owner 決策）。
  */
-// requests／trip_requests 僅為 DROP 前的隱私清除保留（trip-planner#1866 移除）。
 const TRIP_ORPHAN_TABLES = [
-  'error_reports', 'permissions', 'requests', 'trip_requests', 'trip_permissions',
+  'error_reports', 'permissions', 'trip_permissions',
 ] as const;
 
 /**
@@ -119,11 +118,6 @@ export async function eraseUserAccount(db: D1Database, userId: string): Promise<
     // 不用 LIKE：D1 的 pattern 上限 50 bytes，email 超過約 48 字元就整批 500、帳號刪不掉（trip-planner#1630）。
     // 以結尾字串精確比對；lower() 與 LIKE 同為只折疊 ASCII，email 內的 % _ 是字面字元。
     add('rate_limit_buckets', 'DELETE FROM rate_limit_buckets WHERE lower(substr(bucket_key, -length(?1))) = lower(?1)', `:${user.email}`);
-    // 舊 AI 聊天表：DROP（trip-planner#1866）前正式環境仍有 submitted_by（明文 email）、message、reply，
-    // 刪帳號必須清掉；DROP 時連同此段與 TRIP_ORPHAN_TABLES 內的兩個名稱一起移除。
-    for (const table of ['requests', 'trip_requests']) {
-      add(table, `DELETE FROM ${table} WHERE submitted_by = ?`, user.email);
-    }
     add('trip_invitations', 'DELETE FROM trip_invitations WHERE invited_by = ?', userId);
   }
   add('users', 'DELETE FROM users WHERE id = ?', userId);

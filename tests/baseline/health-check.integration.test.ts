@@ -28,8 +28,8 @@ beforeAll(async () => {
   await seedUser(db, VISITOR);
   const { ownerUserId } = await seed('s16-hc-trip-health');
   await db.prepare(
-    `INSERT INTO trip_health_reports (trip_id, user_id, status, request_id, findings_json, created_at, completed_at)
-     VALUES ('s16-hc-trip-health', ?, 'completed', NULL, '[]', datetime('now'), datetime('now'))`,
+    `INSERT INTO trip_health_reports (trip_id, user_id, status, findings_json, created_at, completed_at)
+     VALUES ('s16-hc-trip-health', ?, 'completed', '[]', datetime('now'), datetime('now'))`,
   ).bind(ownerUserId).run();
 });
 

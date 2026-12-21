@@ -44,11 +44,11 @@ migration 歸本 repo 管理，`migrations/` 的 0001～0096 是從舊入口（t
 - **只加不刪**：`node scripts/migration-gate.ts` 擋下編號大於基準線的新 migration 出現任何 `DROP`、`RENAME`
   （含 `ALTER TABLE … RENAME／DROP COLUMN`、`PRAGMA writable_schema`）；改動或刪除基準線內的舊檔、跳號、重複編號、
   檔名格式不對也都失敗。舊入口存在期間隨時要能切回，所以新 schema 必須與舊程式碼相容。
-  - **例外**：ADR-0018 對 `trip_requests`、`requests`、`companion_request_actions` 三張表例外，DROP 在 trip-planner#1866 處理；屆時 migration gate 如何放行由該票決定（本票不改 gate）。
+  - **例外（已於 trip-planner#1866 完成）**：ADR-0018 對 `trip_requests`、`requests`、`companion_request_actions`（及 `trip_note_ai_jobs`、`trip_note_ai_exclusions`、兩個 `request_id` 欄位）的 DROP 已由 0119 完成；gate 邏輯沒改，是以 `--write-baseline` 人工審查後把基準線推進到 0119 放行。
 - **fail closed**：目錄或基準線檔讀不到、沒有任何 migration，結束碼是 2（沒檢查），不是通過。
 - **部署順序**：`deploy.yml` 依序跑 閘門 → 測試 → `wrangler d1 migrations apply DB --remote` → `wrangler deploy`，
   migration 一定先於程式碼。預設停用，設好 secrets 並把 repo variable `DEPLOY_ENABLED` 設為 `true` 才會跑；
   目前 `wrangler.toml` 只綁 staging D1，切換前不碰 production。
-- 新增 migration：下一個編號（目前是 0097）、`NNNN_name.sql`、純加法。舊入口那邊尚未合併的 0097（#1458，只是資料更新）
+- 新增 migration：下一個編號（目前是 0120）、`NNNN_name.sql`、純加法。舊入口那邊尚未合併的 0097（#1458，只是資料更新）
   合併後，需要把它同步成本 repo 的 0097。
 - 重新產生基準線（人工審查後才提交）：`node scripts/migration-gate.ts --write-baseline`。

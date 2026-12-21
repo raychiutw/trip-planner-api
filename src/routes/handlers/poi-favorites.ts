@@ -26,7 +26,7 @@ interface PoiFavoritePostBody {
 
 export const onRequestGet: PagesFunction<Env> = async (context) => {
   const auth = (context.data as { auth?: AuthData }).auth ?? null;
-  // 委派憑證（ADR-0014）要 favorites:read。
+  // 委派憑證要 favorites:read；其他有使用者的 bearer token 要 trips:read（#1868，見 assertFavoritesScope）。
   if (auth) assertFavoritesScope(auth, 'favorites:read');
 
   // anonymous / service-token without userId → []
@@ -100,7 +100,7 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
 };
 
 export const onRequestPost: PagesFunction<Env> = async (context) => {
-  // 委派憑證（ADR-0014）要 favorites:write。
+  // 委派憑證要 favorites:write；其他有使用者的 bearer token 要 trips:read（#1868，見 assertFavoritesScope）。
   const auth = (context.data as { auth?: AuthData }).auth ?? null;
   if (auth) assertFavoritesScope(auth, 'favorites:write');
 

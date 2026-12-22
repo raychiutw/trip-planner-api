@@ -4,7 +4,7 @@ import { AppError } from '../../errors';
 import { assertTripCap, generateUniqueTripId } from '../../lib/trip-write';
 import { consumeIpAndUserBuckets, RATE_LIMITS } from '../../lib/rate-limit';
 import { json, getAuth, parseJsonBody } from '../../lib/utils';
-import { parseTripCountries } from '../../lib/trip-countries';
+import { destinationCountry, parseTripCountries } from '../../lib/trip-countries';
 import type { Env } from '../../env';
 
 // TRIPID_RE 已移除（2026-07-21）：ID 不再由呼叫端提供，格式由 src/lib/tripId 的
@@ -27,6 +27,7 @@ interface DestinationInput {
   lng?: number;
   day_quota?: number;
   sub_areas?: string[];
+  country?: unknown;
 }
 
 function str(val: unknown, fallback = ''): string {
@@ -92,6 +93,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   }
 
   const countries = parseTripCountries(body.countries);
+  const destinationCountries = parseTripCountries(body.destination_countries, 'destination_countries');
 
   // Validate optional destinations array (commit 7)
   // /review-fix: cap length 防 hostile payload 撐爆 D1 batch 100-stmt 上限。
@@ -130,12 +132,13 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   // V2 cutover phase 2: trips.owner email column dropped, NOT NULL owner_user_id only。
   stmts.push(
     db.prepare(
-      'INSERT INTO trips (id, name, owner_user_id, title, description, countries, published, data_source, lang) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      'INSERT INTO trips (id, name, owner_user_id, title, description, countries, destination_countries, published, data_source, lang) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
     ).bind(
       id, name, auth.userId,
       str(body.title),
       str(body.description),
       countries,
+      destinationCountries,
       body.published != null ? Number(body.published) : 0,
       str(body.data_source, 'manual'),
       str(body.lang, 'zh-TW'),
@@ -166,8 +169,8 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   destinations.forEach((d, idx) => {
     stmts.push(
       db.prepare(
-        `INSERT INTO trip_destinations (trip_id, dest_order, name, lat, lng, day_quota, sub_areas)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO trip_destinations (trip_id, dest_order, name, lat, lng, day_quota, sub_areas, country)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       ).bind(
         id,
         idx + 1,
@@ -176,6 +179,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
         nullableNum(d.lng),
         nullableNum(d.day_quota),
         Array.isArray(d.sub_areas) ? JSON.stringify(d.sub_areas) : null,
+        destinationCountry(d.country),
       ),
     );
   });

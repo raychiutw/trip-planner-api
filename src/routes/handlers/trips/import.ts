@@ -68,7 +68,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   });
   const plan: NewTripPlan = {
     tripId, ownerId: auth.userId, name: data.name, title: data.title, description: data.description,
-    countries: keepKnownTripCountries(data.countries), published: 0, dataSource: 'imported', lang: data.lang,
+    countries: keepKnownTripCountries(data.countries), destinationCountries: keepKnownTripCountries(data.destinationCountries), published: 0, dataSource: 'imported', lang: data.lang,
     destinations: data.destinations.map((d) => ({ ...d, subAreas: d.subAreas ? JSON.stringify(d.subAreas) : null })),
     notes: noteStatements(db, tripId, data.notes),
     days: data.days.map((d, i) => ({

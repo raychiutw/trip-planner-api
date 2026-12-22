@@ -15,10 +15,11 @@ export interface NewTripPlan {
   title: string | null;
   description: string | null;
   countries: string | null;
+  destinationCountries: string | null;
   published: number;
   dataSource: string;
   lang: string;
-  destinations: Array<{ name: string; lat: number | null; lng: number | null; dayQuota: number | null; subAreas: string | null }>;
+  destinations: Array<{ name: string; lat: number | null; lng: number | null; dayQuota: number | null; subAreas: string | null; country: string | null }>;
   notes: D1PreparedStatement[];
   days: Array<{ dayNum: number; date: string; dayOfWeek: string; label: string; hotel: FindOrCreatePoiData | null; entries: Entry[] }>;
   segments: Array<{ fromKey: number; toKey: number; mode: string; submode: string | null; min: number | null; distanceM: number | null; source: string | null; noTravel: number | null }>;
@@ -37,11 +38,11 @@ export async function createTripFromPlan(db: D1Database, plan: NewTripPlan): Pro
 
   try {
     await runChunked(db, [
-      db.prepare('INSERT INTO trips (id, name, owner_user_id, title, description, countries, published, data_source, lang) VALUES (?,?,?,?,?,?,?,?,?)')
-        .bind(tripId, plan.name, plan.ownerId, plan.title, plan.description, plan.countries, plan.published, plan.dataSource, plan.lang),
+      db.prepare('INSERT INTO trips (id, name, owner_user_id, title, description, countries, destination_countries, published, data_source, lang) VALUES (?,?,?,?,?,?,?,?,?,?)')
+        .bind(tripId, plan.name, plan.ownerId, plan.title, plan.description, plan.countries, plan.destinationCountries, plan.published, plan.dataSource, plan.lang),
       db.prepare('INSERT INTO trip_permissions (user_id, trip_id, role) VALUES (?,?,?)').bind(plan.ownerId, tripId, 'owner'),
-      ...plan.destinations.map((d, i) => db.prepare('INSERT INTO trip_destinations (trip_id, dest_order, name, lat, lng, day_quota, sub_areas) VALUES (?,?,?,?,?,?,?)')
-        .bind(tripId, i + 1, d.name, d.lat, d.lng, d.dayQuota, d.subAreas)),
+      ...plan.destinations.map((d, i) => db.prepare('INSERT INTO trip_destinations (trip_id, dest_order, name, lat, lng, day_quota, sub_areas, country) VALUES (?,?,?,?,?,?,?,?)')
+        .bind(tripId, i + 1, d.name, d.lat, d.lng, d.dayQuota, d.subAreas, d.country)),
       ...plan.notes,
     ]);
 

@@ -11,7 +11,8 @@ describe('0114 分帳設定', () => {
   it('trips 表不增加任何欄位', () => {
     d1 = createD1({ through: 113 });
     const before = columns(d1.raw, 'trips');
-    d1.applyMigrationsAfter(113);
+    d1.close();
+    d1 = createD1({ through: 114 });
     expect(columns(d1.raw, 'trips')).toEqual(before);
   });
 

@@ -25,6 +25,7 @@ export const Trips_DestinationInput = z.object({
   lng: z.number().nullable().optional(),
   day_quota: z.number().nullable().optional(),
   sub_areas: z.array(z.string()).nullable().optional(),
+  country: z.string().nullable().optional().openapi({ description: '目的地所在國家的 ISO 3166-1 alpha-2 代碼（不分大小寫，存成大寫；不限於 `GET /api/currencies` 的國家清單）。沒給或格式不對存成 null。' }),
 }).openapi('Trips_DestinationInput');
 
 /* ───────────── 列表 ───────────── */
@@ -90,6 +91,7 @@ export const Trips_CreateBody = z.object({
   title: z.string().optional(),
   description: z.string().optional(),
   countries: z.string().optional().openapi({ description: 'ISO 3166-1 alpha-2 國家代碼，多個以逗號分隔；必須在 `GET /api/currencies` 的國家清單內（不分大小寫，存成大寫並去重複），否則 400。沒給或空字串存成 null。' }),
+  destination_countries: z.string().nullable().optional().openapi({ description: '`countries` 之中由目的地帶入（不是使用者手動加）的國家，格式與規則同 `countries`。沒給存成 null，代表來源不明。' }),
   /** handler 以 `Number(value)` 轉換，所以布林與數字都接受；預設 0（未發布）。 */
   published: z.union([z.number(), z.boolean()]).optional(),
   data_source: z.enum(['manual', 'tp-create', 'imported']).optional(),
@@ -144,6 +146,7 @@ export const Trips_TripDestination = z.object({
   dayQuota: z.number().int().nullable(),
   /** 存成 JSON 字串；handler 解析後回傳（正常為字串陣列，解析失敗時回原字串，無則 null），型別因此不固定。 */
   subAreas: z.unknown(),
+  country: z.string().nullable().openapi({ description: '目的地所在國家的 ISO 3166-1 alpha-2 代碼；沒有資料為 null。' }),
 }).openapi('Trips_TripDestination');
 
 /** GET /api/trips/:id：`SELECT * FROM trips` 加上別名 `tripId`（等於 `id`）與 `destinations`。 */
@@ -155,6 +158,7 @@ export const Trips_Trip = z.object({
   title: z.string().nullable(),
   description: z.string().nullable(),
   countries: z.string().nullable(),
+  destinationCountries: z.string().nullable().openapi({ description: '`countries` 之中由目的地帶入的國家；null 代表來源不明。' }),
   /** 1 = 已發布（可匿名讀取）。 */
   published: z.number().int(),
   dataSource: z.string().nullable(),
@@ -175,6 +179,7 @@ export const Trips_UpdateBody = z.object({
   title: z.string().optional(),
   description: z.string().optional(),
   countries: z.string().nullable().optional().openapi({ description: '同建立行程的規則；空字串或 null 清空國家。' }),
+  destination_countries: z.string().nullable().optional().openapi({ description: '同建立行程的規則。只帶 `countries` 而沒帶這個欄位時，會清成 null（來源不明）。' }),
   published: z.union([z.number(), z.boolean()]).optional(),
   data_source: z.enum(['manual', 'tp-create', 'imported']).optional(),
   lang: z.enum(['zh-TW', 'en', 'ja']).optional(),

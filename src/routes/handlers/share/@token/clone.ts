@@ -76,9 +76,9 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
 
   // Read the source: trip meta + body (always-public) + ONLY the visible note tables.
   const [trip, destsR, daysR, entriesR, epR, hotelsR, segsR, flightsR, lodgingsR, resvR, pretripR, emergR] = await Promise.all([
-    db.prepare('SELECT name, title, description, countries, lang FROM trips WHERE id = ?').bind(src)
-      .first<{ name: string | null; title: string | null; description: string | null; countries: string | null; lang: string | null }>(),
-    db.prepare('SELECT name, lat, lng, day_quota, sub_areas FROM trip_destinations WHERE trip_id = ? ORDER BY dest_order ASC').bind(src).all(),
+    db.prepare('SELECT name, title, description, countries, destination_countries, lang FROM trips WHERE id = ?').bind(src)
+      .first<{ name: string | null; title: string | null; description: string | null; countries: string | null; destination_countries: string | null; lang: string | null }>(),
+    db.prepare('SELECT name, lat, lng, day_quota, sub_areas, country FROM trip_destinations WHERE trip_id = ? ORDER BY dest_order ASC').bind(src).all(),
     db.prepare('SELECT id, day_num, date, day_of_week, label FROM trip_days WHERE trip_id = ? ORDER BY day_num ASC').bind(src).all(),
     // migration 0078: trip_entries.note DROPPED — 不再 SELECT e.note（保留會在 DROP 後
     // "no such column"）。per-POI 備註從 epR 的 tep.note 帶過去（見下方 trip_entry_pois copy）。
@@ -142,11 +142,11 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   const plan: NewTripPlan = {
     tripId, ownerId: auth.userId,
     name: `${trip.name ?? '未命名行程'}-複製`, title: trip.title ? `${trip.title}-複製` : null,
-    description: trip.description, countries: trip.countries, published: 0,
+    description: trip.description, countries: trip.countries, destinationCountries: trip.destination_countries, published: 0,
     dataSource: 'cloned', lang: trip.lang ?? 'zh-TW',
     destinations: rows(destsR).map((d) => ({ name: d.name as string, lat: d.lat as number | null,
       lng: d.lng as number | null, dayQuota: (d.day_quota as number | null) ?? 0,
-      subAreas: (d.sub_areas as string | null) ?? null })),
+      subAreas: (d.sub_areas as string | null) ?? null, country: d.country as string | null })),
     notes: noteStmts(), days,
     segments: rows(segsR).map((s) => ({ fromKey: s.from_entry_id as number, toKey: s.to_entry_id as number,
       mode: s.mode as string, submode: (s.submode as string | null) ?? null, min: s.min as number | null,

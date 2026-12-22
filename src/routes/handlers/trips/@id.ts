@@ -3,7 +3,7 @@ import { assertDelegatedScopeAllowed, hasWritePermission, requireAuth, requireTr
 import { AppError } from '../../../errors';
 import { json, parseJsonBody, buildUpdateClause, getAuth, publicIfAnonymous } from '../../../lib/utils';
 import type { Env } from '../../../env';
-import { parseTripCountries } from '../../../lib/trip-countries';
+import { destinationCountry, parseTripCountries } from '../../../lib/trip-countries';
 
 // Migration 0045: dropped og_description/self_drive/food_prefs/auto_scroll/footer/is_default.
 // Added data_source/lang (Q1, Q2). `region` derived from trip_destinations join — not a writable column.
@@ -12,7 +12,7 @@ import { parseTripCountries } from '../../../lib/trip-countries';
 // Migration 0068 (v2.31.36): DROP default_travel_mode + 5 self_drive_* — dead columns。
 const ALLOWED_FIELDS = [
   'name', 'title', 'description',
-  'countries', 'published',
+  'countries', 'destination_countries', 'published',
   'data_source', 'lang',
 ] as const;
 
@@ -23,6 +23,7 @@ interface TripDestRow {
   lng: number | null;
   day_quota: number | null;
   sub_areas: string | null;
+  country: string | null;
 }
 
 export const onRequestGet: PagesFunction<Env> = async (context) => {
@@ -41,7 +42,7 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
   // sub_areas stored as JSON array string — parse for client convenience.
   const dests = await db
     .prepare(
-      'SELECT dest_order, name, lat, lng, day_quota, sub_areas FROM trip_destinations WHERE trip_id = ? ORDER BY dest_order ASC',
+      'SELECT dest_order, name, lat, lng, day_quota, sub_areas, country FROM trip_destinations WHERE trip_id = ? ORDER BY dest_order ASC',
     )
     .bind(id)
     .all<TripDestRow>();
@@ -115,6 +116,7 @@ interface DestinationInput {
   lng?: number | null;
   day_quota?: number | null;
   sub_areas?: string[] | null;
+  country?: unknown;
 }
 
 const MAX_DESTINATIONS = 30;
@@ -166,6 +168,9 @@ export const onRequestPut: PagesFunction<Env> = async (context) => {
   // 2026-05-02 follow-up: enum validation 防 hostile / typo payload 寫進 prod。
   validateEnumFields(body);
   if ('countries' in body) body.countries = parseTripCountries(body.countries);
+  if ('countries' in body || 'destination_countries' in body) {
+    body.destination_countries = parseTripCountries(body.destination_countries, 'destination_countries');
+  }
 
   // OSM PR (migration 0045)：destinations[] 為非 trips 欄位的特殊 nested resource，
   // 用 full-replacement 語意 — 給定 array 即 DELETE existing + INSERT all。
@@ -193,8 +198,8 @@ export const onRequestPut: PagesFunction<Env> = async (context) => {
       stmts.push(
         db.prepare(
           `INSERT INTO trip_destinations
-            (trip_id, dest_order, name, lat, lng, day_quota, sub_areas)
-           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+            (trip_id, dest_order, name, lat, lng, day_quota, sub_areas, country)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
         ).bind(
           id,
           idx,
@@ -203,6 +208,7 @@ export const onRequestPut: PagesFunction<Env> = async (context) => {
           d.lng ?? null,
           d.day_quota ?? null,
           safeSubAreas(d.sub_areas),
+          destinationCountry(d.country),
         ),
       );
     });

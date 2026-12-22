@@ -11,6 +11,7 @@
  * (buildTripExportJson) — camelCase throughout (apiFetch deep-camels responses).
  */
 import { normalizeReservation } from './reservation';
+import { destinationCountry } from './trip-countries';
 
 export const MAX_IMPORT_BYTES = 512 * 1024;
 export const MAX_DAYS = 366;
@@ -77,7 +78,7 @@ export interface NImportDay {
   hotel: NImportHotel | null;
 }
 export interface NImportDest {
-  name: string; lat: number | null; lng: number | null; dayQuota: number | null; subAreas: string[] | null;
+  name: string; lat: number | null; lng: number | null; dayQuota: number | null; subAreas: string[] | null; country: string | null;
 }
 export interface NImportSegment {
   fromEntryIdx: number; toEntryIdx: number; mode: string; submode: string | null; min: number | null; distanceM: number | null; source: string | null; noTravel: number | null;
@@ -94,6 +95,7 @@ export interface NormalizedImport {
   title: string | null;
   description: string | null;
   countries: string | null;
+  destinationCountries: string | null;
   lang: string;
   days: NImportDay[];
   destinations: NImportDest[];
@@ -310,6 +312,7 @@ export function parseAndValidateImport(raw: unknown): ImportResult {
       lng: numOrNull(o.lng),
       dayQuota: intOrNull(o.dayQuota),
       subAreas: subAreas.length ? subAreas : null,
+      country: destinationCountry(o.country),
     };
   }).filter((dd) => dd.name);
 
@@ -386,6 +389,7 @@ export function parseAndValidateImport(raw: unknown): ImportResult {
       title: strOrNull(meta.title, 200),
       description: strOrNull(meta.description, 4000),
       countries: strOrNull(meta.countries, 200),
+      destinationCountries: strOrNull(meta.destinationCountries, 200),
       lang: oneOf(meta.lang, ['zh-TW', 'en', 'ja'] as const, 'zh-TW'),
       days,
       destinations,

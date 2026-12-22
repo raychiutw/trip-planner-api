@@ -133,3 +133,90 @@ describe('POST /api/share/:token/clone 的國家', () => {
     expect(row?.countries).toBeNull();
   });
 });
+
+describe('目的地的國家與由目的地帶入的國家（trip-planner#1891）', () => {
+  type TripBody = { countries: string | null; destinationCountries: string | null; destinations: Array<{ name: string; country: string | null }> };
+  const read = async (tripId: string, as = EMAIL) => {
+    const res = await api.request('GET', `/api/trips/${tripId}`, { as });
+    expect(res.status).toBe(200);
+    return (await res.json()) as TripBody;
+  };
+  const put = (tripId: string, body: unknown) => api.request('PUT', `/api/trips/${tripId}`, { as: EMAIL, json: body });
+  const newTrip = async (body: Record<string, unknown>) => {
+    const res = await createTrip(body);
+    expect(res.status).toBe(201);
+    return ((await res.json()) as { tripId: string }).tripId;
+  };
+  const withSource = {
+    countries: 'JP,KR',
+    destination_countries: 'jp',
+    destinations: [{ name: '大阪', country: 'jp' }, { name: '里約', country: 'BR' }, { name: '不明' }],
+  };
+  const expectSource = (trip: TripBody) => {
+    expect(trip.countries).toBe('JP,KR');
+    expect(trip.destinationCountries).toBe('JP');
+    expect(trip.destinations.map((d) => d.country)).toEqual(['JP', 'BR', null]);
+  };
+
+  it('新增行程：存下並回傳目的地的國家與由目的地帶入的國家', async () => {
+    expectSource(await read(await newTrip(withSource)));
+  });
+
+  it('更新行程：存下並回傳目的地的國家與由目的地帶入的國家', async () => {
+    const tripId = await newTrip({});
+    expect((await put(tripId, withSource)).status).toBe(200);
+    expectSource(await read(tripId));
+  });
+
+  it('舊用戶端沒送新欄位：照常寫入，國家來源為 null', async () => {
+    const tripId = await newTrip({ countries: 'JP', destinations: [{ name: '大阪' }] });
+    expect(await read(tripId)).toMatchObject({ countries: 'JP', destinationCountries: null, destinations: [{ name: '大阪', country: null }] });
+  });
+
+  it('舊用戶端改了國家卻沒送來源：來源清成 null，不沿用過期的紀錄', async () => {
+    const tripId = await newTrip(withSource);
+    expect((await put(tripId, { countries: 'JP,TH' })).status).toBe(200);
+    expect(await read(tripId)).toMatchObject({ countries: 'JP,TH', destinationCountries: null });
+  });
+
+  it('沒動國家的更新保留來源', async () => {
+    const tripId = await newTrip(withSource);
+    expect((await put(tripId, { title: '只改標題' })).status).toBe(200);
+    expectSource(await read(tripId));
+  });
+
+  it('目的地的國家格式不對：存 null，不擋寫入', async () => {
+    const tripId = await newTrip({ destinations: [{ name: '甲', country: 'Japan' }, { name: '乙', country: { a: 1 } }] });
+    expect((await read(tripId)).destinations.map((d) => d.country)).toEqual([null, null]);
+  });
+
+  it('由目的地帶入的國家不在清單內 → 400', async () => {
+    const res = await createTrip({ countries: 'JP', destination_countries: 'XX' });
+    expect(res.status).toBe(400);
+    expect(await res.text()).toContain('destination_countries');
+    const tripId = await newTrip({ countries: 'JP' });
+    expect((await put(tripId, { countries: 'JP', destination_countries: 'XX' })).status).toBe(400);
+  });
+
+  it('從匯出檔匯入：保留目的地的國家與來源', async () => {
+    const res = await api.request('POST', '/api/trips/import', {
+      as: EMAIL,
+      json: {
+        schemaVersion: 1,
+        meta: { name: '國家匯入', countries: 'JP,KR', destinationCountries: 'JP,XX', destinations: [{ name: '大阪', country: 'jp' }, { name: '里約', country: 'BR' }, { name: '不明', country: 'nope' }] },
+        days: [{ dayNum: 1, date: '2027-04-01', timeline: [] }],
+      },
+    });
+    expect(res.status).toBe(201);
+    expectSource(await read(((await res.json()) as { tripId: string }).tripId));
+  });
+
+  it('從分享連結複製：保留目的地的國家與來源', async () => {
+    const tripId = await newTrip(withSource);
+    const share = await api.request('POST', `/api/trips/${tripId}/shares`, { as: EMAIL, json: {} });
+    const { token } = (await share.json()) as { token: string };
+    const res = await api.request('POST', `/api/share/${token}/clone`, { as: EMAIL, headers: { 'CF-Connecting-IP': '198.51.100.219' } });
+    expect(res.status).toBe(201);
+    expectSource(await read(((await res.json()) as { tripId: string }).tripId));
+  });
+});

@@ -49,6 +49,6 @@ migration 歸本 repo 管理，`migrations/` 的 0001～0096 是從舊入口（t
 - **部署順序**：`deploy.yml` 依序跑 閘門 → 測試 → `wrangler d1 migrations apply DB --remote` → `wrangler deploy`，
   migration 一定先於程式碼。預設停用，設好 secrets 並把 repo variable `DEPLOY_ENABLED` 設為 `true` 才會跑；
   目前 `wrangler.toml` 只綁 staging D1，切換前不碰 production。
-- 新增 migration：下一個編號（目前是 0121）、`NNNN_name.sql`、純加法。舊入口那邊尚未合併的 0097（#1458，只是資料更新）
+- 新增 migration：下一個編號（目前是 0122）、`NNNN_name.sql`、純加法。舊入口那邊尚未合併的 0097（#1458，只是資料更新）
   合併後，需要把它同步成本 repo 的 0097。
 - 重新產生基準線（人工審查後才提交）：`node scripts/migration-gate.ts --write-baseline`。

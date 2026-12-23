@@ -97,6 +97,9 @@ else
     err.("job #{j} 必須等 #{n.join("、")}(目前:#{norm.(jobs.dig(j, "needs")).inspect})") unless norm.(jobs.dig(j, "needs")) == n
   end
   err.("preflight 不能有 needs") if jobs.dig("preflight", "needs")
+  { "verify" => "stage-health", "migrate" => "verify", "deploy" => "migrate", "post-check" => "deploy", "github-release" => "post-check" }.each do |j, n|
+    err.("job #{j} 的 if 必須有 !cancelled() 且 needs.#{n}.result == 'success'(否則 test 略過時會連帶略過)") unless cond.(j).include?("!cancelled()") && cond.(j).include?("needs.#{n}.result == 'success'")
+  end
   # 限 master:除了 preflight(它必須明確失敗)與 test(reusable)以外,每個 job 自己檢查
   (order - %w[preflight test]).each { |j| err.("job #{j} 缺少 master 限制") unless cond.(j).include?("github.ref == 'refs/heads/master'") }
   err.("preflight 不可以用 if 略過(非 master 要明確失敗,不能綠色空跑)") if jobs.dig("preflight")&.key?("if")

@@ -133,7 +133,9 @@ mutate "stage-sha-check 步驟加 if: false" 's/^      - name: stage 跑的就�
         if: false/'
 mutate "migration 步驟加 if: false" 's/^      - name: 套用 migration$/&\
         if: false/'
-mutate "migrate job 的 if 改成 false" "s/^    if: \${{ github.ref == 'refs\/heads\/master' }}\$/    if: false/"
+mutate "migrate job 的 if 改成 false" "s/^    if: .*needs.verify.result == 'success' }}\$/    if: false/"
+mutate "verify 的 if 少了 !cancelled()(test 略過時整條會綠色空跑)" "s/!cancelled() \&\& \(.*needs.stage-health.result\)/\1/"
+mutate "deploy 的 if 沒看 migrate 結果" "s/ \&\& needs.migrate.result == 'success'//"
 
 guard_only() { ruby scripts/workflow-guards.rb "$1" --group deploy-production --tolerated scripts/workflow-tolerated/production.tsv --allowed-if scripts/workflow-tolerated/production-if.tsv; }
 . scripts/tests/workflow-guard-mutations.sh

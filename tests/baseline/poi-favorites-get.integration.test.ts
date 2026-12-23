@@ -97,7 +97,7 @@ describe('GET /api/poi-favorites — §7.1 V2 user / anonymous', () => {
     expect(data.map((d) => d.poiId)).toEqual([poiNew, poiOld]);
   });
 
-  it('usages 列出自己行程中使用該 POI 的位置（entry 與住宿）', async () => {
+  it('usages 列出自己行程中使用該 POI 的位置', async () => {
     const email = `${PREFIX}usage@test.com`;
     const userId = await seedUser(db, email);
     const poi = await seedPoi(db, { name: `${PREFIX}usage POI` });
@@ -106,19 +106,14 @@ describe('GET /api/poi-favorites — §7.1 V2 user / anonymous', () => {
     const tripId = `${PREFIX}usage-trip`;
     await seedTrip(db, { id: tripId, owner: email });
     const day1 = await db.prepare('SELECT id FROM trip_days WHERE trip_id = ? AND day_num = 1').bind(tripId).first<{ id: number }>();
-    const day2 = await db.prepare('SELECT id FROM trip_days WHERE trip_id = ? AND day_num = 2').bind(tripId).first<{ id: number }>();
     const entry = await db.prepare('INSERT INTO trip_entries (day_id, sort_order) VALUES (?, 0) RETURNING id').bind(day1!.id).first<{ id: number }>();
     await db.prepare('INSERT INTO trip_entry_pois (entry_id, poi_id, sort_order) VALUES (?, ?, 1)').bind(entry!.id, poi).run();
-    await db.prepare('UPDATE trip_days SET hotel_poi_id = ? WHERE id = ?').bind(poi, day2!.id).run();
 
     const resp = await api.get(URL_BASE, { as: email });
     expect(resp.status).toBe(200);
     const data = await resp.json() as Array<{ poiId: number; usages: Array<{ tripId: string; dayNum: number; entryId: number | null }> }>;
     const usages = data.find((d) => d.poiId === poi)!.usages;
-    expect(usages).toHaveLength(2);
-    expect(usages.every((u) => u.tripId === tripId)).toBe(true);
-    expect(usages.find((u) => u.dayNum === 1)!.entryId).toBe(entry!.id);
-    expect(usages.find((u) => u.dayNum === 2)!.entryId).toBeNull();
+    expect(usages).toEqual([expect.objectContaining({ tripId, dayNum: 1, entryId: entry!.id })]);
   });
 
   it('cross-user data leak 防護：A 不能看到 B 私 trip 中收藏 POI 的 usages', async () => {

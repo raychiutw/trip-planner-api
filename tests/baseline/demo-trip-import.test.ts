@@ -81,7 +81,8 @@ describe('demo 行程匯入 —— 真 D1 全路徑', () => {
                 JOIN trip_days d ON d.id = e.day_id WHERE d.trip_id = ?`)
       .bind(tripId)
       .first<{ n: number }>();
-    expect(entries!.n).toBe(fixtureEntries);
+    const fixtureHotels = DEMO_TRIP.days.filter((d: { hotel: unknown }) => d.hotel).length;
+    expect(entries!.n).toBe(fixtureEntries + fixtureHotels);
 
     const orphan = await db
       .prepare(`SELECT COUNT(*) AS n FROM trip_entries e
@@ -105,10 +106,13 @@ describe('demo 行程匯入 —— 真 D1 全路徑', () => {
     expect(segs!.n).toBe(DEMO_TRIP.segments.length);
   });
 
-  it('住宿寫入（前兩天各一晚）', async () => {
+  it('舊檔的每日住宿轉成當天最後一個停留點', async () => {
     const hotels = await db
       .prepare(`SELECT COUNT(*) AS n FROM trip_days d
-                WHERE d.trip_id = ? AND d.hotel_poi_id IS NOT NULL`)
+                JOIN trip_entries e ON e.id = (SELECT id FROM trip_entries WHERE day_id = d.id ORDER BY sort_order DESC LIMIT 1)
+                JOIN trip_entry_pois tep ON tep.entry_id = e.id AND tep.sort_order = 1
+                JOIN pois p ON p.id = tep.poi_id
+                WHERE d.trip_id = ? AND p.type = 'hotel'`)
       .bind(tripId)
       .first<{ n: number }>();
     const expected = DEMO_TRIP.days.filter((d: { hotel: unknown }) => d.hotel).length;

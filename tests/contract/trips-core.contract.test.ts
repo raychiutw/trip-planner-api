@@ -195,8 +195,9 @@ describe('GET /api/trips/:id（optional 認證）', () => {
 describe('PUT /api/trips/:id', () => {
   const p = `/api/trips/${PRIV}`;
   it('200：更新欄位與 destinations', async () => {
-    await check('PUT', '/api/trips/{id}', p, 200, S.Trips_Ok, { as: OWNER, json: good(S.Trips_UpdateBody, { name: '改名', title: '新標題', description: '新說明', countries: 'JP', published: 0, data_source: 'manual', lang: 'ja', destinations: [{ name: '石垣', lat: 24.3, lng: 124.1, day_quota: 1, sub_areas: ['a'] }] }) });
+    await check('PUT', '/api/trips/{id}', p, 200, S.Trips_UpdateResult, { as: OWNER, json: good(S.Trips_UpdateBody, { name: '改名', title: '新標題', description: '新說明', countries: 'JP', published: 0, data_source: 'manual', lang: 'ja', destinations: [{ name: '石垣', lat: 24.3, lng: 124.1, day_quota: 1, sub_areas: ['a'] }] }) });
   });
+  it('409：expectedVersion 不符', () => err('PUT', '/api/trips/{id}', p, 409, { as: OWNER, json: good(S.Trips_UpdateBody, { title: 'x', expectedVersion: 999 }) }));
   it('400：無有效欄位／lang 不合法', async () => {
     await err('PUT', '/api/trips/{id}', p, 400, { as: OWNER, json: bad(S.Trips_UpdateBody, { bogus: 1 }) });
     await err('PUT', '/api/trips/{id}', p, 400, { as: OWNER, json: bad(S.Trips_UpdateBody, { lang: 'fr' }) });

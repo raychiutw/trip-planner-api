@@ -26,6 +26,11 @@ const ALLOWED_FIELDS = [
   'place_id', 'status', 'status_reason', 'status_checked_at', 'last_refreshed_at',
 ] as const;
 
+/** 委派憑證（Bot）只能改可查證的事實：主檔跨行程共用，行程專屬內容走 entries/:eid/pois/:poiId。 */
+const DELEGATED_FIELDS: ReadonlySet<string> = new Set([
+  'address', 'phone', 'email', 'website', 'hours', 'rating', 'price', 'category', 'lat', 'lng', 'country', 'place_id',
+]);
+
 export const onRequestPatch: PagesFunction<Env> = async (context) => {
   const auth = requireAuth(context);
 
@@ -45,6 +50,13 @@ export const onRequestPatch: PagesFunction<Env> = async (context) => {
   // Phase 1（移除全域 admin / F1）：master POI 寫入授權集中於 requirePoiWrite —
   // service token ops:poi 直接放行（cron 維運），否則 user 走 owner + tripId 連結檢查。
   await requirePoiWrite(db, auth, poiId, tripId);
+
+  if (auth.delegated) {
+    const denied = Object.keys(body).filter((k) => !DELEGATED_FIELDS.has(k));
+    if (denied.length > 0) {
+      throw new AppError('DATA_VALIDATION', `POI 主檔由所有行程共用，不能修改：${denied.join(', ')}`);
+    }
+  }
 
   const update = buildUpdateClause(body, ALLOWED_FIELDS as unknown as string[]);
   if (!update) throw new AppError('DATA_VALIDATION', '無有效欄位可更新');

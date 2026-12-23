@@ -2,8 +2,6 @@
  * 共用的 Day 組裝邏輯（單天 GET 與 batch GET 共用）
  *
  * v2.29.0: trip_pois 整表 DROPPED。
- *  - Hotel ← trip_days.hotel_poi_id (FK to pois)
- *  - Hotel parking ← poi_relations(relation_type='parking')
  *  - Entry POIs (master + alternates，含 ex-shopping) ← trip_entry_pois
  *  - travel object ← trip_segments (lookup by from_entry_id)
  *  - entry.shopping array DEPRECATED — shopping POI = alternates (frontend filter by type)
@@ -17,6 +15,7 @@ type EntryPoiBucket = {
 };
 
 type SegmentRow = {
+  id: number;
   from_entry_id: number;
   to_entry_id: number;
   mode: string;
@@ -26,6 +25,8 @@ type SegmentRow = {
   source: string | null;
   computed_at: number | null;
   updated_at: number | null;
+  description: string | null;
+  version: number;
   /** v2.55.46: 1 = 同一地點/免交通 → travel 吐 sameplace marker、收合此段。 */
   no_travel: number | null;
 };
@@ -41,7 +42,7 @@ export async function fetchTripSegmentsMap(
   const map = new Map<number, SegmentRow>();
   const { results } = await db
     .prepare(
-      `SELECT from_entry_id, to_entry_id, mode, submode, min, distance_m, source, computed_at, updated_at, no_travel
+      `SELECT id, from_entry_id, to_entry_id, mode, submode, min, distance_m, source, computed_at, updated_at, description, version, no_travel
        FROM trip_segments WHERE trip_id = ?`,
     )
     .bind(tripId)
@@ -50,71 +51,6 @@ export async function fetchTripSegmentsMap(
     map.set(r.from_entry_id, r);
   }
   return map;
-}
-
-/**
- * 抓 hotel pois + parking relations 一起 map。
- *
- * @param db D1
- * @param hotelPoiIds 該 trip 所有 day 的 hotel_poi_id (deduped, non-null)
- * @returns
- *   - poiMap: Map<poi_id, pois row>（hotel + parking POI 都進來）
- *   - parkingMap: Map<hotelPoiId, parking poi[]>（hotel POI 對應的 parking 列表）
- */
-export async function fetchHotelAndParking(
-  db: D1Database,
-  hotelPoiIds: number[],
-): Promise<{
-  poiMap: Map<number, Record<string, unknown>>;
-  parkingMap: Map<number, Record<string, unknown>[]>;
-}> {
-  const poiMap = new Map<number, Record<string, unknown>>();
-  const parkingMap = new Map<number, Record<string, unknown>[]>();
-
-  if (hotelPoiIds.length === 0) return { poiMap, parkingMap };
-
-  const placeholders = hotelPoiIds.map(() => '?').join(',');
-
-  // 1. Hotel POI 主表
-  // 2. poi_relations parking links
-  // 3. 解 parking POI 主表
-  const [hotelsRes, relationsRes] = await Promise.all([
-    db.prepare(`SELECT * FROM pois WHERE id IN (${placeholders})`).bind(...hotelPoiIds).all(),
-    db
-      .prepare(
-        `SELECT poi_id, related_poi_id FROM poi_relations
-         WHERE relation_type = 'parking' AND poi_id IN (${placeholders})`,
-      )
-      .bind(...hotelPoiIds)
-      .all<{ poi_id: number; related_poi_id: number }>(),
-  ]);
-
-  for (const p of hotelsRes.results as Record<string, unknown>[]) {
-    poiMap.set(p.id as number, p);
-  }
-
-  // Fetch parking POI master rows
-  const parkingIds = [...new Set(relationsRes.results.map((r) => r.related_poi_id))];
-  if (parkingIds.length > 0) {
-    const parkingPh = parkingIds.map(() => '?').join(',');
-    const parkingRes = await db
-      .prepare(`SELECT * FROM pois WHERE id IN (${parkingPh})`)
-      .bind(...parkingIds)
-      .all();
-    for (const p of parkingRes.results as Record<string, unknown>[]) {
-      poiMap.set(p.id as number, p);
-    }
-  }
-
-  // Build parking map: hotelPoiId → [parking POI]
-  for (const r of relationsRes.results) {
-    const parkingPoi = poiMap.get(r.related_poi_id);
-    if (!parkingPoi) continue;
-    if (!parkingMap.has(r.poi_id)) parkingMap.set(r.poi_id, []);
-    parkingMap.get(r.poi_id)!.push(parkingPoi);
-  }
-
-  return { poiMap, parkingMap };
 }
 
 /**
@@ -147,7 +83,7 @@ export async function fetchEntryPoisByEntries(
         `SELECT tep.entry_id, tep.poi_id, tep.sort_order, tep.updated_at,
                 p.name, p.lat, p.lng, p.type, p.category,
                 p.hours, p.rating, p.price, p.source,
-                tep.reservation, tep.reservation_url, tep.description, tep.note
+                tep.reservation, tep.reservation_url, tep.description, tep.note, tep.version
          FROM trip_entry_pois tep
          JOIN pois p ON p.id = tep.poi_id
          WHERE tep.entry_id IN (${placeholders})
@@ -172,6 +108,7 @@ export async function fetchEntryPoisByEntries(
         reservation_url: string | null;
         description: string | null;
         note: string | null;
+        version: number;
       }>(),
     db
       .prepare(`SELECT id, entry_pois_version FROM trip_entries WHERE id IN (${placeholders})`)
@@ -203,6 +140,7 @@ export async function fetchEntryPoisByEntries(
       reservation_url: r.reservation_url,
       description: r.description,
       note: r.note,
+      version: r.version,
     };
     bucket.stopPois.push(poiInfo);
     if (r.sort_order === 1) {
@@ -216,42 +154,28 @@ export async function fetchEntryPoisByEntries(
 }
 
 /**
- * 組裝單天完整資料：hotel + timeline (含 travel from segments + multi-POI from entry_pois)。
+ * 組裝單天完整資料：timeline (含 travel from segments + multi-POI from entry_pois)。
  *
  * **前置條件**：`entries` 必須已依 `sort_order ASC` 排序（caller 負責）。
  * 本函式不排序，直接依輸入順序組裝 timeline。
  *
- * @param dayRow - trip_days row (含 hotel_poi_id)
+ * @param dayRow - trip_days row
  * @param entries - 該天的 trip_entries（已排序）
- * @param poiMap - poi_id → pois row 查找表（hotel + parking + 其他都進來）
- * @param parkingMap - hotelPoiId → parking POI list (來自 poi_relations)
  * @param entryPoisMap - canonical v2 entry POIs
  * @param segmentsMap - from_entry_id → segment row (給 travel response)
  */
 // v2.33.94 simplify: 6 個 positional 參數 → object param。每加一 lookup table
-// (v2.27 entryPois, v2.29 hotel, v2.30 segments) callsites 都要記順序，object
+// (v2.27 entryPois, v2.30 segments) callsites 都要記順序，object
 // 讓 caller 自說明且 type 補位失誤可抓。
 export interface AssembleDayDeps {
   dayRow: Record<string, unknown>;
   entries: Record<string, unknown>[];
-  poiMap: Map<number, Record<string, unknown>>;
-  parkingMap: Map<number, Record<string, unknown>[]>;
   entryPoisMap: Map<number, EntryPoiBucket>;
   segmentsMap: Map<number, SegmentRow>;
 }
 
 export function assembleDay(deps: AssembleDayDeps): Record<string, unknown> {
-  const { dayRow, entries, poiMap, parkingMap, entryPoisMap, segmentsMap } = deps;
-  // Hotel ← trip_days.hotel_poi_id (FK to pois)
-  let hotel: Record<string, unknown> | null = null;
-  const hotelPoiId = dayRow.hotel_poi_id as number | null;
-  if (hotelPoiId) {
-    const hotelPoi = poiMap.get(hotelPoiId);
-    if (hotelPoi) {
-      hotel = { ...hotelPoi, parking: parkingMap.get(hotelPoiId) ?? [] };
-    }
-  }
-
+  const { dayRow, entries, entryPoisMap, segmentsMap } = deps;
   const timeline = entries.map((e) => {
     const eid = e.id as number;
 
@@ -277,10 +201,13 @@ export function assembleDay(deps: AssembleDayDeps): Record<string, unknown> {
           submode: segment.mode === 'transit' ? segment.submode : null,
           // v2.55.46: 同一地點/免交通 → 讓唯讀/列印/分享面收合成「同一地點」而非顯示車程。
           sameplace: isSamePlace,
-          desc: null as string | null,
+          desc: segment.description,
           min: segment.min,
           distance_m: segment.distance_m,
           source: segment.source,
+          segment_id: segment.id,
+          to_entry_id: segment.to_entry_id,
+          version: segment.version,
         }
       : null;
 
@@ -302,13 +229,12 @@ export function assembleDay(deps: AssembleDayDeps): Record<string, unknown> {
     label: dayRow.label,
     /** v2.30.x (migration 0065)：Day-level OCC token. PUT /days/:num 帶 expectedDayVersion 比對。 */
     version: (dayRow as { version?: unknown }).version ?? 0,
-    hotel,
     timeline,
   };
 }
 
 /**
- * Build the full `?all=1` days array: days + entries + segments + hotel/parking +
+ * Build the full `?all=1` days array: days + entries + segments +
  * entry POIs → assembleDay per day. Extracted so GET /trips/:id/days?all=1 AND the
  * public share endpoint (GET /api/share/:token) render byte-identical timeline data
  * from one orchestration (no drift between authed view and public share).
@@ -334,15 +260,6 @@ export async function buildAllDays(
   const dayRows = daysResult.results as Record<string, unknown>[];
   const entryRows = entriesResult.results as Record<string, unknown>[];
 
-  const hotelPoiIds = [
-    ...new Set(
-      dayRows
-        .map((d) => d.hotel_poi_id as number | null)
-        .filter((v): v is number => v != null && v > 0),
-    ),
-  ];
-  const { poiMap, parkingMap } = await fetchHotelAndParking(db, hotelPoiIds);
-
   const allEntryIds = entryRows.map((e) => e.id as number);
   const entryPoisMap = await fetchEntryPoisByEntries(db, allEntryIds);
 
@@ -357,8 +274,6 @@ export async function buildAllDays(
     assembleDay({
       dayRow: day,
       entries: entriesByDay.get(day.id as number) ?? [],
-      poiMap,
-      parkingMap,
       entryPoisMap,
       segmentsMap,
     }),

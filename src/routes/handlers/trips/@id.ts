@@ -1,7 +1,8 @@
 import { logAudit, computeDiff, auditActor } from '../../../lib/audit';
-import { assertDelegatedScopeAllowed, hasWritePermission, requireAuth, requireTripReadAccess } from '../../../lib/permissions';
+import { assertDelegatedScopeAllowed, hasWritePermission, requireAuth, requireTripReadAccess, requireTripRoleWrite } from '../../../lib/permissions';
 import { AppError } from '../../../errors';
 import { json, parseJsonBody, buildUpdateClause, getAuth, publicIfAnonymous } from '../../../lib/utils';
+import { claimTripVersion, parseExpectedVersion } from '../../../lib/occ';
 import type { Env } from '../../../env';
 import { destinationCountry, parseTripCountries } from '../../../lib/trip-countries';
 
@@ -156,14 +157,16 @@ export const onRequestPut: PagesFunction<Env> = async (context) => {
   const { id } = context.params as { id: string };
 
   const db = context.env.DB;
+  const body = await parseJsonBody<Record<string, unknown>>(context.request);
+  const publishOnly = Object.keys(body).every((k) => k === 'published' || k === 'expectedVersion');
+  if (auth.delegated && 'published' in body) await requireTripRoleWrite(db, auth, id, 'trips:manage');
   const [hasPerm, existing] = await Promise.all([
-    hasWritePermission(db, auth, id),
+    auth.delegated && 'published' in body && publishOnly ? true : hasWritePermission(db, auth, id),
     db.prepare('SELECT * FROM trips WHERE id = ?').bind(id).first() as Promise<Record<string, unknown> | null>,
   ]);
   if (!hasPerm) throw new AppError('PERM_DENIED');
   if (!existing) throw new AppError('DATA_NOT_FOUND');
-
-  const body = await parseJsonBody<Record<string, unknown>>(context.request);
+  const expected = parseExpectedVersion(body.expectedVersion);
 
   // 2026-05-02 follow-up: enum validation 防 hostile / typo payload 寫進 prod。
   validateEnumFields(body);
@@ -214,9 +217,8 @@ export const onRequestPut: PagesFunction<Env> = async (context) => {
     });
   }
 
-  if (stmts.length > 0) {
-    await db.batch(stmts);
-  }
+  const version = await claimTripVersion(db, id, expected);
+  await db.batch(stmts);
 
   const newFields: Record<string, unknown> = update
     ? Object.fromEntries(update.fields.map(f => [f, body[f]]))
@@ -234,5 +236,5 @@ export const onRequestPut: PagesFunction<Env> = async (context) => {
     diffJson: computeDiff(existing, newFields),
   });
 
-  return json({ ok: true });
+  return json({ ok: true, version });
 };

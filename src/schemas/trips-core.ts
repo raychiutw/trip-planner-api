@@ -166,6 +166,7 @@ export const Trips_Trip = z.object({
   createdAt: z.string(),
   updatedAt: z.string(),
   archivedAt: z.string().nullable(),
+  version: z.number().int().openapi({ description: '行程資料與天的增刪、平移共用的 OCC 版本' }),
   destinations: z.array(Trips_TripDestination),
 }).openapi('Trips_Trip');
 
@@ -184,7 +185,10 @@ export const Trips_UpdateBody = z.object({
   data_source: z.enum(['manual', 'tp-create', 'imported']).optional(),
   lang: z.enum(['zh-TW', 'en', 'ja']).optional(),
   destinations: z.array(Trips_DestinationInput).max(30).optional(),
+  expectedVersion: z.number().int().min(0).optional().openapi({ description: '不符 → 409 STALE_ENTRY' }),
 }).openapi('Trips_UpdateBody');
+
+export const Trips_UpdateResult = z.object({ ok: z.literal(true), version: z.number().int() }).openapi('Trips_UpdateResult');
 
 export const Trips_ArchiveResult = z.object({
   archivedAt: z.string().nullable().openapi({ description: '封存時間；取消封存後為 null。' }),
@@ -289,6 +293,7 @@ export const Trips_Segment = z.object({
   version: z.number().int(),
   /** 1＝同一地點／免交通；其餘為 null。 */
   noTravel: z.number().int().nullable(),
+  description: z.string().nullable().openapi({ description: '交通說明（例如班次），隨行程公開；重算不會清除' }),
 }).openapi('Trips_Segment');
 export const Trips_SegmentList = z.array(Trips_Segment);
 
@@ -307,6 +312,7 @@ export const Trips_SegmentCreateBody = z.object({
   min: z.number().min(1).max(1440).optional(),
   submode: z.string().nullable().optional(),
   noTravel: z.boolean().optional(),
+  description: z.string().max(200).nullable().optional(),
 }).openapi('Trips_SegmentCreateBody');
 
 /** PATCH /api/trips/:id/segments/:sid 的 body；`expectedVersion` 與目前版本不符回 409。 */
@@ -316,6 +322,7 @@ export const Trips_SegmentPatchBody = z.object({
   /** 省略＝保留現值（不是清除）。 */
   submode: z.string().nullable().optional(),
   noTravel: z.boolean().optional(),
+  description: z.string().max(200).nullable().optional().openapi({ description: '省略＝保留；只帶這個欄位時不重算車程' }),
   expectedVersion: z.number().int().optional(),
 }).openapi('Trips_SegmentPatchBody');
 

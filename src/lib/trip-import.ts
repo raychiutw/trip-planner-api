@@ -12,6 +12,7 @@
  */
 import { normalizeReservation } from './reservation';
 import { destinationCountry } from './trip-countries';
+import { MAX_SEGMENT_DESCRIPTION_LEN } from './travelMode';
 
 export const MAX_IMPORT_BYTES = 512 * 1024;
 export const MAX_DAYS = 366;
@@ -67,21 +68,15 @@ export interface NImportEntry {
   /** Position in the flattened trip-wide entry list (segment remap key). */
   entryPosition: number;
 }
-export interface NImportHotel {
-  name: string; type: string; lat: number | null; lng: number | null;
-  category: string | null; hours: string | null; rating: number | null;
-  address: string | null; placeId: string | null; note: string | null;
-}
 export interface NImportDay {
   dayNum: number; date: string; dayOfWeek: string; label: string;
   entries: NImportEntry[];
-  hotel: NImportHotel | null;
 }
 export interface NImportDest {
   name: string; lat: number | null; lng: number | null; dayQuota: number | null; subAreas: string[] | null; country: string | null;
 }
 export interface NImportSegment {
-  fromEntryIdx: number; toEntryIdx: number; mode: string; submode: string | null; min: number | null; distanceM: number | null; source: string | null; noTravel: number | null;
+  fromEntryIdx: number; toEntryIdx: number; mode: string; submode: string | null; min: number | null; distanceM: number | null; source: string | null; noTravel: number | null; description: string | null;
 }
 export interface NImportNotes {
   flights: Record<string, string | number>[];
@@ -239,21 +234,25 @@ function normEntry(raw: unknown, entryPosition: number): NImportEntry {
   };
 }
 
-function normHotel(raw: unknown): NImportHotel | null {
-  if (!isObj(raw)) return null;
-  const name = str(raw.name, 200).trim();
-  if (!name) return null;
+function normHotel(raw: unknown): NImportPoi | null {
+  const poi = normPoi(raw);
+  return poi && { ...poi, type: 'hotel', sortOrder: 1 };
+}
+
+const SAME_PLACE_DEG = 0.0005;
+function isSamePlace(a: NImportPoi, b: NImportPoi): boolean {
+  if (a.placeId !== null && a.placeId === b.placeId) return true;
+  if (a.name === b.name) return true;
+  return a.type === 'hotel' && a.lat !== null && a.lng !== null && b.lat !== null && b.lng !== null
+    && Math.abs(a.lat - b.lat) < SAME_PLACE_DEG && Math.abs(a.lng - b.lng) < SAME_PLACE_DEG;
+}
+
+/** 舊匯出檔的每日住宿轉成當天最後一個停留點。 */
+function hotelStop(hotel: NImportPoi, entries: NImportEntry[], entryPosition: number): NImportEntry {
   return {
-    name,
-    type: 'hotel',
-    lat: numOrNull(raw.lat),
-    lng: numOrNull(raw.lng),
-    category: strOrNull(raw.category, 100),
-    hours: strOrNull(raw.hours, 500),
-    rating: numOrNull(raw.rating ?? raw.googleRating),
-    address: strOrNull(raw.address, 500),
-    placeId: strOrNull(raw.placeId ?? raw.place_id, 200),
-    note: strOrNull(raw.note, 2000),
+    sortOrder: Math.max(-1, ...entries.map((e) => e.sortOrder)) + 1,
+    startTime: null, endTime: null, description: null, note: null, source: 'imported',
+    pois: [hotel], entryPosition,
   };
 }
 
@@ -281,6 +280,7 @@ export function parseAndValidateImport(raw: unknown): ImportResult {
 
   let pos = 0;
   const days: NImportDay[] = [];
+  const legacyHotels: Array<NImportPoi | null> = [];
   for (let i = 0; i < rawDays.length; i++) {
     const d = isObj(rawDays[i]) ? (rawDays[i] as Record<string, unknown>) : {};
     const rawTimeline = arr(d.timeline);
@@ -294,11 +294,17 @@ export function parseAndValidateImport(raw: unknown): ImportResult {
       dayOfWeek: str(d.dayOfWeek, 20),
       label: str(d.label, 200),
       entries,
-      hotel: normHotel(d.hotel),
     });
+    legacyHotels.push(normHotel(d.hotel));
   }
   const totalEntries = pos;
-  if (totalEntries > MAX_TOTAL_ENTRIES) return { ok: false, error: `景點總數超過上限（${MAX_TOTAL_ENTRIES}）` };
+  days.forEach((day, i) => {
+    const hotel = legacyHotels[i];
+    if (hotel && !day.entries.some((e) => e.pois.some((p) => isSamePlace(p, hotel)))) {
+      day.entries.push(hotelStop(hotel, day.entries, pos++));
+    }
+  });
+  if (pos > MAX_TOTAL_ENTRIES) return { ok: false, error: `景點總數超過上限（${MAX_TOTAL_ENTRIES}）` };
   let totalPois = 0;
   for (const d of days) for (const e of d.entries) totalPois += e.pois.length;
   if (totalPois > MAX_TOTAL_POIS) return { ok: false, error: `POI 總數超過上限（${MAX_TOTAL_POIS}）` };
@@ -332,6 +338,7 @@ export function parseAndValidateImport(raw: unknown): ImportResult {
       distanceM: noTravel ? null : intOrNull(o.distanceM),
       source: noTravel ? null : oneOfOrNull(o.source, SEG_SOURCES),
       noTravel,
+      description: strOrNull(o.description, MAX_SEGMENT_DESCRIPTION_LEN),
     };
   }).filter((s) =>
     s.fromEntryIdx >= 0 && s.fromEntryIdx < totalEntries &&

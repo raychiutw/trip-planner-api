@@ -30,6 +30,8 @@ import { computeYuiTravel } from '../../../../../lib/yuiRail';
 import { haversineMeters } from '../../../../../lib/geo';
 import { withMapsQuota } from '../../../../../lib/maps-quota';
 import { AppError } from '../../../../../errors';
+import { detectGarbledText } from '../../../../../lib/validate';
+import { MAX_SEGMENT_DESCRIPTION_LEN } from '../../../../../lib/travelMode';
 import { consumeUserBucket, RATE_LIMITS } from '../../../../../lib/rate-limit';
 import type { Env, AuthData } from '../../../../../env';
 
@@ -40,7 +42,7 @@ export const MAX_SEGMENT_MIN = 1440;
 export const MAX_SUBMODE_LEN = 20;
 /** PATCH/POST 回傳的 segment row 欄位（固定常數、非 user input）。加欄時只改這一處。 */
 export const SEGMENT_RETURNING_COLS =
-  'id, trip_id, from_entry_id, to_entry_id, mode, submode, min, distance_m, source, computed_at, updated_at, version, no_travel';
+  'id, trip_id, from_entry_id, to_entry_id, mode, submode, min, distance_m, source, computed_at, updated_at, version, no_travel, description';
 
 export function isSegmentMode(v: unknown): v is SegmentMode {
   return typeof v === 'string' && (VALID_SEGMENT_MODES as readonly string[]).includes(v);
@@ -70,6 +72,19 @@ export function sanitizeSubmode(raw: unknown, mode: SegmentMode): string | null 
   // 依 code point 切（非 UTF-16 code unit）避免星平面字元被切成孤立 surrogate。
   const s = [...cleaned.trim()].slice(0, MAX_SUBMODE_LEN).join('');
   return s.length > 0 ? s : null;
+}
+
+/** 省略＝undefined（保留現值）；空字串與 null＝清除。 */
+export function parseSegmentDescription(raw: unknown): string | null | undefined {
+  if (raw === undefined) return undefined;
+  if (raw === null) return null;
+  if (typeof raw !== 'string') throw new AppError('DATA_VALIDATION', 'description 必須是字串或 null');
+  const text = raw.trim();
+  if (text.length > MAX_SEGMENT_DESCRIPTION_LEN) {
+    throw new AppError('DATA_VALIDATION', `description 不得超過 ${MAX_SEGMENT_DESCRIPTION_LEN} 字`);
+  }
+  if (detectGarbledText(text)) throw new AppError('DATA_ENCODING', 'description 包含疑似亂碼');
+  return text === '' ? null : text;
 }
 
 export function isValidMin(v: unknown): v is number {

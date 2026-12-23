@@ -164,18 +164,17 @@ describe('poi-favorites', () => {
     api.request(method, path, { ...opts, headers: { 'CF-Connecting-IP': IP, ...(opts?.headers ?? {}) } }).then((r) => hit(key(method, route), r));
   beforeEach(() => db.prepare('DELETE FROM rate_limit_buckets WHERE bucket_key LIKE ?').bind(`%${IP}`).run());
 
-  it('GET 列表 200（含收藏的 usages，飯店用途 entryId 為 null）', async () => {
+  it('GET 列表 200（含收藏的 usages）', async () => {
     const { poiId } = await seedFavorite(owner, 'list', '備註');
     const day = await db.prepare('SELECT id FROM trip_days WHERE trip_id = ? AND day_num = 1').bind(TRIP).first<{ id: number }>();
     const entry = await db.prepare('INSERT INTO trip_entries (day_id, sort_order) VALUES (?, 7001) RETURNING id').bind(day!.id).first<{ id: number }>();
     await db.prepare('INSERT INTO trip_entry_pois (entry_id, poi_id, sort_order) VALUES (?, ?, 1)').bind(entry!.id, poiId).run();
-    await db.prepare('UPDATE trip_days SET hotel_poi_id = ? WHERE trip_id = ? AND day_num = 2').bind(poiId, TRIP).run();
     const res = await req('GET', FAVS, FAVS, { as: owner });
     expect(res.status).toBe(200);
     const body = await res.json() as Array<{ usages: Array<{ entryId: number | null }> }>;
     expectContract(S.Pois_FavoriteListResponse, body);
-    const withUsage = body.find((b) => b.usages.length === 2)!;
-    expect(withUsage.usages.map((u) => u.entryId).sort()).toEqual([entry!.id, null].sort());
+    const withUsage = body.find((b) => b.usages.length === 1)!;
+    expect(withUsage.usages[0]!.entryId).toBe(entry!.id);
   });
   it('GET 匿名 → 401（requireAuth）', async () => {
     const anon = await req('GET', FAVS, FAVS, {});

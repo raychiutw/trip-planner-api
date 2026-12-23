@@ -2,6 +2,13 @@
 
 格式依 [Keep a Changelog](https://keepachangelog.com/zh-TW/1.1.0/)。每一版寫對 api 使用者（Web、App、Bot）的影響，版號規則見 [docs/versioning.md](docs/versioning.md)。
 
+## [0.3.2] - 2026-12-24
+
+### 修正
+
+- `/api/health` 會實際確認伺服器的 Google Maps 金鑰：被 Google 拒絕時 `googleMapsKey` 回報 `rejected`、`status` 為 `degraded`，不再顯示 `ok`（trip-planner-agent#59）。
+- Google 呼叫失敗時，拒絕原因會寫進伺服器紀錄，API 回應內容不變（trip-planner-agent#59）。
+
 ## [0.3.1] - 2026-12-23
 
 ### 移除

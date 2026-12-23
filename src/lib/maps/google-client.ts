@@ -47,6 +47,7 @@ const QUOTA_REASON = /quota|ratelimit|limitexceeded/i;
 interface GoogleErrorBody {
   error?: {
     status?: string;
+    message?: string;
     details?: Array<{ reason?: string; retryDelay?: string }>;
     errors?: Array<{ reason?: string }>;
   };
@@ -59,23 +60,38 @@ function quotaRetryMs(res: Response, details: Array<{ retryDelay?: string }> | u
   return delay ? delay * 1000 : DEFAULT_QUOTA_RETRY_MS;
 }
 
-async function failFromResponse(res: Response, label: string): Promise<never> {
+const MAX_DETAIL_LENGTH = 300;
+
+function redactKey(text: string, apiKey: string): string {
+  return text.split(apiKey).join('[key]').replace(/AIza[0-9A-Za-z_-]+/g, '[key]');
+}
+
+function errorReasons(body: GoogleErrorBody | null): string[] {
+  return [...(body?.error?.details ?? []), ...(body?.error?.errors ?? [])].flatMap((d) => d.reason ?? []);
+}
+
+function isQuotaError(status: number, body: GoogleErrorBody | null): boolean {
+  return status === 429
+    || body?.error?.status === 'RESOURCE_EXHAUSTED'
+    || (status === 403 && errorReasons(body).some((r) => QUOTA_REASON.test(r.replace(/_/g, ''))));
+}
+
+async function failFromResponse(res: Response, label: string, apiKey: string): Promise<never> {
   const body = (await res.json().catch(() => null)) as GoogleErrorBody | null;
   const error = body?.error;
-  const reasons = [...(error?.details ?? []), ...(error?.errors ?? [])].map((d) => (d.reason ?? '').replace(/_/g, ''));
-  const isQuota = res.status === 429
-    || error?.status === 'RESOURCE_EXHAUSTED'
-    || (res.status === 403 && reasons.some((r) => QUOTA_REASON.test(r)));
-  if (!isQuota) fail(`${label} ${res.status}`);
-  throw mapsQuotaExhausted('upstream_rate_limit', new Date(Date.now() + quotaRetryMs(res, error?.details)), `${label} ${res.status}`);
+  const isQuota = isQuotaError(res.status, body);
+  const why = [[error?.status, ...errorReasons(body)].filter(Boolean).join(' '), error?.message].filter(Boolean).join(': ');
+  const detail = redactKey(why ? `${label} ${res.status} — ${why}` : `${label} ${res.status}`, apiKey).slice(0, MAX_DETAIL_LENGTH);
+  if (!isQuota) fail(detail);
+  throw mapsQuotaExhausted('upstream_rate_limit', new Date(Date.now() + quotaRetryMs(res, error?.details)), detail);
 }
 
 /** Google Places business_status enum (3 values per Places API spec). */
 export type GoogleBusinessStatus = 'OPERATIONAL' | 'CLOSED_TEMPORARILY' | 'CLOSED_PERMANENTLY';
 
-async function fetchWithTimeout(url: string, init: RequestInit): Promise<Response> {
+async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs = TIMEOUT_MS): Promise<Response> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     return await fetch(url, { ...init, signal: controller.signal });
   } catch (err) {
@@ -94,6 +110,36 @@ function requireApiKey(apiKey: string): void {
   if (!apiKey) {
     throw new AppError('MAPS_CONFIG', 'GOOGLE_MAPS_API_KEY 未設定或為空');
   }
+}
+
+export type ApiKeyVerdict = 'ok' | 'rejected' | 'unknown';
+
+const PROBE_TIMEOUT_MS = 3_000;
+const PROBE_PLACE_ID = 'ChIJj61dQgK6j4AR4GeTYWZsKWw';
+
+async function probe(url: string, init: RequestInit): Promise<ApiKeyVerdict> {
+  const res = await fetchWithTimeout(url, init, PROBE_TIMEOUT_MS).catch(() => null);
+  if (!res) return 'unknown';
+  const body = (await res.json().catch(() => null)) as GoogleErrorBody | null;
+  if (isQuotaError(res.status, body) || res.status >= 500) return 'unknown';
+  const rejected = res.status === 401 || res.status === 403 || errorReasons(body).some((r) => r.startsWith('API_KEY_'));
+  return rejected ? 'rejected' : 'ok';
+}
+
+export async function probeApiKey(apiKey: string): Promise<ApiKeyVerdict> {
+  const verdicts = await Promise.all([
+    probe(`${PLACES_BASE}/v1/places/${PROBE_PLACE_ID}`, {
+      method: 'GET',
+      headers: { 'X-Goog-Api-Key': apiKey, 'X-Goog-FieldMask': 'id' },
+    }),
+    probe(`${DIRECTIONS_BASE}/directions/v2:computeRoutes`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Goog-Api-Key': apiKey, 'X-Goog-FieldMask': 'routes.duration' },
+      body: '{}',
+    }),
+  ]);
+  if (verdicts.includes('rejected')) return 'rejected';
+  return verdicts.includes('unknown') ? 'unknown' : 'ok';
 }
 
 // ---------------------------------------------------------------------------
@@ -207,7 +253,7 @@ export async function searchPlacesPage(
     },
     body: JSON.stringify(body),
   });
-  if (!res.ok) await failFromResponse(res, 'Places searchText');
+  if (!res.ok) await failFromResponse(res, 'Places searchText', apiKey);
 
   const json = (await res.json().catch(() => null)) as PlacesSearchTextResponse | null;
   if (!json) fail('Places searchText invalid JSON');
@@ -318,7 +364,7 @@ export async function autocompletePlaces(
     },
     body: JSON.stringify(body),
   });
-  if (!res.ok) await failFromResponse(res, 'Places autocomplete');
+  if (!res.ok) await failFromResponse(res, 'Places autocomplete', apiKey);
 
   const json = (await res.json().catch(() => null)) as PlacesAutocompleteResponse | null;
   if (!json) fail('Places autocomplete invalid JSON');
@@ -448,7 +494,7 @@ async function fetchPlace(
     },
   );
   if (res.status === 404) return null;
-  if (!res.ok) await failFromResponse(res, 'Place details');
+  if (!res.ok) await failFromResponse(res, 'Place details', apiKey);
 
   const json = (await res.json().catch(() => null)) as Partial<PlaceDetailsJson> | null;
 
@@ -532,7 +578,7 @@ export async function computeRoute(
     },
     body: JSON.stringify(body),
   });
-  if (!res.ok) await failFromResponse(res, 'Routes');
+  if (!res.ok) await failFromResponse(res, 'Routes', apiKey);
 
   const json = (await res.json().catch(() => null)) as {
     routes?: Array<{

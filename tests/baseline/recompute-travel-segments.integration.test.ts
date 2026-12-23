@@ -37,6 +37,7 @@ import { createTestDb, disposeMiniflare } from './setup';
 import { mockEnv, seedTrip, getDayId, seedEntry, seedPoi } from './helpers';
 import { createApi, type Api } from './http';
 import { computeRoute } from '../../src/lib/maps/google-client';
+import { AppError } from '../../src/errors';
 import { cleanupTrips } from './cleanup-trips';
 import type { Env } from '../../src/env';
 
@@ -169,6 +170,16 @@ describe('POST /api/trips/:id/recompute-travel — 1km gate + segments', () => {
     expect(resp.status).toBe(200);
     const seg = await db.prepare('SELECT mode, source, "min" FROM trip_segments WHERE from_entry_id=? AND to_entry_id=?').bind(e1, e2).first<{ mode: string; source: string; min: number }>();
     expect(seg).toMatchObject({ mode: 'transit', source: 'manual', min: 999 });
+  });
+
+  it('Google 拒絕原因不回給 client：errorsDetail 只有 API 名稱與狀態碼', async () => {
+    await setupTripWithEntries('trip-rec-why');
+    vi.mocked(computeRoute).mockImplementationOnce(async () => {
+      throw new AppError('MAPS_UPSTREAM_FAILED', 'Routes 403 — PERMISSION_DENIED: project_number:123 has not enabled it');
+    });
+    const resp = await api.request('POST', 'https://test.com/api/trips/trip-rec-why/recompute-travel?day=all', { as: 'user@test.com' });
+    const body = await resp.json() as { errorsDetail: Array<{ message: string }> };
+    expect(body.errorsDetail.map((e) => e.message)).toEqual(['Routes 403']);
   });
 
   it('entry reorder 後清掉同日非相鄰 stale segments，只留下目前 pair', async () => {

@@ -9,6 +9,9 @@ import { describe, it, expect } from 'vitest';
 import { app } from '../src/app';
 import type { Env } from '../src/env';
 import { keyMaterial } from './signing-key-fixture';
+import { stubGoogle, jsonOk } from './baseline/google-stub';
+
+stubGoogle().respond(() => jsonOk({ id: 'x' }));
 
 /** D1 outage：每個 query 都 reject；prepare／bind 本身不拋，執行時才失敗（與真實 D1 一致）。 */
 const failingStatement = {

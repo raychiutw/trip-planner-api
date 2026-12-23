@@ -293,7 +293,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
         break;
       }
       const detail = err instanceof AppError ? (err.detail ?? err.message) : (err instanceof Error ? err.message : String(err));
-      outcomes.push({ ok: false, message: detail.slice(0, 200) });
+      outcomes.push({ ok: false, message: detail.split(' — ')[0]!.slice(0, 200) });
     }
   }
   if (rateLimited) plan = planPage(planInput, outcomes.length);

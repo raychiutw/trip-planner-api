@@ -18,6 +18,9 @@ import { mockEnv } from './helpers';
 import { createApi } from './http';
 import type { Env } from '../../src/env';
 import { keyMaterial } from '../signing-key-fixture';
+import { stubGoogle, jsonOk } from './google-stub';
+
+stubGoogle().respond(() => jsonOk({ id: 'x' }));
 
 /**
  * D1 outage：每個 query 都 reject —— checkD1 的 catch 看到的就是這個。

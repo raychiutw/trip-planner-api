@@ -7,6 +7,7 @@ import { describe, it, expect, afterEach } from 'vitest';
 import { createApp } from '../src/app';
 import type { Env } from '../src/env';
 import { createD1 } from './support/d1';
+import { tokenId } from './support/oauth-token';
 
 let d1: ReturnType<typeof createD1>;
 afterEach(() => d1?.close());
@@ -31,7 +32,7 @@ function seed() {
   raw.prepare("INSERT INTO trip_permissions (user_id, trip_id, role) VALUES ('u1', 'trip-a', 'owner')").run();
   const token = (id: string, clientId: string, scopes: string[]) =>
     raw.prepare("INSERT INTO oauth_models (name, id, payload, expires_at) VALUES ('AccessToken', ?, ?, ?)")
-      .run(id, JSON.stringify({ client_id: clientId, user_id: 'u1', scopes, grantId: `g-${id}` }), Date.now() + 3600_000);
+      .run(tokenId(id), JSON.stringify({ client_id: clientId, user_id: 'u1', scopes, grantId: `g-${id}` }), Date.now() + 3600_000);
   token('dev', 'dev-app', ['openid', 'profile', 'email', 'offline_access']);
   token('app', 'tripline-mobile', ['openid', 'profile', 'email', 'offline_access', 'trips:read', 'trips:write']);
 }

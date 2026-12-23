@@ -14,6 +14,7 @@ import {
 } from '../src/lib/oauth-contract';
 import * as contract from '../src/lib/oauth-contract';
 import { createD1 } from './support/d1';
+import { tokenId } from './support/oauth-token';
 
 let d1: ReturnType<typeof createD1>;
 let env: Env;
@@ -115,7 +116,7 @@ describe('登入碼 TTL 與 redirect_uri 約定（login 端點）', () => {
       body: new URLSearchParams({ grant_type: 'authorization_code', client_id: 'tripline-web', code, code_verifier: VERIFIER }).toString(),
     }, env);
     expect(token.status).toBe(200);
-    const row = d1.raw.prepare("SELECT payload, expires_at FROM oauth_models WHERE name = 'AuthorizationCode' AND id = ?").get(code) as { payload: string; expires_at: number };
+    const row = d1.raw.prepare("SELECT payload, expires_at FROM oauth_models WHERE name = 'AuthorizationCode' AND id = ?").get(tokenId(code)) as { payload: string; expires_at: number };
     return { expires_in, row, payload: JSON.parse(row.payload) as { grantId: string; redirect_uri: unknown } };
   }
 

@@ -16,6 +16,7 @@ import { checkDpopProof, dpopJtiInsertForToken, type DpopChecked } from './lib/d
 import { classifyDpopFailure, recordSecurityEvent, type SecurityEvent } from './lib/security-events';
 import { looksLikeAccessToken } from './lib/access-token-format';
 import type { AdapterPayload } from './lib/oauth-d1-adapter';
+import { hashedTokenId } from './lib/oauth-token-id';
 import type { AuthData } from './types';
 
 /** 合法 opaque token 的長度上限；超過直接拒絕，不打 DB。 */
@@ -46,6 +47,8 @@ async function resolveToken(
   token: string,
   dpop?: { jkt: string; jti: string; expiresAt: number },
 ): Promise<{ auth: AuthData; boundJkt: string | null; jtiFresh: boolean } | 'mcp_audience' | null> {
+  const tokenId = await hashedTokenId(token);
+  if (tokenId === null) return null;
   const select = db
     .prepare(
       `SELECT m.payload, m.expires_at, u.email AS u_email, u.status AS u_status, ca.first_party AS ca_first_party, ca.status AS ca_status
@@ -54,11 +57,11 @@ async function resolveToken(
          LEFT JOIN client_apps ca ON ca.client_id = json_extract(m.payload, '$.client_id')
         WHERE m.name = 'AccessToken' AND m.id = ?`,
     )
-    .bind(token);
+    .bind(tokenId);
   let jtiFresh = false;
   let rows: TokenRow[];
   if (dpop) {
-    const [ins, sel] = await db.batch([dpopJtiInsertForToken(db, dpop, token), select]);
+    const [ins, sel] = await db.batch([dpopJtiInsertForToken(db, dpop, tokenId), select]);
     jtiFresh = (ins?.meta?.changes ?? 0) === 1;
     rows = (sel?.results ?? []) as TokenRow[];
   } else {

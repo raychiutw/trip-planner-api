@@ -134,7 +134,7 @@ export async function registerDpopJti(db: Env['DB'], v: { jkt: string; jti: stri
  * 只有在該 token 存在、未過期且綁定的金鑰就是這把（jkt）時才寫入，所以 token 無效或金鑰不符的請求不會留下 jti。
  * changes=1 才是首次使用；0 = 重放（呼叫端要先確認 token 有效，才能把 0 解讀為重放）。
  */
-export function dpopJtiInsertForToken(db: Env['DB'], v: { jkt: string; jti: string; expiresAt: number }, accessToken: string, now = Date.now()) {
+export function dpopJtiInsertForToken(db: Env['DB'], v: { jkt: string; jti: string; expiresAt: number }, accessTokenId: string, now = Date.now()) {
   return db
     .prepare(
       `INSERT INTO oauth_models (name, id, payload, expires_at)
@@ -142,7 +142,7 @@ export function dpopJtiInsertForToken(db: Env['DB'], v: { jkt: string; jti: stri
        WHERE EXISTS (SELECT 1 FROM oauth_models WHERE name = 'AccessToken' AND id = ? AND expires_at >= ? AND json_extract(payload, '$.cnf.jkt') = ?)
        ON CONFLICT(name, id) DO NOTHING`,
     )
-    .bind(JTI_MODEL, dpopJtiId(v), v.expiresAt, accessToken, now, v.jkt);
+    .bind(JTI_MODEL, dpopJtiId(v), v.expiresAt, accessTokenId, now, v.jkt);
 }
 
 /**

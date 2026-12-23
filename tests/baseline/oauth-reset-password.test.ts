@@ -10,6 +10,7 @@ import { mockEnv } from './helpers';
 import { createApi } from './http';
 import { hashPassword, verifyPassword } from '../../src/lib/password';
 import { sha256Base64 } from '../../src/lib/utils';
+import { storedId, tokenId } from '../support/oauth-token';
 
 const PREFIX = 'oauth-reset-test';
 const OLD_PASSWORD = 'old-password-12345';
@@ -32,7 +33,7 @@ afterEach(() => {
 });
 
 afterAll(async () => {
-  for (const id of tokenIds) await db.prepare("DELETE FROM oauth_models WHERE name = 'PasswordReset' AND id = ?").bind(id).run();
+  for (const id of tokenIds) await db.prepare("DELETE FROM oauth_models WHERE name = 'PasswordReset' AND id = ?").bind(tokenId(id)).run();
   for (const id of userIds) {
     await db.prepare('DELETE FROM session_devices WHERE user_id = ?').bind(id).run();
     await db.prepare('DELETE FROM auth_audit_log WHERE user_id = ?').bind(id).run();
@@ -73,7 +74,7 @@ async function seedToken(u: { id: string; email: string }, opts: { expiresAt?: n
     ...(opts.used !== undefined ? { used: opts.used } : {}),
   };
   await db.prepare("INSERT INTO oauth_models (name, id, payload, expires_at) VALUES ('PasswordReset', ?, ?, ?)")
-    .bind(id, JSON.stringify(payload), opts.expiresAt ?? Date.now() + 30 * 60_000).run();
+    .bind(tokenId(id), JSON.stringify(payload), opts.expiresAt ?? Date.now() + 30 * 60_000).run();
   tokenIds.push(id);
   return id;
 }
@@ -94,7 +95,7 @@ const storedHash = async (userId: string, provider = 'local') =>
     .first<{ password_hash: string | null }>())?.password_hash ?? null;
 
 const tokenPayload = async (id: string) =>
-  JSON.parse((await db.prepare("SELECT payload FROM oauth_models WHERE name = 'PasswordReset' AND id = ?").bind(id).first<{ payload: string }>())!.payload) as Record<string, unknown>;
+  JSON.parse((await db.prepare("SELECT payload FROM oauth_models WHERE name = 'PasswordReset' AND id = ?").bind(tokenId(id)).first<{ payload: string }>())!.payload) as Record<string, unknown>;
 
 const mailerStub = (response: Response) => {
   const fetchMock = vi.fn().mockResolvedValue(response);
@@ -153,14 +154,14 @@ describe('POST /api/oauth/reset-password', () => {
     const seedTok = async (name: string, uid: string) => {
       const id = `${PREFIX}-${name}-${++seq}`;
       await db.prepare('INSERT INTO oauth_models (name, id, payload, expires_at) VALUES (?, ?, ?, ?)')
-        .bind(name, id, JSON.stringify({ user_id: uid, grantId: `g-${id}` }), Date.now() + 600_000).run();
+        .bind(name, storedId(name, id), JSON.stringify({ user_id: uid, grantId: `g-${id}` }), Date.now() + 600_000).run();
       return id;
     };
     const mineA = await seedTok('AccessToken', u.id);
     const mineR = await seedTok('RefreshToken', u.id);
     const theirs = await seedTok('AccessToken', other.id);
     const present = async (name: string, id: string) =>
-      !!(await db.prepare('SELECT 1 AS x FROM oauth_models WHERE name = ? AND id = ?').bind(name, id).first());
+      !!(await db.prepare('SELECT 1 AS x FROM oauth_models WHERE name = ? AND id = ?').bind(name, storedId(name, id)).first());
 
     const res = await reset({ token, password: 'new-secure-password-123' });
     expect(res.status).toBe(200);
@@ -186,7 +187,7 @@ describe('POST /api/oauth/reset-password', () => {
     expect(await present('AccessToken', mineA)).toBe(false);
     expect(await present('RefreshToken', mineR)).toBe(false);
     expect(await present('AccessToken', theirs)).toBe(true);
-    await db.prepare("DELETE FROM oauth_models WHERE id = ?").bind(theirs).run();
+    await db.prepare("DELETE FROM oauth_models WHERE id = ?").bind(tokenId(theirs)).run();
     // 不自動登入：回應沒有 cookie、沒有 token 欄位
     expect(res.headers.get('Set-Cookie')).toBeNull();
     expect(Object.keys(json).sort()).toEqual(['message', 'ok']);

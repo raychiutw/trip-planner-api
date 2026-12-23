@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createD1 } from './support/d1';
+import { storedId, tokenId } from './support/oauth-token';
 
 let d1: ReturnType<typeof createD1>;
 afterEach(() => d1?.close());
@@ -31,7 +32,7 @@ function seedBefore() {
   raw.prepare("UPDATE client_apps SET redirect_uris = json_insert(redirect_uris, '$[#]', ?) WHERE client_id = ?").run(OPERATOR_CB, UAT);
   const model = (name: string, id: string, clientId: string) =>
     raw.prepare('INSERT INTO oauth_models (name, id, payload, expires_at) VALUES (?, ?, ?, ?)').run(
-      name, id, JSON.stringify({ client_id: clientId, user_id: 'u1', scopes: ['openid'], grantId: `g-${id}` }), Date.now() + 3600_000,
+      name, storedId(name, id), JSON.stringify({ client_id: clientId, user_id: 'u1', scopes: ['openid'], grantId: `g-${id}` }), Date.now() + 3600_000,
     );
   model('Consent', `u1:${UAT}`, UAT);
   model('AccessToken', 'uat-tok', UAT);
@@ -59,7 +60,7 @@ describe('0112 tripline-mobile-uat 改名 tripline-mobile-beta', () => {
   it('舊 UAT client 的同意與 token 一併清除；其他 client 不受影響', () => {
     seedBefore();
     d1.applyMigrationsAfter(111);
-    expect(models()).toEqual(['tripline-mobile:prod-tok']);
+    expect(models()).toEqual([`tripline-mobile:${tokenId('prod-tok')}`]);
   });
 
   it('冪等：再套一次不改動', () => {

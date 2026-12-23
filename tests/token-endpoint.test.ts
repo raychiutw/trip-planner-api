@@ -8,6 +8,7 @@ import { createApp } from '../src/app';
 import type { Env } from '../src/env';
 import { hashPassword } from '../src/lib/password';
 import { createD1 } from './support/d1';
+import { tokenId } from './support/oauth-token';
 
 let d1: ReturnType<typeof createD1>;
 let env: Env;
@@ -34,7 +35,7 @@ const NOW = Date.now();
 
 function seedCode(code: string, over: Record<string, unknown> = {}, expiresAt = NOW + 60_000) {
   const payload = { client_id: 'web', user_id: 'u1', redirect_uri: 'https://app.example/cb', scopes: ['openid', 'profile'], code_challenge: CHALLENGE, code_challenge_method: 'S256', ...over };
-  d1.raw.prepare("INSERT INTO oauth_models (name, id, payload, expires_at) VALUES ('AuthorizationCode', ?, ?, ?)").run(code, JSON.stringify(payload), expiresAt);
+  d1.raw.prepare("INSERT INTO oauth_models (name, id, payload, expires_at) VALUES ('AuthorizationCode', ?, ?, ?)").run(tokenId(code), JSON.stringify(payload), expiresAt);
 }
 function rows(name: string) {
   return d1.raw.prepare('SELECT id, payload FROM oauth_models WHERE name = ?').all(name) as { id: string; payload: string }[];
@@ -265,7 +266,7 @@ describe('refresh_token 輪替', () => {
   it('缺 / 不存在 / 過期的 refresh_token', async () => {
     expect((await err(await post(rt('')))).error).toBe('invalid_request');
     expect((await err(await post(rt('nope')))).error).toBe('invalid_grant');
-    d1.raw.prepare("INSERT INTO oauth_models (name, id, payload, expires_at) VALUES ('RefreshToken', 'exp', ?, ?)").run(JSON.stringify({ client_id: 'web', user_id: 'u1', scopes: ['openid'], grantId: 'g' }), NOW - 1);
+    d1.raw.prepare("INSERT INTO oauth_models (name, id, payload, expires_at) VALUES ('RefreshToken', ?, ?, ?)").run(tokenId('exp'), JSON.stringify({ client_id: 'web', user_id: 'u1', scopes: ['openid'], grantId: 'g' }), NOW - 1);
     expect((await err(await post(rt('exp')))).error).toBe('invalid_grant');
   });
   it('access token 的 id 不能當 refresh token 用', async () => {

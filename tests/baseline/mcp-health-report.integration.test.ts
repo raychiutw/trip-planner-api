@@ -4,6 +4,7 @@ import { createTestDb, disposeMiniflare } from './setup';
 import { mockEnv, seedTrip, userIdFor } from './helpers';
 import { sessionFor } from './account-session-helper';
 import { createApi, type Api } from './http';
+import { tokenId } from '../support/oauth-token';
 
 const OWNER = 'mcp-hr-owner@test.com';
 const VIEWER = 'mcp-hr-viewer@test.com';
@@ -169,7 +170,7 @@ describe('saveHealthReport', () => {
     const clientId = 'https://bot.example/client.json';
     await db.prepare("INSERT OR REPLACE INTO oauth_cimd_clients (client_id, client_name, redirect_uris, fetched_at, expires_at) VALUES (?, 'Claude', '[]', 0, 9e15)").bind(clientId).run();
     const tok = 'mcp-hr-oauth-token';
-    await db.prepare("INSERT OR REPLACE INTO oauth_models (name, id, payload, expires_at) VALUES ('AccessToken', ?, ?, ?)").bind(tok, JSON.stringify({
+    await db.prepare("INSERT OR REPLACE INTO oauth_models (name, id, payload, expires_at) VALUES ('AccessToken', ?, ?, ?)").bind(tokenId(tok), JSON.stringify({
       client_id: clientId, user_id: userIdFor(OWNER), scopes: ['trips:write'], grantId: 'grant-hr', aud: 'https://test.com/mcp', trip_range: { kind: 'all' },
     }), Date.now() + 3600_000).run();
     const client = await connect(tok);

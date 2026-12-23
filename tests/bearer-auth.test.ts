@@ -9,6 +9,7 @@ import { hasTripScope } from '../src/lib/permissions';
 import type { Env } from '../src/env';
 import type { AuthData } from '../src/types';
 import { createD1 } from './support/d1';
+import { storedId } from './support/oauth-token';
 
 let d1: ReturnType<typeof createD1>;
 let env: Env;
@@ -20,7 +21,7 @@ function seedUser(id = 'u1', email = 'Alice@Example.com', status = 'active') {
   d1.raw.prepare('INSERT INTO users (id, email, status) VALUES (?, ?, ?)').run(id, email, status);
 }
 function seedToken(id: string, payload: Record<string, unknown>, expiresAtMs = NOW + 3600_000, name = 'AccessToken') {
-  d1.raw.prepare('INSERT INTO oauth_models (name, id, payload, expires_at) VALUES (?, ?, ?, ?)').run(name, id, JSON.stringify(payload), expiresAtMs);
+  d1.raw.prepare('INSERT INTO oauth_models (name, id, payload, expires_at) VALUES (?, ?, ?, ?)').run(name, storedId(name, id), JSON.stringify(payload), expiresAtMs);
 }
 const userToken = { client_id: 'web', user_id: 'u1', scopes: ['openid'], grantId: 'g1' };
 

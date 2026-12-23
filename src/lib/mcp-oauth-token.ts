@@ -13,6 +13,7 @@
  * 每個請求即時查表（#111）：撤銷（刪列）、過期、使用者停權或刪除（erasure 依 user_id 清 oauth_models）都立即失效。
  */
 import type { AuthData, TripRange } from '../types';
+import { hashedTokenId } from './oauth-token-id';
 import { ACCESS_SCOPES } from './permissions';
 
 /** access token 1 小時（MCP Security Considerations：SHOULD 短效）。 */
@@ -47,6 +48,8 @@ interface Row { payload: string; expires_at: number; u_email: string | null; u_s
  * 查無、過期、audience 不是 `resource`、綁 DPoP（/mcp 只收 Bearer）、使用者不存在或停權 → null。
  */
 export async function resolveMcpOAuthToken(db: D1Database, token: string, resource: string, now = Date.now()): Promise<AuthData | null> {
+  const tokenId = await hashedTokenId(token);
+  if (tokenId === null) return null;
   const row = await db
     .prepare(
       `SELECT m.payload, m.expires_at, u.email AS u_email, u.status AS u_status,
@@ -57,7 +60,7 @@ export async function resolveMcpOAuthToken(db: D1Database, token: string, resour
          LEFT JOIN oauth_cimd_clients cc ON cc.client_id = json_extract(m.payload, '$.client_id')
         WHERE m.name = 'AccessToken' AND m.id = ?`,
     )
-    .bind(token)
+    .bind(tokenId)
     .first<Row>();
   if (!row || row.expires_at < now) return null;
   let p: Record<string, unknown>;

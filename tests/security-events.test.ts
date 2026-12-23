@@ -9,6 +9,7 @@ import type { Env } from '../src/env';
 import { hashPassword } from '../src/lib/password';
 import { createD1 } from './support/d1';
 import { athOf, newKey, proof } from './support/dpop';
+import { tokenId } from './support/oauth-token';
 
 let d1: ReturnType<typeof createD1>;
 let env: Env;
@@ -37,7 +38,7 @@ afterEach(() => { d1.close(); vi.unstubAllGlobals(); vi.useRealTimers(); vi.rest
 
 function token(id: string, userId: string, extra: Record<string, unknown> = {}) {
   d1.raw.prepare("INSERT INTO oauth_models (name, id, payload, expires_at) VALUES ('AccessToken', ?, ?, ?)")
-    .run(id, JSON.stringify({ client_id: 'web', user_id: userId, scopes: ['trips:read', 'trips:write'], grantId: `g-${id}`, ...extra }), Date.now() + 3600_000);
+    .run(tokenId(id), JSON.stringify({ client_id: 'web', user_id: userId, scopes: ['trips:read', 'trips:write'], grantId: `g-${id}`, ...extra }), Date.now() + 3600_000);
 }
 const events = (type?: string) => (type ? d1.raw.prepare('SELECT event_type, outcome, user_id, client_id, failure_reason, metadata FROM auth_audit_log WHERE event_type = ? ORDER BY id').all(type) : d1.raw.prepare('SELECT event_type, outcome, user_id, client_id, failure_reason, metadata FROM auth_audit_log ORDER BY id').all()) as { event_type: string; outcome: string; user_id: string | null; client_id: string | null; failure_reason: string | null; metadata: string | null }[];
 const auditDump = () => JSON.stringify(d1.raw.prepare('SELECT * FROM auth_audit_log').all());

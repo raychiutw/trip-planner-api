@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { createApp } from '../src/app';
 import type { Env } from '../src/env';
 import { createD1 } from './support/d1';
+import { tokenId } from './support/oauth-token';
 
 let d1: ReturnType<typeof createD1>;
 afterEach(() => d1?.close());
@@ -22,8 +23,8 @@ function seed(clientId: string) {
     raw.prepare("INSERT INTO trips (id, name, owner_user_id, published) VALUES (?, ?, 'u1', 0)").run(id, id);
     raw.prepare("INSERT INTO trip_permissions (user_id, trip_id, role) VALUES ('u1', ?, 'owner')").run(id);
   }
-  raw.prepare("INSERT INTO oauth_models (name, id, payload, expires_at) VALUES ('AccessToken', 'stale', ?, ?)")
-    .run(JSON.stringify({ client_id: clientId, user_id: 'u1', scopes: [], grantId: 'g', restrict_trip: 'trip-a' }), Date.now() + 3600_000);
+  raw.prepare("INSERT INTO oauth_models (name, id, payload, expires_at) VALUES ('AccessToken', ?, ?, ?)")
+    .run(tokenId('stale'), JSON.stringify({ client_id: clientId, user_id: 'u1', scopes: [], grantId: 'g', restrict_trip: 'trip-a' }), Date.now() + 3600_000);
 }
 
 const TP = 'tripline-tp-request';

@@ -23,6 +23,7 @@ import { sessionFor } from './account-session-helper';
 import { createApi, type Api } from './http';
 import { hashPassword } from '../../src/lib/password';
 import { newKey, proof } from '../support/dpop';
+import { tokenId } from '../support/oauth-token';
 
 const ORIGIN = 'https://test.com';
 const MCP_URL = `${ORIGIN}/mcp`;
@@ -689,7 +690,7 @@ describe('403 insufficient_scope（step-up）', () => {
   async function narrowToken(): Promise<string> {
     const token = `cimd-narrow-${crypto.randomUUID()}`;
     await db.prepare('INSERT INTO oauth_models (name, id, payload, expires_at) VALUES (?, ?, ?, ?)').bind(
-      'AccessToken', token,
+      'AccessToken', tokenId(token),
       JSON.stringify({ client_id: CLAUDE_CODE_CIMD, user_id: userIdFor(OWNER), scopes: ['favorites:read'], grantId: `g-${token}`, aud: MCP_URL, trip_range: { kind: 'all' } }),
       Date.now() + 3600_000,
     ).run();

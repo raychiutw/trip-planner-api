@@ -2,6 +2,7 @@ import { describe, it, expect, afterEach } from 'vitest';
 import { createApp } from '../src/app';
 import type { Env } from '../src/env';
 import { createD1 } from './support/d1';
+import { storedId, tokenId } from './support/oauth-token';
 
 let d1: ReturnType<typeof createD1>;
 afterEach(() => d1?.close());
@@ -19,7 +20,7 @@ function seedBeforeRetire() {
             ('partner', 'public', 'Partner', '["https://p.example/cb"]', '["openid"]', 'active')`,
   ).run(TP);
   const model = (name: string, id: string, payload: Record<string, unknown>) =>
-    raw.prepare('INSERT INTO oauth_models (name, id, payload, expires_at) VALUES (?, ?, ?, ?)').run(name, id, JSON.stringify(payload), Date.now() + HOUR);
+    raw.prepare('INSERT INTO oauth_models (name, id, payload, expires_at) VALUES (?, ?, ?, ?)').run(name, storedId(name, id), JSON.stringify(payload), Date.now() + HOUR);
   model('Consent', `u1:${TP}`, { user_id: 'u1', client_id: TP, scopes: ['openid', 'profile'], grantedAt: 1 });
   model('AccessToken', 'tp-restricted', { client_id: TP, user_id: 'u1', scopes: [], grantId: 'g-tp', restrict_trip: 'trip-1' });
   model('RefreshToken', 'tp-refresh', { client_id: TP, user_id: 'u1', scopes: [], grantId: 'g-tp' });
@@ -58,11 +59,11 @@ describe('0110 停用 tripline-tp-request', () => {
   it('不刪除既有授權資料：tp-request 的同意與 token 列保留', () => {
     seedBeforeRetire();
     d1.applyMigrationsAfter(109);
-    const left = d1.raw.prepare("SELECT name, id FROM oauth_models WHERE json_extract(payload, '$.client_id') = ? ORDER BY id").all(TP);
+    const left = d1.raw.prepare("SELECT name, id FROM oauth_models WHERE json_extract(payload, '$.client_id') = ? ORDER BY name").all(TP);
     expect(left).toEqual([
-      { name: 'RefreshToken', id: 'tp-refresh' },
-      { name: 'AccessToken', id: 'tp-restricted' },
+      { name: 'AccessToken', id: tokenId('tp-restricted') },
       { name: 'Consent', id: `u1:${TP}` },
+      { name: 'RefreshToken', id: tokenId('tp-refresh') },
     ]);
   });
 

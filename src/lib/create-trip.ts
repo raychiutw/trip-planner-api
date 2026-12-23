@@ -21,8 +21,8 @@ export interface NewTripPlan {
   lang: string;
   destinations: Array<{ name: string; lat: number | null; lng: number | null; dayQuota: number | null; subAreas: string | null; country: string | null }>;
   notes: D1PreparedStatement[];
-  days: Array<{ dayNum: number; date: string; dayOfWeek: string; label: string; hotel: FindOrCreatePoiData | null; entries: Entry[] }>;
-  segments: Array<{ fromKey: number; toKey: number; mode: string; submode: string | null; min: number | null; distanceM: number | null; source: string | null; noTravel: number | null }>;
+  days: Array<{ dayNum: number; date: string; dayOfWeek: string; label: string; entries: Entry[] }>;
+  segments: Array<{ fromKey: number; toKey: number; mode: string; submode: string | null; min: number | null; distanceM: number | null; source: string | null; noTravel: number | null; description: string | null }>;
   audit: { changedBy: string; diff: Record<string, unknown> };
   failureDetail: string;
 }
@@ -69,19 +69,15 @@ export async function createTripFromPlan(db: D1Database, plan: NewTripPlan): Pro
       onEntryId: (id, index) => { entryIds.push(id); entryIdByKey.set(keys[index]!, id); },
     });
 
-    stage = 'hotel and segments';
+    stage = 'segments';
     const tail: D1PreparedStatement[] = [];
-    for (let di = 0; di < plan.days.length; di++) {
-      const hotel = plan.days[di]!.hotel;
-      if (hotel) tail.push(db.prepare('UPDATE trip_days SET hotel_poi_id = ? WHERE id = ?').bind(await resolve(hotel), dayIds[di]!));
-    }
     for (const segment of plan.segments) {
       const from = entryIdByKey.get(segment.fromKey);
       const to = entryIdByKey.get(segment.toKey);
       if (from === undefined || to === undefined) continue;
-      tail.push(db.prepare('INSERT INTO trip_segments (trip_id, from_entry_id, to_entry_id, mode, submode, min, distance_m, source, computed_at, version, no_travel) VALUES (?,?,?,?,?,?,?,?,?,0,?)')
+      tail.push(db.prepare('INSERT INTO trip_segments (trip_id, from_entry_id, to_entry_id, mode, submode, min, distance_m, source, computed_at, version, no_travel, description) VALUES (?,?,?,?,?,?,?,?,?,0,?,?)')
         .bind(tripId, from, to, segment.mode, segment.submode, segment.min, segment.distanceM,
-          segment.source, segment.source === 'google' ? Date.now() : null, segment.noTravel));
+          segment.source, segment.source === 'google' ? Date.now() : null, segment.noTravel, segment.description));
     }
     await runChunked(db, tail);
   } catch (error) {

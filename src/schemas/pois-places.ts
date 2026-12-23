@@ -69,7 +69,7 @@ export const Pois_FavoriteUsage = z.object({
   tripName: z.string().nullable(),
   dayNum: z.number().int(),
   dayDate: z.string().nullable(),
-  entryId: z.number().int().nullable().openapi({ description: '飯店用途（trip_days.hotel_poi_id）沒有 entry，為 null' }),
+  entryId: z.number().int().nullable(),
 }).openapi('Pois_FavoriteUsage');
 
 export const Pois_FavoriteListItem = z.object({

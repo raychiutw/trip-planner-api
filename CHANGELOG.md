@@ -2,6 +2,39 @@
 
 格式依 [Keep a Changelog](https://keepachangelog.com/zh-TW/1.1.0/)。每一版寫對 api 使用者（Web、App、Bot）的影響，版號規則見 [docs/versioning.md](docs/versioning.md)。
 
+## [0.4.0] - 2026-12-24
+
+### 修正
+
+- `/api/health` 會實際確認伺服器的 Google Maps 金鑰：被 Google 拒絕時 `googleMapsKey` 回報 `rejected`、`status` 為 `degraded`，不再顯示 `ok`（trip-planner-agent#59）。
+- Google 呼叫失敗時，拒絕原因會寫進伺服器紀錄，API 回應內容不變（trip-planner-agent#59）。
+
+## [0.3.1] - 2026-12-23
+
+### 移除
+
+- 刪除資料庫中已停用的每日住宿欄位與飯店停車場關聯，API 的讀寫行為不變（trip-planner#1899）。
+
+## [0.3.0] - 2026-12-23
+
+### 新增
+
+- MCP 新增 `patchDay`、`addDay`、`shiftTripDates`、`updateTrip`、`patchTravel`、`patchEntryPoi`（需要 trips:write）、`deleteDay`（需要 trips:delete）與 `setTripPublished`（需要 trips:manage），Bot 可以修改行程的全部資料（trip-planner#1899）。
+- `PATCH /api/trips/:id/days/:num` 修改當日標題（trip-planner#1899）。
+- 交通段可以存說明（`description`，最多 200 字），重算交通時保留（trip-planner#1899）。
+- 行程、天、交通段與行程項目的 POI 都回報 `version`，寫入時可帶 `expectedVersion` 避免覆蓋別人的修改（trip-planner#1899）。
+- 行程項目的 POI 可以修改訂位連結（trip-planner#1899）。
+
+### 變更
+
+- MCP 的 `patchPoi` 只接受可查證的事實，不再能改所有行程共用的名稱、說明與備註（trip-planner#1899）。
+- 委派憑證（Bot）改行程公開狀態需要 trips:manage，刪除一天需要 trips:delete（trip-planner#1899）。
+- `saveHealthReport` 接受讀取時回傳的 `actionTarget`（trip-planner#1899）。
+
+### 移除
+
+- 每日住宿（`hotel`）與飯店停車場：讀取不再回傳，整天覆寫帶 `hotel` 會回 400。飯店是一般行程項目；匯入舊檔時自動轉成當天最後一個停留點（trip-planner#1899）。
+
 ## [0.2.1] - 2026-12-23
 
 ### 變更

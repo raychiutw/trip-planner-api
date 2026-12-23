@@ -16,6 +16,8 @@ export interface ValidationResult {
   error?: string;
 }
 
+export const MAX_DAY_LABEL_LEN = 8;
+
 /**
  * 驗證 PUT /days/:num 的 request body。
  * 回傳 { ok: true } 表示驗證通過；否則回傳 { ok: false, status, error }。
@@ -42,8 +44,8 @@ export function validateDayBody(body: DayBody): ValidationResult {
   }
 
   // label length validation (≤ 8 characters)
-  if (body.label!.length > 8) {
-    return { ok: false, status: 400, error: 'label 不得超過 8 字' };
+  if (body.label!.length > MAX_DAY_LABEL_LEN) {
+    return { ok: false, status: 400, error: `label 不得超過 ${MAX_DAY_LABEL_LEN} 字` };
   }
 
   return { ok: true, status: 200 };

@@ -46,7 +46,6 @@ beforeAll(async () => {
 afterAll(async () => {
   const marks = poiIds.map(() => '?').join(',');
   await db.prepare(`DELETE FROM audit_log WHERE table_name = 'pois' AND record_id IN (${marks})`).bind(...poiIds).run();
-  await db.prepare('UPDATE trip_days SET hotel_poi_id = NULL WHERE trip_id LIKE ?').bind('s10-pois-%').run();
   await cleanupTrips(db, ['s10-pois-%'], ['s10-pois-%']);
   await db.prepare('DELETE FROM users WHERE email LIKE ?').bind('s10-pois-%').run();
   await disposeMiniflare();
@@ -256,18 +255,6 @@ describe('DELETE /api/pois/:id — v2.27.0 trip_entry_pois cleanup', () => {
       .bind(entryId)
       .first<{ poi_id: number }>();
     expect(masterRow!.poi_id).toBe(masterPoi);
-  });
-
-  it('DELETE 被當作某天的住宿 POI → 該天 hotel_poi_id 清成 NULL', async () => {
-    const TRIP = 's10-pois-del-hotel';
-    await seedTrip(db, { id: TRIP });
-    const dayId = await getDayId(db, TRIP, 1);
-    const hotel = await newPoi({ name: 'AdmDel-Hotel', type: 'hotel' });
-    await db.prepare('UPDATE trip_days SET hotel_poi_id = ? WHERE id = ?').bind(hotel, dayId).run();
-
-    expect((await deleteAsOps(hotel)).status).toBe(200);
-    const day = await db.prepare('SELECT hotel_poi_id FROM trip_days WHERE id = ?').bind(dayId).first<{ hotel_poi_id: number | null }>();
-    expect(day!.hotel_poi_id).toBeNull();
   });
 
   it('一般使用者（即使是 trip owner）不可 DELETE master POI → 403，POI 仍在', async () => {

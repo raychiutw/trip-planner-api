@@ -1,22 +1,22 @@
-import { logAudit, auditActor } from '../../../../../lib/audit';
-import { requireAuth, requireTripReadAccess, requireTripWrite } from '../../../../../lib/permissions';
+import { logAudit, computeDiff, auditActor } from '../../../../../lib/audit';
+import { requireAuth, requireTripReadAccess, requireTripRoleWrite, requireTripWrite } from '../../../../../lib/permissions';
 import { replaceDayEntries, type BatchEntrySpec, type DayReplacementEntry } from '../../../../../lib/entry-write';
 import { AppError } from '../../../../../errors';
 import { batchFindOrCreatePois, type FindOrCreatePoiData } from '../../../../../lib/poi';
 import { resolveEntryTimes } from '../../../../../lib/time';
-import { validateDayBody, detectGarbledText } from '../../../../../lib/validate';
-import { json, parseJsonBody, getAuth, publicIfAnonymous } from '../../../../../lib/utils';
+import { MAX_DAY_LABEL_LEN, validateDayBody, detectGarbledText } from '../../../../../lib/validate';
+import { json, parseJsonBody, parseIntParam, getAuth, publicIfAnonymous } from '../../../../../lib/utils';
 import { normalizeReservation } from '../../../../../lib/reservation';
+import { batchWithTripVersion, nextDayVersion, parseExpectedVersion } from '../../../../../lib/occ';
 import type { Env } from '../../../../../env';
 import {
   assembleDay,
   fetchEntryPoisByEntries,
-  fetchHotelAndParking,
   fetchTripSegmentsMap,
 } from '../../../../../lib/day-merge';
 
 // ---------------------------------------------------------------------------
-// GET /api/trips/:id/days/:num — canonical entry POIs + contextual day POIs
+// GET /api/trips/:id/days/:num — canonical entry POIs
 // ---------------------------------------------------------------------------
 
 export const onRequestGet: PagesFunction<Env> = async (context) => {
@@ -36,8 +36,7 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
 
   const dayId = day.id as number;
 
-  // v2.29.0: trip_pois DROPPED. Hotel ← trip_days.hotel_poi_id; entry POIs ← trip_entry_pois;
-  // travel ← trip_segments; parking ← poi_relations.
+  // v2.29.0: trip_pois DROPPED. entry POIs ← trip_entry_pois; travel ← trip_segments.
   const [entriesResult, segmentsMap] = await Promise.all([
     db.prepare('SELECT * FROM trip_entries WHERE day_id = ? ORDER BY sort_order ASC').bind(dayId).all(),
     fetchTripSegmentsMap(db, id),
@@ -45,16 +44,11 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
 
   const entryRows = entriesResult.results as Record<string, unknown>[];
 
-  const hotelPoiId = day.hotel_poi_id as number | null;
-  const { poiMap, parkingMap } = await fetchHotelAndParking(db, hotelPoiId ? [hotelPoiId] : []);
-
   const entryPoisMap = await fetchEntryPoisByEntries(db, entryRows.map((e) => e.id as number));
 
   const assembled = assembleDay({
     dayRow: day,
     entries: entryRows,
-    poiMap,
-    parkingMap,
     entryPoisMap,
     segmentsMap,
   });
@@ -63,7 +57,7 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
 };
 
 // ---------------------------------------------------------------------------
-// PUT /api/trips/:id/days/:num — canonical entry POIs + contextual day POIs
+// PUT /api/trips/:id/days/:num — canonical entry POIs
 // ---------------------------------------------------------------------------
 
 type TimelineEntryBody = Record<string, unknown> & {
@@ -130,16 +124,13 @@ function validateReplacementShape(body: Record<string, unknown>): void {
     if (!Array.isArray(value)) throw new AppError('DATA_VALIDATION', `${path} 必須為陣列`);
     return value.map((item, i) => record(item, `${path}[${i}]`));
   }
+  if (body.hotel != null) throw new AppError('DATA_VALIDATION', 'hotel 已移除，飯店請放進 timeline');
   for (const field of ['date', 'dayOfWeek', 'label']) {
     if (typeof body[field] !== 'string') throw new AppError('DATA_VALIDATION', `${field} 必須為文字`);
   }
   for (const [i, entry] of records(body.timeline, 'timeline').entries()) {
     for (const field of ['stopPois', 'alternates', 'shopping']) records(entry[field], `timeline[${i}].${field}`);
     if (entry.master != null) record(entry.master, `timeline[${i}].master`);
-  }
-  if (body.hotel != null) {
-    const hotel = record(body.hotel, 'hotel');
-    records(hotel.parking, 'hotel.parking');
   }
 }
 
@@ -178,18 +169,13 @@ export const onRequestPut: PagesFunction<Env> = async (context) => {
   const currentDayVersion = day.version ?? 0;
 
   // Snapshot old data for audit
-  // v2.29.0: trip_pois DROPPED. Snapshot 只含 entries + day.hotel_poi_id。
-  const [oldDay, oldEntries] = await Promise.all([
-    db.prepare('SELECT hotel_poi_id FROM trip_days WHERE id = ?').bind(dayId).first<{ hotel_poi_id: number | null }>(),
-    db.prepare('SELECT * FROM trip_entries WHERE day_id = ? ORDER BY sort_order ASC').bind(dayId).all(),
-  ]);
-  const snapshot = JSON.stringify({ dayId, hotelPoiId: oldDay?.hotel_poi_id ?? null, entries: oldEntries.results });
+  const oldEntries = await db.prepare('SELECT * FROM trip_entries WHERE day_id = ? ORDER BY sort_order ASC').bind(dayId).all();
+  const snapshot = JSON.stringify({ dayId, entries: oldEntries.results });
 
   type DayBody = {
     date?: string;
     dayOfWeek?: string;
     label?: string;
-    hotel?: Record<string, unknown> & { shopping?: unknown[]; parking?: unknown[]; description?: unknown };
     timeline?: TimelineEntryBody[];
     /** v2.30.x (migration 0065)：Day-level OCC token。Client 帶 GET 時拿到的
      *  `version`，backend 比對 trip_days.version 不符 → 409 STALE_ENTRY，未帶
@@ -295,41 +281,9 @@ export const onRequestPut: PagesFunction<Env> = async (context) => {
 
     // Collect all POI data for batch find-or-create (eliminates N+1 sequential queries)
     const poiItems: FindOrCreatePoiData[] = [];
-    const parkingPoiIndices: number[] = [];
-    let hotelPoiIdx = -1;
     // Phase 2: entry-level POI — each timeline entry gets a poi_id FK into pois master.
     // -1 means no POI needed (empty title / placeholder entry).
     const entryPoiIdx: number[] = new Array(timeline.length).fill(-1);
-
-    // Hotel
-    if (body.hotel) {
-      const h = body.hotel;
-      hotelPoiIdx = poiItems.length;
-      // Migration 0055 (v2.25.5): hours 寫進 pois master，不再寫 trip_pois.hours。
-      poiItems.push({
-        name: (h.name as string) || '', type: 'hotel',
-        description: h.description as string,
-        hours: h.hours as string,
-        lat: h.lat as number, lng: h.lng as number, source: 'ai',
-      });
-      // v2.29.0: hotel 改寫 trip_days.hotel_poi_id (FK to pois)。
-      // hotel-specific cols (checkout/breakfast/reservation) 已 DROPPED, body 帶值會被 ignore。
-      // Hotel parking — 仍寫 poi_relations (relation_type='parking')；trip_pois.parking row 不再寫。
-      if (Array.isArray(h.parking)) {
-        for (const p of h.parking as Record<string, unknown>[]) {
-          const parkIdx = poiItems.length;
-          poiItems.push({
-            name: (p.name as string) || '停車場', type: 'parking',
-            description: p.price ? `費用：${p.price}` : null,
-            lat: p.lat as number, lng: p.lng as number, source: 'ai',
-          });
-          parkingPoiIndices.push(parkIdx);
-        }
-      }
-
-      // v2.29.0: hotel.shopping (day-level) DELETED — design 決定不遷，user 接受 data loss。
-      // body.hotel.shopping 帶值會被 ignore (frontend 已停送)。
-    }
 
     // Entry-level POI (Phase 2)：每個 timeline entry 對應一筆 pois master。
     // type 來自 body.timeline[].poi_type，預設 attraction；機場/車站請傳 transport、預訂體驗請傳 activity。
@@ -490,7 +444,6 @@ export const onRequestPut: PagesFunction<Env> = async (context) => {
     }
     await replaceDayEntries(db, {
       dayId, date: body.date!, dayOfWeek: body.dayOfWeek!, label: body.label!, entries: specs,
-      ...(hotelPoiIdx >= 0 ? { hotel: { poiId: poiIds[hotelPoiIdx]!, parkingPoiIds: parkingPoiIndices.map((i) => poiIds[i]!) } } : {}),
     });
 
     // Audit log AFTER the complete day commits (no phantom success on rollback)
@@ -519,6 +472,48 @@ export const onRequestPut: PagesFunction<Env> = async (context) => {
 };
 
 // ---------------------------------------------------------------------------
+// PATCH /api/trips/:id/days/:num — 只改當日標題
+// ---------------------------------------------------------------------------
+
+export const onRequestPatch: PagesFunction<Env> = async (context) => {
+  const auth = requireAuth(context);
+  const { id, num } = context.params as { id: string; num: string };
+  const dayNum = parseIntParam(num);
+  if (!dayNum) throw new AppError('DATA_VALIDATION', 'day_num 必須為正整數');
+  const db = context.env.DB;
+  await requireTripWrite(db, auth, id);
+
+  const body = await parseJsonBody<{ label?: unknown; expectedVersion?: unknown }>(context.request);
+  const unknown = Object.keys(body).filter((k) => k !== 'label' && k !== 'expectedVersion');
+  if (unknown.length > 0) throw new AppError('DATA_VALIDATION', `不支援的欄位：${unknown.join(', ')}`);
+  if (typeof body.label !== 'string') throw new AppError('DATA_VALIDATION', 'label 必須為文字');
+  const label = body.label.trim();
+  if (label.length > MAX_DAY_LABEL_LEN) throw new AppError('DATA_VALIDATION', `label 不得超過 ${MAX_DAY_LABEL_LEN} 字`);
+  if (detectGarbledText(label)) throw new AppError('DATA_ENCODING', 'label 包含疑似亂碼');
+  const expected = parseExpectedVersion(body.expectedVersion);
+
+  const day = await db
+    .prepare('SELECT id, label, version FROM trip_days WHERE trip_id = ? AND day_num = ?')
+    .bind(id, dayNum)
+    .first<{ id: number; label: string | null; version: number }>();
+  if (!day) throw new AppError('DATA_NOT_FOUND', '找不到該天');
+
+  const row = await db
+    .prepare(`UPDATE trip_days SET label = ?, version = version + 1, updated_at = CURRENT_TIMESTAMP
+              WHERE id = ?${expected === null ? '' : ' AND version = ?'}
+              RETURNING id, day_num, date, day_of_week, label, version`)
+    .bind(...(expected === null ? [label, day.id] : [label, day.id, expected]))
+    .first();
+  if (!row) throw new AppError('STALE_ENTRY', `expected version ${expected}, current ${day.version}`);
+
+  await logAudit(db, {
+    tripId: id, tableName: 'trip_days', recordId: day.id, action: 'update', changedBy: auditActor(auth),
+    diffJson: computeDiff({ label: day.label }, { label }),
+  });
+  return json({ day: row });
+};
+
+// ---------------------------------------------------------------------------
 // DELETE /api/trips/:id/days/:num — remove a day (cascade entries via FK)
 // ---------------------------------------------------------------------------
 //
@@ -539,8 +534,11 @@ export const onRequestDelete: PagesFunction<Env> = async (context) => {
     throw new AppError('DATA_VALIDATION', 'day_num 必須為正整數');
   }
 
+  const rawExpected = new URL(context.request.url).searchParams.get('expectedVersion');
+  const expected = parseExpectedVersion(rawExpected === null ? null : Number(rawExpected));
+
   const db = context.env.DB;
-  await requireTripWrite(db, auth, id);
+  await requireTripRoleWrite(db, auth, id, 'trips:delete');
 
   // 取目標 day + 計算 trip 共幾天（最後一天禁刪）
   const target = await db
@@ -575,17 +573,29 @@ export const onRequestDelete: PagesFunction<Env> = async (context) => {
   //
   // SQLite UNIQUE(trip_id, day_num) 在 statement end 才檢查 OK，但 D1 row-by-row
   // 檢查需要逐 row UPDATE，每 row 自己的 statement → 自然安全。
-  const { results: subsequent } = await db
-    .prepare('SELECT id, day_num FROM trip_days WHERE trip_id = ? AND day_num > ? ORDER BY day_num ASC')
-    .bind(id, dayNum)
-    .all<{ id: number; day_num: number }>();
+  const { results: days } = await db
+    .prepare('SELECT id, day_num, version FROM trip_days WHERE trip_id = ? ORDER BY day_num ASC')
+    .bind(id)
+    .all<{ id: number; day_num: number; version: number }>();
+  const dayVersion = nextDayVersion(days);
 
   // Delete + cascade + renumber must commit together; a failed renumber keeps the old day.
   const stmts: D1PreparedStatement[] = [db.prepare('DELETE FROM trip_days WHERE id = ?').bind(target.id)];
-  for (const r of subsequent ?? []) {
-    stmts.push(db.prepare('UPDATE trip_days SET day_num = ? WHERE id = ?').bind(r.day_num - 1, r.id));
+  for (const r of days.filter((d) => d.day_num > dayNum)) {
+    stmts.push(db.prepare('UPDATE trip_days SET day_num = ?, version = ? WHERE id = ?').bind(r.day_num - 1, dayVersion, r.id));
   }
-  await db.batch(stmts);
+  const [day, entries, entryPois, segments] = await Promise.all([
+    db.prepare('SELECT * FROM trip_days WHERE id = ?').bind(target.id).first(),
+    db.prepare('SELECT * FROM trip_entries WHERE day_id = ? ORDER BY sort_order ASC').bind(target.id).all(),
+    db.prepare('SELECT tep.* FROM trip_entry_pois tep JOIN trip_entries e ON e.id = tep.entry_id WHERE e.day_id = ? ORDER BY tep.entry_id, tep.sort_order').bind(target.id).all(),
+    db.prepare('SELECT s.* FROM trip_segments s JOIN trip_entries e ON e.id = s.from_entry_id WHERE e.day_id = ?').bind(target.id).all(),
+  ]);
+  const { version } = await batchWithTripVersion(db, id, expected, stmts);
 
-  return json({ ok: true, removedEntryCount });
+  await logAudit(db, {
+    tripId: id, tableName: 'trip_days', recordId: target.id, action: 'delete', changedBy: auditActor(auth),
+    snapshot: JSON.stringify({ day, entries: entries.results, entryPois: entryPois.results, segments: segments.results }),
+  });
+
+  return json({ ok: true, removedEntryCount, version });
 };

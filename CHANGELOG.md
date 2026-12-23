@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-24
+
 ### 新增
 
 - 連結預覽專用的公開端點 `GET /api/og/share/:token` 與 `GET /api/og/trips/:id`，只回行程名稱、國家、前三個目的地與日期起訖，不計瀏覽次數、不限流（trip-planner#1627）。

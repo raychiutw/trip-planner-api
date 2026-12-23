@@ -164,24 +164,21 @@ describe('poi-favorites', () => {
     api.request(method, path, { ...opts, headers: { 'CF-Connecting-IP': IP, ...(opts?.headers ?? {}) } }).then((r) => hit(key(method, route), r));
   beforeEach(() => db.prepare('DELETE FROM rate_limit_buckets WHERE bucket_key LIKE ?').bind(`%${IP}`).run());
 
-  it('GET 列表 200（含收藏的 usages，飯店用途 entryId 為 null）', async () => {
+  it('GET 列表 200（含收藏的 usages）', async () => {
     const { poiId } = await seedFavorite(owner, 'list', '備註');
     const day = await db.prepare('SELECT id FROM trip_days WHERE trip_id = ? AND day_num = 1').bind(TRIP).first<{ id: number }>();
     const entry = await db.prepare('INSERT INTO trip_entries (day_id, sort_order) VALUES (?, 7001) RETURNING id').bind(day!.id).first<{ id: number }>();
     await db.prepare('INSERT INTO trip_entry_pois (entry_id, poi_id, sort_order) VALUES (?, ?, 1)').bind(entry!.id, poiId).run();
-    await db.prepare('UPDATE trip_days SET hotel_poi_id = ? WHERE trip_id = ? AND day_num = 2').bind(poiId, TRIP).run();
     const res = await req('GET', FAVS, FAVS, { as: owner });
     expect(res.status).toBe(200);
     const body = await res.json() as Array<{ usages: Array<{ entryId: number | null }> }>;
     expectContract(S.Pois_FavoriteListResponse, body);
-    const withUsage = body.find((b) => b.usages.length === 2)!;
-    expect(withUsage.usages.map((u) => u.entryId).sort()).toEqual([entry!.id, null].sort());
+    const withUsage = body.find((b) => b.usages.length === 1)!;
+    expect(withUsage.usages[0]!.entryId).toBe(entry!.id);
   });
-  it('GET 匿名 → 401（requireAuth）；受限 token → 403', async () => {
+  it('GET 匿名 → 401（requireAuth）', async () => {
     const anon = await req('GET', FAVS, FAVS, {});
     expect(anon.status).toBe(401); await apiErr(anon, 'AUTH_REQUIRED');
-    const restricted = await req('GET', FAVS, FAVS, { as: owner, restrictTrip: TRIP });
-    expect(restricted.status).toBe(403); await apiErr(restricted, 'PERM_DENIED');
   });
 
   it('POST 201（新建與重新啟用 soft-deleted 都是同一個形狀）', async () => {
@@ -198,12 +195,10 @@ describe('poi-favorites', () => {
     expectContract(S.Pois_FavoriteRow, await again.json());
     expect(userId).toBeTruthy();
   });
-  it('POST 400／401／403／404／409／429', async () => {
+  it('POST 400／401／404／409／429', async () => {
     await apiErr(await req('POST', FAVS, FAVS, { as: owner, json: { poiId: 'x' } }), 'DATA_VALIDATION');
     const anon = await req('POST', FAVS, FAVS, { json: { poiId: 1 } });
     expect(anon.status).toBe(401); await apiErr(anon, 'AUTH_REQUIRED');
-    const restricted = await req('POST', FAVS, FAVS, { as: owner, restrictTrip: TRIP, json: { poiId: 1 } });
-    expect(restricted.status).toBe(403); await apiErr(restricted, 'PERM_DENIED');
     const missing = await req('POST', FAVS, FAVS, { as: owner, json: { poiId: 987654 } });
     expect(missing.status).toBe(404); await apiErr(missing, 'DATA_NOT_FOUND');
     const poiId = await seedPoi(db, { name: 'pp-dup-poi' });

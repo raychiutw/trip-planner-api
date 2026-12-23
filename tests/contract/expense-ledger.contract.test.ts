@@ -103,7 +103,7 @@ describe('整本讀取', () => {
     expect(n!.n).toBe(0);
   });
 
-  it('沒有顯示名稱的成員叫「旅伴」；回應不含任何 email', async () => {
+  it('沒有顯示名稱的成員用 email @ 之前的部分；回應不含完整 email', async () => {
     const T = 'led-noname-trip';
     await newTrip(T);
     await setRole(T, NONAME, 'member');
@@ -111,7 +111,7 @@ describe('整本讀取', () => {
     const text = await res.text();
     expect(text).not.toContain('@test.com');
     const body = JSON.parse(text) as Ledger;
-    expect(body.members.find((m) => m.userId === userIdFor(NONAME))!.name).toBe('旅伴');
+    expect(body.members.find((m) => m.userId === userIdFor(NONAME))!.name).toBe('led-noname');
   });
 
   it('只放行成員：匿名 401；非成員 403（已發布的行程也一樣）；只有 favorites 範圍的第三方憑證 403；行程不存在 404', async () => {
@@ -383,13 +383,13 @@ describe('支出：新增', () => {
   });
 
   it('同 id 重送回 200 與目前那筆；id 已存在於其他行程回 404', async () => {
-    const res = await putExpense(T, uuid(100), { currency: 'USD', amount: 1, payerId: ids.viewer, splitMethod: 'equal', splits: [{ memberId: ids.viewer }] });
+    const res = await putExpense(T, uuid(100), { currency: 'USD', amount: 1, payerId: ids.viewer, splitMethod: 'equal', splits: [{ memberId: ids.viewer }], date: '2027-03-01' });
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ currency: 'JPY', amount: 4800, version: 1 });
     const O = 'led-expenses-other';
     await newTrip(O);
     const oid = (await ledger(O)).members[0]!.id;
-    expect((await putExpense(O, uuid(100), { currency: 'TWD', amount: 1, payerId: oid, splitMethod: 'equal', splits: [{ memberId: oid }] })).status).toBe(404);
+    expect((await putExpense(O, uuid(100), { currency: 'TWD', amount: 1, payerId: oid, splitMethod: 'equal', splits: [{ memberId: oid }], date: '2027-03-01' })).status).toBe(404);
   });
 
   it('指定金額、百分比（萬分比）、份數都能記；金額以最小單位整數存（USD 12.34 → 1234）', async () => {
@@ -399,14 +399,14 @@ describe('支出：新增', () => {
       { splitMethod: 'shares', currency: 'JPY', amount: 1000, splits: [{ memberId: ids.owner, value: 3 }, { memberId: ids.member, value: 1 }] },
     ];
     for (const [i, c] of cases.entries()) {
-      const res = await putExpense(T, uuid(101 + i), good(S.ExpenseCreate, { payerId: ids.member, ...c }));
+      const res = await putExpense(T, uuid(101 + i), good(S.ExpenseCreate, { payerId: ids.member, date: '2027-03-01', ...c }));
       expect(res.status, c.splitMethod).toBe(201);
       expect(await res.json()).toMatchObject(c);
     }
   });
 
   it('違反分帳規則 → 400 DATA_VALIDATION 並帶 reason', async () => {
-    const base = { currency: 'JPY', amount: 1000, payerId: ids.owner, splitMethod: 'equal', splits: [{ memberId: ids.owner }] };
+    const base = { currency: 'JPY', amount: 1000, payerId: ids.owner, splitMethod: 'equal', splits: [{ memberId: ids.owner }], date: '2027-03-01' };
     const cases: Array<[Record<string, unknown>, string]> = [
       [{ currency: 'EUR' }, 'CURRENCY_NOT_ALLOWED'],
       [{ amount: 0 }, 'AMOUNT_INVALID'],
@@ -431,7 +431,7 @@ describe('支出：新增', () => {
   });
 
   it('欄位格式不符 → 400 DATA_VALIDATION', async () => {
-    const base = { currency: 'JPY', amount: 1000, payerId: ids.owner, splitMethod: 'equal', splits: [{ memberId: ids.owner }] };
+    const base = { currency: 'JPY', amount: 1000, payerId: ids.owner, splitMethod: 'equal', splits: [{ memberId: ids.owner }], date: '2027-03-01' };
     for (const patch of [
       { currency: 'BTC' }, { amount: '1000' }, { payerId: 1 }, { splits: 'all' }, { splits: [{ memberId: 1 }] }, { splits: [{ memberId: ids.owner, value: '1' }] },
       { date: '2027/03/01' }, { date: '2027-02-30' }, { category: 'drinks' }, { title: 'x'.repeat(101) }, { note: 1 },
@@ -442,7 +442,7 @@ describe('支出：新增', () => {
       expectContract(ApiError, b);
       expect(b.error.code, JSON.stringify(patch)).toBe('DATA_VALIDATION');
     }
-    for (const missing of ['currency', 'amount', 'payerId', 'splitMethod', 'splits']) {
+    for (const missing of ['currency', 'amount', 'payerId', 'splitMethod', 'splits', 'date']) {
       const body: Record<string, unknown> = { ...base };
       delete body[missing];
       bad(S.ExpenseCreate, body);
@@ -451,8 +451,22 @@ describe('支出：新增', () => {
     expect((await putExpense(T, 'nope', base)).status).toBe(400);
   });
 
+  it('日期必填：沒帶 date、date 是 null 或空字串 → 400 DATA_VALIDATION，不會建立', async () => {
+    const base = { currency: 'JPY', amount: 1000, payerId: ids.owner, splitMethod: 'equal', splits: [{ memberId: ids.owner }] };
+    for (const body of [base, { ...base, date: null }, { ...base, date: '' }]) {
+      bad(S.ExpenseCreate, body);
+      const res = await putExpense(T, uuid(203), body);
+      expect(res.status, JSON.stringify(body)).toBe(400);
+      const b = await res.json() as { error: { code: string; detail?: string } };
+      expectContract(ApiError, b);
+      expect(b.error.code).toBe('DATA_VALIDATION');
+      expect(b.error.detail).toContain('date');
+    }
+    expect((await ledger(T)).expenses.some((e) => e.id === uuid(203))).toBe(false);
+  });
+
   it('viewer、非成員、只有 trips:read 的憑證不能新增（403）；匿名 401', async () => {
-    const body = { currency: 'JPY', amount: 1000, payerId: ids.owner, splitMethod: 'equal', splits: [{ memberId: ids.owner }] };
+    const body = { currency: 'JPY', amount: 1000, payerId: ids.owner, splitMethod: 'equal', splits: [{ memberId: ids.owner }], date: '2027-03-01' };
     for (const who of [VIEWER, STRANGER]) {
       const res = await putExpense(T, uuid(202), body, who);
       expect(res.status, who).toBe(403);
@@ -462,12 +476,12 @@ describe('支出：新增', () => {
     expect((await call('PUT', ET, expenseUrl(T, uuid(202)), { json: body })).status).toBe(401);
   });
 
-  it('整本讀取依日期（沒有日期的排最後）、建立時間排序', async () => {
+  it('整本讀取依日期、建立時間排序', async () => {
     const O = 'led-expenses-order';
     await newTrip(O);
     const m = (await ledger(O)).members[0]!.id;
-    const add = (n: number, date: string | null) => putExpense(O, uuid(n), { currency: 'TWD', amount: 100, payerId: m, splitMethod: 'equal', splits: [{ memberId: m }], date });
-    for (const [n, d] of [[301, null], [302, '2027-03-05'], [303, '2027-03-01'], [304, '2027-03-05']] as const) expect((await add(n, d)).status).toBe(201);
+    const add = (n: number, date: string) => putExpense(O, uuid(n), { currency: 'TWD', amount: 100, payerId: m, splitMethod: 'equal', splits: [{ memberId: m }], date });
+    for (const [n, d] of [[301, '2027-03-09'], [302, '2027-03-05'], [303, '2027-03-01'], [304, '2027-03-05']] as const) expect((await add(n, d)).status).toBe(201);
     expect((await ledger(O)).expenses.map((e) => e.id)).toEqual([uuid(303), uuid(302), uuid(304), uuid(301)]);
   });
 });
@@ -481,7 +495,7 @@ describe('支出：修改與刪除', () => {
     const l = await ledger(T);
     a = l.members[0]!.id;
     b = l.members[1]!.id;
-    expect((await putExpense(T, uuid(400), { currency: 'JPY', amount: 3000, payerId: a, splitMethod: 'equal', splits: [{ memberId: a }, { memberId: b }], title: '晚餐' })).status).toBe(201);
+    expect((await putExpense(T, uuid(400), { currency: 'JPY', amount: 3000, payerId: a, splitMethod: 'equal', splits: [{ memberId: a }, { memberId: b }], title: '晚餐', date: '2027-03-01' })).status).toBe(201);
   });
 
   it('PATCH 只改送出的欄位，記下最後修改者，version 加 1', async () => {
@@ -506,7 +520,7 @@ describe('支出：修改與刪除', () => {
     const sb = await stale.json();
     expectContract(S.ExpenseStaleError, sb);
     expect(sb).toMatchObject({ error: { code: 'STALE_ENTRY', current: { id: uuid(400), title: '燒肉晚餐', version: 3 } } });
-    for (const body of [{ title: 'x' }, { expectedVersion: 3 }, { expectedVersion: 0, title: 'x' }]) {
+    for (const body of [{ title: 'x' }, { expectedVersion: 3 }, { expectedVersion: 0, title: 'x' }, { expectedVersion: 3, date: null }]) {
       expect((await patchExpense(T, uuid(400), body)).status, JSON.stringify(body)).toBe(400);
     }
     expect((await patchExpense(T, uuid(499), { expectedVersion: 1, title: 'x' })).status).toBe(404);
@@ -549,7 +563,7 @@ describe('帳號刪除', () => {
     await setRole(T, C, 'member');
     const cid = (await ledger(T, C)).myMemberId!;
     const oid = (await ledger(T)).myMemberId!;
-    expect((await putExpense(T, uuid(500), { currency: 'TWD', amount: 300, payerId: cid, splitMethod: 'equal', splits: [{ memberId: cid }, { memberId: oid }] }, C)).status).toBe(201);
+    expect((await putExpense(T, uuid(500), { currency: 'TWD', amount: 300, payerId: cid, splitMethod: 'equal', splits: [{ memberId: cid }, { memberId: oid }], date: '2027-03-01' }, C)).status).toBe(201);
     await eraseUserAccount(db, userIdFor(C));
     const l = await ledger(T);
     expect(l.members.find((m) => m.id === cid)).toMatchObject({ name: '要走的人', userId: null });

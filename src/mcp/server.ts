@@ -29,10 +29,11 @@ import { onRequestPost as poisEnrichPost } from '../routes/handlers/pois/@id/enr
 import { onRequestPost as shareClonePost } from '../routes/handlers/share/@token/clone';
 import { onRequestPost as tripsPost } from '../routes/handlers/trips';
 import { onRequestPost as tripsImportPost } from '../routes/handlers/trips/import';
-import { onRequestDelete as tripDelete, onRequestGet as tripGet } from '../routes/handlers/trips/@id';
+import { onRequestDelete as tripDelete, onRequestGet as tripGet, onRequestPut as tripPut } from '../routes/handlers/trips/@id';
 import { onRequestDelete as archiveDelete, onRequestPut as archivePut } from '../routes/handlers/trips/@id/archive';
-import { onRequestGet as daysGet } from '../routes/handlers/trips/@id/days';
-import { onRequestGet as daysNumGet } from '../routes/handlers/trips/@id/days/@num';
+import { onRequestGet as daysGet, onRequestPost as daysPost } from '../routes/handlers/trips/@id/days';
+import { onRequestPost as daysShiftPost } from '../routes/handlers/trips/@id/days/shift';
+import { onRequestDelete as daysNumDelete, onRequestGet as daysNumGet, onRequestPatch as daysNumPatch } from '../routes/handlers/trips/@id/days/@num';
 import { onRequestPost as daysNumEntriesPost } from '../routes/handlers/trips/@id/days/@num/entries';
 import { onRequestDelete as entryDelete, onRequestGet as entryGet, onRequestPatch as entryPatch } from '../routes/handlers/trips/@id/entries/@eid';
 import { onRequestPost as alternatesPost } from '../routes/handlers/trips/@id/entries/@eid/alternates';
@@ -40,6 +41,7 @@ import { onRequestDelete as alternateDelete } from '../routes/handlers/trips/@id
 import { onRequestPatch as alternatesReorderPatch } from '../routes/handlers/trips/@id/entries/@eid/alternates/reorder';
 import { onRequestPatch as entryMasterPatch } from '../routes/handlers/trips/@id/entries/@eid/master';
 import { onRequestPut as entryPoiIdPut } from '../routes/handlers/trips/@id/entries/@eid/poi-id';
+import { onRequestPatch as entryPoiPatch } from '../routes/handlers/trips/@id/entries/@eid/pois/@poiId';
 import { onRequestDelete as expenseMemberDelete, onRequestPatch as expenseMemberPatch, onRequestPut as expenseMemberPut } from '../routes/handlers/trips/@id/expense-members/@memberId';
 import { onRequestPatch as expenseSettingsPatch } from '../routes/handlers/trips/@id/expense-settings';
 import { onRequestDelete as expenseDelete, onRequestPatch as expensePatch, onRequestPut as expensePut } from '../routes/handlers/trips/@id/expenses/@expenseId';
@@ -58,12 +60,17 @@ import { onRequestDelete as pretripDelete, onRequestPatch as pretripPatch } from
 import { onRequestPost as reservationsPost } from '../routes/handlers/trips/@id/notes/reservations';
 import { onRequestDelete as reservationDelete, onRequestPatch as reservationPatch } from '../routes/handlers/trips/@id/notes/reservations/@rowId';
 import { onRequestPost as recomputePost } from '../routes/handlers/trips/@id/recompute-travel';
+import { onRequestPatch as segmentPatch } from '../routes/handlers/trips/@id/segments/@sid';
+import { onRequestPost as segmentsPost } from '../routes/handlers/trips/@id/segments/index';
 import { onRequestGet as sharesGet, onRequestPost as sharesPost } from '../routes/handlers/trips/@id/shares';
 import { onRequestDelete as shareDelete, onRequestPatch as sharePatch } from '../routes/handlers/trips/@id/shares/@shareId';
 import { callHandler, type HandlerCall, type LegacyHandlerFn, type McpCallerContext } from './call-handler';
 import { NOTES_PROMPT } from './notes-prompt';
 import { AppError, errorResponse } from '../errors';
 import { parseMoney, parseSplits, type SplitInput } from './expense-input';
+import { POI_TYPE_WHITELIST } from '../lib/poi';
+import { MAX_DAY_LABEL_LEN } from '../lib/validate';
+import { MAX_SEGMENT_DESCRIPTION_LEN } from '../lib/travelMode';
 import { EXPENSE_CATEGORIES } from '../lib/expense-ledger-rules';
 import type { SplitMethod } from '../lib/split-core';
 import { presentExpense, presentLedger, presentRepayment, presentSettlement } from './expense-output';
@@ -71,7 +78,7 @@ import { presentToolOutput } from './output';
 
 export type { McpCallerContext } from './call-handler';
 
-export const MCP_SERVER_INFO = { name: 'tripline', version: '0.2.0' } as const;
+export const MCP_SERVER_INFO = { name: 'tripline', version: '0.3.0' } as const;
 
 // ── 共用的輸入欄位 ────────────────────────────────────────────────────────────
 const tripId = z.string().min(1).max(100).describe('行程 id（listMyTrips 的 tripId）');
@@ -104,6 +111,39 @@ const poiPayload = z.object({
 /** 路徑片段一律編碼（tripId 等字串不能改變路徑結構）。 */
 const seg = (v: string | number) => encodeURIComponent(String(v));
 
+const destinationInput = z.object({
+  name: z.string().min(1).max(200),
+  lat: z.number().min(-90).max(90).optional(),
+  lng: z.number().min(-180).max(180).optional(),
+  day_quota: z.number().int().min(0).max(30).optional(),
+  sub_areas: z.array(z.string().max(100)).max(30).optional(),
+  country: z.string().length(2).optional().describe('ISO 3166-1 alpha-2'),
+});
+const tripVersion = z.number().int().min(0).optional().describe('樂觀鎖版本（getTrip 的 version）；不符回 STALE_ENTRY');
+const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+
+interface TravelRow {
+  type: string | null; submode: string | null; sameplace: boolean; min: number | null;
+  source: string | null; segmentId: number; toEntryId: number;
+}
+const TRAVEL_MODES = { car: 'driving', walk: 'walking', transit: 'transit' } as const;
+
+/** 找出這個行程項目到同一天下一個項目的交通段；重排後殘留、不再相鄰的段視為沒有。 */
+async function currentTravel(caller: McpCallerContext, id: string, eid: number): Promise<{ nextId: number; travel: TravelRow | null }> {
+  const res = await callHandler(h(daysGet), caller, { method: 'GET', path: `/api/trips/${seg(id)}/days`, params: { id }, query: { all: '1' } });
+  if (!res.ok) throw new HandlerFailure(res);
+  const days = (await res.json()) as Array<{ timeline: Array<{ id: number; travel: TravelRow | null }> }>;
+  for (const { timeline } of days) {
+    const i = timeline.findIndex((e) => e.id === eid);
+    if (i < 0) continue;
+    const next = timeline[i + 1];
+    if (!next) throw new AppError('DATA_VALIDATION', '這是當天最後一個行程項目，沒有下一段交通');
+    const travel = timeline[i]!.travel;
+    return { nextId: next.id, travel: travel?.toEntryId === next.id ? travel : null };
+  }
+  throw new AppError('DATA_NOT_FOUND', '找不到此行程項目');
+}
+
 // ── 工具定義 ─────────────────────────────────────────────────────────────────
 interface RestTool<S extends z.ZodObject<z.ZodRawShape>> {
   name: string;
@@ -124,6 +164,7 @@ interface RestTool<S extends z.ZodObject<z.ZodRawShape>> {
 
 const defineTool = <S extends z.ZodObject<z.ZodRawShape>>(t: RestTool<S>) => t as unknown as RestTool<z.ZodObject<z.ZodRawShape>>;
 const h = (fn: unknown) => fn as LegacyHandlerFn;
+const segmentWrite: LegacyHandlerFn = (c) => (c.request.method === 'POST' ? h(segmentsPost) : h(segmentPatch))(c);
 
 const noteRowId = z.number().int().positive().describe('筆記項目 id（getTripNotes 回傳的 id）');
 const noteVersion = z.number().int().min(0).optional().describe('樂觀鎖版本（getTripNotes 回傳的 version）；不符回 STALE_ENTRY');
@@ -246,9 +287,9 @@ const moneyInput = z.string().max(30).describe('十進位字串，例如 "100.50
 const currencyCode = z.string().max(10).describe('幣別代碼（必須是分帳設定的本國或旅行幣別）');
 const splitMethodInput = z.enum(['equal', 'exact', 'percent', 'shares']);
 const splitsInput = z.array(z.object({ memberId: entityId, value: z.string().max(30).optional() })).min(1).max(100).describe(SPLIT_RULES);
+const expenseDate = z.string().max(10).describe('YYYY-MM-DD；支出日期必填，修改時不能清掉');
 const expenseExtras = {
   title: z.string().max(100).nullable(),
-  date: z.string().max(10).nullable().describe('YYYY-MM-DD'),
   category: z.enum(EXPENSE_CATEGORIES).nullable(),
   note: z.string().max(2000).nullable(),
 };
@@ -309,7 +350,7 @@ const EXPENSE_WRITE_TOOLS = [
     description: `新增一筆支出（一次一筆）。${EXPENSE_RULES}${SPLIT_RULES}需要 trips:write，且你在該行程是擁有者或成員。`,
     input: z.object({
       tripId, expenseId: clientId('支出'), currency: currencyCode, amount: moneyInput, payerId: entityId.describe('付款的分帳成員 id'),
-      splitMethod: splitMethodInput, splits: splitsInput, ...z.object(expenseExtras).partial().shape,
+      splitMethod: splitMethodInput, splits: splitsInput, date: expenseDate, ...z.object(expenseExtras).partial().shape,
     }),
     handler: h(expensePut),
     derive: (data) => presentExpense(data),
@@ -327,7 +368,7 @@ const EXPENSE_WRITE_TOOLS = [
     input: z.object({
       tripId, expenseId: entityId, expectedVersion: expectedVersion(1),
       currency: currencyCode.optional(), amount: moneyInput.optional(), payerId: entityId.optional(),
-      splitMethod: splitMethodInput.optional(), splits: splitsInput.optional(), ...z.object(expenseExtras).partial().shape,
+      splitMethod: splitMethodInput.optional(), splits: splitsInput.optional(), date: expenseDate.optional(), ...z.object(expenseExtras).partial().shape,
     }),
     handler: h(expensePatch),
     derive: (data) => presentExpense(data),
@@ -436,7 +477,7 @@ export const TOOLS = [
   }),
   defineTool({
     name: 'getDay', title: '讀取某一天', scope: 'trips:read',
-    description: '讀取行程某一天的完整內容（飯店與 timeline，含每個行程項目的 POI）。需要 trips:read。',
+    description: '讀取行程某一天的完整內容（timeline，含每個行程項目的 POI）。需要 trips:read。',
     input: z.object({ tripId, dayNum }),
     handler: h(daysNumGet),
     call: (a) => ({ method: 'GET', path: `/api/trips/${seg(a.tripId)}/days/${a.dayNum}`, params: { id: a.tripId, num: String(a.dayNum) } }),
@@ -568,6 +609,104 @@ export const TOOLS = [
     }),
   }),
   defineTool({
+    name: 'patchEntryPoi', title: '修改行程項目的 POI 備註與訂位', scope: 'trips:write',
+    description: '修改某個行程項目底下一個 POI（正選或備選）的備註、訂位文字、訂位連結或分類，只影響這個行程。改分類後 poiId 可能改變，以回應為準。這些內容會跟著行程公開；訂位代號等私人資訊請寫在預訂筆記（addReservation）。需要 trips:write。',
+    input: z.strictObject({
+      tripId, entryId, poiId,
+      note: z.string().max(1000).nullable().optional().describe('null＝清除'),
+      reservation: z.string().max(500).nullable().optional().describe('訂位說明文字；null＝清除'),
+      reservationUrl: z.string().max(500).nullable().optional().describe('http／https 訂位連結；null＝清除'),
+      type: z.enum(POI_TYPE_WHITELIST).optional().describe('分類'),
+      expectedVersion: z.number().int().min(0).optional().describe('樂觀鎖版本（getEntry／getDay 裡這個 POI 的 version）；不符回 STALE_ENTRY'),
+    }),
+    handler: h(entryPoiPatch),
+    call: ({ tripId: id, entryId: eid, poiId: pid, reservationUrl, type, ...rest }) => ({
+      method: 'PATCH', path: `/api/trips/${seg(id)}/entries/${eid}/pois/${pid}`, params: { id, eid: String(eid), poiId: String(pid) },
+      body: { ...rest, ...(reservationUrl !== undefined ? { reservation_url: reservationUrl } : {}), ...(type !== undefined ? { poi_type: type } : {}) },
+    }),
+  }),
+  defineTool({
+    name: 'patchDay', title: '修改當日標題', scope: 'trips:write',
+    description: '修改某一天的標題（空字串＝清除）。改日期用 shiftTripDates，增刪天用 addDay／deleteDay；飯店是一般行程項目，用 addEntry 加入。需要 trips:write。',
+    input: z.strictObject({
+      tripId, dayNum, label: z.string().max(MAX_DAY_LABEL_LEN),
+      expectedVersion: z.number().int().min(0).optional().describe('樂觀鎖版本（listDays／getDay 裡這一天的 version）；不符回 STALE_ENTRY'),
+    }),
+    handler: h(daysNumPatch),
+    call: ({ tripId: id, dayNum: n, ...body }) => ({ method: 'PATCH', path: `/api/trips/${seg(id)}/days/${n}`, params: { id, num: String(n) }, body }),
+  }),
+  defineTool({
+    name: 'addDay', title: '新增一天', scope: 'trips:write',
+    description: '在行程最前（start）、最後（end）或指定日期（insert，要給 date）新增空白的一天；後面的天會順移 dayNum。需要 trips:write。',
+    input: z.strictObject({
+      tripId, position: z.enum(['start', 'end', 'insert']), date: isoDate.optional().describe('position=insert 時必填，不可與既有日期重複'), expectedVersion: tripVersion,
+    }),
+    handler: h(daysPost),
+    call: ({ tripId: id, ...body }) => ({ method: 'POST', path: `/api/trips/${seg(id)}/days`, params: { id }, body }),
+  }),
+  defineTool({
+    name: 'shiftTripDates', title: '平移行程日期', scope: 'trips:write',
+    description: '把整個行程平移到新的出發日，各天間隔不變。行程筆記（航班、住宿、預訂）與支出的日期不會跟著改，需要另外更新。需要 trips:write。',
+    input: z.strictObject({ tripId, startDate: isoDate.describe('新的第 1 天日期'), expectedVersion: tripVersion }),
+    handler: h(daysShiftPost),
+    call: ({ tripId: id, ...body }) => ({ method: 'POST', path: `/api/trips/${seg(id)}/days/shift`, params: { id }, body }),
+  }),
+  defineTool({
+    name: 'updateTrip', title: '修改行程資料', scope: 'trips:write',
+    description: '修改行程的標題、說明、國家、目的地或語言（只帶要改的欄位）。destinations 是整份取代，要保留的目的地也要一起給。公開與否用 setTripPublished。需要 trips:write。',
+    input: z.strictObject({
+      tripId,
+      title: z.string().min(1).max(200).optional(),
+      description: z.string().max(2000).optional(),
+      countries: z.string().max(100).optional().describe('ISO 3166-1 alpha-2 國家代碼，多個以逗號分隔；空字串＝清除'),
+      destinations: z.array(destinationInput).max(30).optional(),
+      lang: z.enum(['zh-TW', 'en', 'ja']).optional(),
+      expectedVersion: tripVersion,
+    }),
+    handler: h(tripPut),
+    call: ({ tripId: id, ...body }) => ({ method: 'PUT', path: `/api/trips/${seg(id)}`, params: { id }, body }),
+  }),
+  defineTool({
+    name: 'patchTravel', title: '修改交通段', scope: 'trips:write',
+    description: `修改某個行程項目到同一天下一個項目的交通。給 min 會鎖定分鐘數，recomputeTravel 不會覆蓋；auto=true 恢復自動計算；samePlace=true 標為同一地點、免交通。距離由系統計算。desc 寫班次等說明（例如「10:05 特急」，最多 ${MAX_SEGMENT_DESCRIPTION_LEN} 字），會跟著行程公開，訂位代號請寫在預訂筆記。需要 trips:write。`,
+    input: z.strictObject({
+      tripId, entryId: entryId.describe('出發的行程項目 id'),
+      type: z.enum(['car', 'walk', 'transit']).optional(),
+      submode: z.string().max(20).nullable().optional().describe('type=transit 的細分：monorail、bus、metro、train、hsr 或自由文字'),
+      min: z.number().int().min(1).max(1440).optional().describe('分鐘數（手動鎖定）'),
+      auto: z.literal(true).optional().describe('恢復自動計算；不能與 min 同時給'),
+      samePlace: z.literal(true).optional().describe('同一地點、免交通；不能與 type、submode、min、auto 同時給'),
+      desc: z.string().max(MAX_SEGMENT_DESCRIPTION_LEN).nullable().optional().describe('交通說明；null＝清除，沒帶＝保留'),
+      expectedVersion: z.number().int().min(0).optional().describe('樂觀鎖版本（getDay 裡 travel.version）；不符回 STALE_ENTRY'),
+    }),
+    handler: h(segmentWrite),
+    call: async ({ tripId: id, entryId: eid, type, submode, min, auto, samePlace, desc, expectedVersion: expected }, caller): Promise<HandlerCall> => {
+      const changesRoute = type !== undefined || submode !== undefined || min !== undefined || auto === true;
+      if (min !== undefined && auto) throw new AppError('DATA_VALIDATION', 'min 與 auto 不能同時給');
+      if (samePlace && changesRoute) throw new AppError('DATA_VALIDATION', 'samePlace 不能與 type、submode、min、auto 同時給');
+      if (!samePlace && !changesRoute && desc === undefined) throw new AppError('DATA_VALIDATION', '沒有要修改的欄位');
+      const { nextId, travel } = await currentTravel(caller, id, eid);
+      if (!travel && expected !== undefined) throw new AppError('STALE_ENTRY', '交通段已不存在，請重新讀取');
+      const body: Record<string, unknown> = { ...(desc !== undefined ? { description: desc } : {}) };
+      if (samePlace) body.noTravel = true;
+      else if (changesRoute || !travel) {
+        const mode = type ?? (submode ? 'transit' : travel?.type);
+        if (!mode) throw new AppError('DATA_VALIDATION', '這一段還沒有交通方式，請一起給 type');
+        const keepMin = !auto && min === undefined && travel?.source === 'manual' && mode === travel.type ? travel.min : undefined;
+        body.mode = TRAVEL_MODES[mode as keyof typeof TRAVEL_MODES];
+        if (submode !== undefined) body.submode = submode;
+        if (min !== undefined || keepMin) body.min = min ?? keepMin;
+      }
+      if (!travel) {
+        return { method: 'POST', path: `/api/trips/${seg(id)}/segments`, params: { id }, body: { ...body, from_entry_id: eid, to_entry_id: nextId } };
+      }
+      return {
+        method: 'PATCH', path: `/api/trips/${seg(id)}/segments/${travel.segmentId}`, params: { id, sid: String(travel.segmentId) },
+        body: { ...body, ...(expected !== undefined ? { expectedVersion: expected } : {}) },
+      };
+    },
+  }),
+  defineTool({
     name: 'recomputeTravel', title: '重算交通', scope: 'trips:write',
     description: '調整行程項目後，重算指定那一天（或 all）的移動時間與距離。每次最多算 30 段；回應有 nextFrom 代表還沒算完，用同樣的 day 加上 from=nextFrom 再呼叫，直到回應沒有 nextFrom。需要 trips:write。',
     input: z.object({ tripId, day: z.union([dayNum, z.literal('all')]), from: z.string().regex(/^\d+-\d+$/).optional() }),
@@ -576,13 +715,10 @@ export const TOOLS = [
   }),
   defineTool({
     name: 'patchPoi', title: '更新 POI', scope: 'trips:write',
-    description: '更新 POI 的資料（POI 必須屬於該行程；資料應來自 poiSearch／enrichPoi）。需要 trips:write。',
+    description: '更新 POI 可查證的事實（地址、電話、營業時間、座標等；POI 必須屬於該行程，資料應來自 poiSearch／enrichPoi）。POI 由所有行程共用；備註、訂位與分類用 patchEntryPoi，名稱不對代表掛錯 POI，用 setEntryPoi 更換。需要 trips:write。',
     input: z.object({
       tripId, poiId,
-      fields: z.object({
-        name: z.string().min(1).max(200).optional(),
-        description: z.string().max(2000).nullable().optional(),
-        note: z.string().max(2000).nullable().optional(),
+      fields: z.strictObject({
         address: z.string().max(500).nullable().optional(),
         phone: z.string().max(50).nullable().optional(),
         email: z.string().max(200).nullable().optional(),
@@ -631,13 +767,7 @@ export const TOOLS = [
       description: z.string().max(2000).optional(),
       countries: z.string().max(100).optional().describe('ISO 3166-1 alpha-2 國家代碼，多個以逗號分隔（如 JP,KR）；必須在 GET /api/currencies 的國家清單內；沒給就留空'),
       lang: z.enum(['zh-TW', 'en', 'ja']).optional(),
-      destinations: z.array(z.object({
-        name: z.string().min(1).max(200),
-        lat: z.number().min(-90).max(90).optional(),
-        lng: z.number().min(-180).max(180).optional(),
-        day_quota: z.number().int().min(0).max(30).optional(),
-        sub_areas: z.array(z.string().max(100)).max(30).optional(),
-      })).max(30).optional(),
+      destinations: z.array(destinationInput).max(30).optional(),
     }),
     handler: h(tripsPost),
     call: (a) => ({ method: 'POST', path: '/api/trips', body: a }),
@@ -681,6 +811,13 @@ export const TOOLS = [
     input: z.object({ tripId, entryId }),
     handler: h(entryDelete),
     call: (a) => ({ method: 'DELETE', path: `/api/trips/${seg(a.tripId)}/entries/${a.entryId}`, params: { id: a.tripId, eid: String(a.entryId) } }),
+  }),
+  defineTool({
+    name: 'deleteDay', title: '刪除一天', scope: 'trips:delete', destructive: true,
+    description: '刪除某一天，連同當天所有行程項目，無法復原；後面的天 dayNum 順移，日期不變。行程至少要保留 1 天。刪除前請先跟使用者確認，並帶 expectedVersion 避免刪錯天。需要 trips:delete。',
+    input: z.strictObject({ tripId, dayNum, expectedVersion: tripVersion }),
+    handler: h(daysNumDelete),
+    call: (a) => ({ method: 'DELETE', path: `/api/trips/${seg(a.tripId)}/days/${a.dayNum}`, params: { id: a.tripId, num: String(a.dayNum) }, query: { expectedVersion: a.expectedVersion } }),
   }),
   defineTool({
     name: 'removeAlternate', title: '移除備選 POI', scope: 'trips:delete', destructive: true,
@@ -742,6 +879,16 @@ export const TOOLS = [
     input: z.object({ tripId, email: z.string().email().max(254) }),
     handler: h(invitationsRevokePost),
     call: (a) => ({ method: 'POST', path: '/api/invitations/revoke', body: { tripId: a.tripId, email: a.email } }),
+  }),
+  defineTool({
+    name: 'setTripPublished', title: '公開或取消公開行程', scope: 'trips:manage',
+    description: 'published=true 後，任何人不用登入就能看到整個行程，包括每個項目的備註與訂位說明（行程筆記不公開）。公開前請先跟使用者確認。需要 trips:manage。',
+    input: z.strictObject({ tripId, published: z.boolean(), expectedVersion: tripVersion }),
+    handler: h(tripPut),
+    call: (a) => ({
+      method: 'PUT', path: `/api/trips/${seg(a.tripId)}`, params: { id: a.tripId },
+      body: { published: a.published ? 1 : 0, ...(a.expectedVersion !== undefined ? { expectedVersion: a.expectedVersion } : {}) },
+    }),
   }),
   defineTool({
     name: 'listShares', title: '分享連結列表', scope: 'trips:manage', readOnly: true,

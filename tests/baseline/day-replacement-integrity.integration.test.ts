@@ -36,7 +36,6 @@ async function read(tripId: string) {
 }
 function replacement(prefix: string, count = 2) {
   return { date: '2026-09-22', dayOfWeek: '二', label: prefix,
-    hotel: { name: `${prefix}飯店`, parking: [{ name: `${prefix}停車場` }] },
     timeline: Array.from({ length: count }, (_, i) => ({ time: '09:00', stopPois: [
       { name: `${prefix}景點${i}`, type: 'attraction', note: '正選備註', reservation: '已預訂', reservationUrl: 'https://example.com/master' },
       { name: `${prefix}備選${i}`, type: 'restaurant', note: '備選備註', reservation: '待確認', reservationUrl: 'https://example.com/alt' },
@@ -71,8 +70,6 @@ function failingApi(match: RegExp, occurrence = 1): Api {
 describe('整天替換的完整性', () => {
   it.each([
     { phase: 'entry', sql: /INSERT INTO trip_entries/, occurrence: 2, count: 2 },
-    { phase: 'hotel', sql: /UPDATE trip_days SET hotel_poi_id/, occurrence: 1, count: 2 },
-    { phase: 'parking', sql: /INSERT.*INTO poi_relations/, occurrence: 1, count: 2 },
     { phase: 'large', sql: /INSERT.*INTO trip_entry_pois/, occurrence: 101, count: 60 },
   ])('$phase 階段失敗仍完整保留 $count 筆舊 entry，重試得到完整新 day', async ({ phase, sql, occurrence, count }) => {
     const tripId = `replace-phase-${phase}`;
@@ -111,8 +108,7 @@ describe('整天替換的完整性', () => {
     { timeline: [{ stopPois: [{ poiId: -1 }] }] },
     { timeline: [{ stopPois: [{ poiId: 99999999 }] }] },
     { timeline: [{ stopPois: [{ name: '無效類型', type: 'spaceship' }] }] },
-    { hotel: { name: { invalid: true } } },
-    { hotel: { name: '有問題的飯店', parking: [null] } },
+    { hotel: { name: '已移除的每日住宿' } },
   ])('無效輸入 %j 回 400，保留完整舊內容', async (invalid) => {
     const tripId = `replace-invalid-${crypto.randomUUID()}`;
     await seed(tripId);
@@ -151,6 +147,6 @@ describe('整天替換的完整性', () => {
     expect(await read(tripId)).toMatchObject({ label: '新', timeline: [
       { master: { name: '新景點0', note: '正選備註', reservation: '已預訂' }, alternates: [{ name: '新備選0', note: '備選備註', reservation: '待確認' }] },
       { master: { name: '新景點1' }, alternates: [{ name: '新備選1' }] },
-    ], hotel: { name: '新飯店', parking: [{ name: '新停車場' }] } });
+    ] });
   });
 });

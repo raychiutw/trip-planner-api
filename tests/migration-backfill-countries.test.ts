@@ -1,5 +1,7 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import { createD1 } from './support/d1';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 let d1: ReturnType<typeof createD1>;
 afterEach(() => d1?.close());
@@ -110,9 +112,10 @@ describe('0118 依地點的地址與經緯度回填國家', () => {
     addPois([{ id: 1, address: '110台灣臺北市信義區西村里信義路五段No. 7號' }, { id: 2, lat: 26.4425, lng: 127.7734 }]);
     addTrip('t1', 'KR', [{ pois: [1, 1, 2] }]);
     d1.raw.prepare("INSERT INTO trip_expense_settings (trip_id, travel_currencies, version) VALUES ('t1', '[\"JPY\"]', 0)").run();
-    d1.applyMigrationsAfter(117);
+    const sql = readFileSync(join(__dirname, '../migrations/0118_backfill_poi_and_trip_countries.sql'), 'utf8');
+    d1.raw.exec(sql);
     const first = { pois: countryOf(), trips: countriesOf() };
-    d1.applyMigrationsAfter(117);
+    d1.raw.exec(sql);
     expect({ pois: countryOf(), trips: countriesOf() }).toEqual(first);
     expect(first.trips).toEqual({ t1: 'TW,JP' });
     expect(d1.raw.prepare('SELECT travel_currencies, version FROM trip_expense_settings').all()).toEqual([{ travel_currencies: '["JPY"]', version: 0 }]);

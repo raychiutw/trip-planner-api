@@ -6,7 +6,7 @@
 import { AppError } from '../errors';
 import { normalizePoiAddress } from './maps/normalize-address';
 
-const POI_TYPE_WHITELIST = [
+export const POI_TYPE_WHITELIST = [
   'hotel',
   'restaurant',
   'shopping',

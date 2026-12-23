@@ -18,6 +18,11 @@ import { mockEnv } from './helpers';
 import { createApi } from './http';
 import type { Env } from '../../src/env';
 import { keyMaterial } from '../signing-key-fixture';
+import { stubGoogle, jsonOk } from './google-stub';
+
+const google = stubGoogle();
+google.respond(() => jsonOk({ id: 'x' }));
+afterAll(() => google.restore());
 
 /**
  * D1 outage：每個 query 都 reject —— checkD1 的 catch 看到的就是這個。
@@ -56,9 +61,9 @@ describe('GET /api/health — 回應形狀', () => {
     return { resp, body: (await resp.json()) as Record<string, unknown> };
   };
 
-  it('回應的 key 集合就是 status / checks / ts —— 沒有 version，沒有別的', async () => {
+  it('回應的 key 集合就是 status / checks / ts / version —— 沒有別的', async () => {
     const { body } = await call();
-    expect(Object.keys(body).sort()).toEqual(['checks', 'status', 'ts']);
+    expect(Object.keys(body).sort()).toEqual(['checks', 'status', 'ts', 'version']);
     expect(Object.keys(body.checks as object).sort()).toEqual(['d1', 'googleMapsKey', 'oauthSigningKey']);
   });
 

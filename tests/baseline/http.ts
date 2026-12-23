@@ -15,7 +15,6 @@ const app = createApp();
 export interface RequestOptions {
   as?: string;
   scopes?: string[];
-  restrictTrip?: string;
   bearer?: string;
   /** 已移除（新 api 沒有 cookie session）。 */
   cookie?: string;
@@ -27,7 +26,7 @@ export interface RequestOptions {
 export interface Api {
   request(method: string, path: string, options?: RequestOptions): Promise<Response>;
   get(path: string, options?: RequestOptions): Promise<Response>;
-  tokenFor(email: string, scopes?: string[], extra?: { restrictTrip?: string }): Promise<string>;
+  tokenFor(email: string, scopes?: string[]): Promise<string>;
   /** 已移除（新 api 沒有 cookie session）。 */
   sessionFor(email: string, userId?: string): Promise<never>;
   fetch(request: Request): Promise<Response>;
@@ -37,14 +36,14 @@ export function createApi(target: { env: Env } | { baseUrl: string }): Api {
   const inProcess = 'env' in target ? target.env : null;
   const base = inProcess ? 'https://test.com' : (target as { baseUrl: string }).baseUrl;
 
-  async function tokenFor(email: string, scopes = ['trips:read', 'trips:write'], extra: { restrictTrip?: string } = {}): Promise<string> {
+  async function tokenFor(email: string, scopes = ['trips:read', 'trips:write']): Promise<string> {
     if (!inProcess) throw new Error('tokenFor 只能用在進程內目標；外部目標請直接傳 bearer');
     const userId = userIdFor(email);
     await inProcess.DB.prepare('INSERT OR IGNORE INTO users (id, email, display_name) VALUES (?, ?, ?)').bind(userId, email, email.split('@')[0]).run();
     const token = `http-test-${crypto.randomUUID()}`;
     await new D1Adapter(inProcess.DB, 'AccessToken').upsert(
       token,
-      { jti: token, client_id: 'http-test', user_id: userId, scopes, grantId: `grant-${token}`, ...(extra.restrictTrip ? { restrict_trip: extra.restrictTrip } : {}) },
+      { jti: token, client_id: 'http-test', user_id: userId, scopes, grantId: `grant-${token}` },
       300,
     );
     return token;
@@ -62,7 +61,7 @@ export function createApi(target: { env: Env } | { baseUrl: string }): Api {
   async function request(method: string, path: string, options: RequestOptions = {}): Promise<Response> {
     if (options.cookie) throw new Error('新 api 沒有 cookie session：請改用 as:／bearer，或把此測試列為「行為變更」');
     const headers = new Headers(options.headers);
-    const bearer = options.bearer ?? (options.as ? await tokenFor(options.as, options.scopes, { restrictTrip: options.restrictTrip }) : undefined);
+    const bearer = options.bearer ?? (options.as ? await tokenFor(options.as, options.scopes) : undefined);
     if (bearer) headers.set('Authorization', `Bearer ${bearer}`);
     let body: string | undefined;
     if (options.json !== undefined) { body = JSON.stringify(options.json); headers.set('content-type', 'application/json'); }

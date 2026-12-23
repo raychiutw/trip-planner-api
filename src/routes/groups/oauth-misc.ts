@@ -7,9 +7,9 @@ import { ApiError } from '../../schemas/common';
 import {
   OauthMisc_AuthRequestApproveBody,
   OauthMisc_AuthRequestInfo, OauthMisc_AuthRequestIntentBody, OauthMisc_AuthorizeQuery, OauthMisc_ClientInfo,
-  OauthMisc_ClientInfoQuery, OauthMisc_DownscopeBody, OauthMisc_JwkSet,
+  OauthMisc_ClientInfoQuery, OauthMisc_JwkSet,
   OauthMisc_OAuthError, OauthMisc_OpenIdConfiguration, OauthMisc_RedirectTo,
-  OauthMisc_RestrictedToken, OauthMisc_RevokeBody, OauthMisc_UserInfo,
+  OauthMisc_RevokeBody, OauthMisc_UserInfo,
 } from '../../schemas/oauth-misc';
 import { onRequestGet as jwksGet } from '../handlers/oauth/.well-known/jwks.json';
 import { onRequestGet as openidConfigGet } from '../handlers/oauth/.well-known/openid-configuration';
@@ -17,14 +17,13 @@ import { RFC8414_METADATA_PATH } from '../../lib/oauth-server/authorization-serv
 import { onRequestGet as authorizeGet } from '../handlers/oauth/authorize';
 import { onRequestGet as authRequestGet, onRequestPost as authRequestDecide, onRequestPostIntent as authRequestIntent } from '../handlers/oauth/authorize-requests';
 import { onRequestGet as clientInfoGet } from '../handlers/oauth/client-info';
-import { onRequestPost as downscopePost } from '../handlers/oauth/downscope';
 import { onRequestGet as logoutGet, onRequestPost as logoutPost } from '../handlers/oauth/logout';
 import { onRequestPost as revokePost } from '../handlers/oauth/revoke';
 import { onRequestGet as userinfoGet } from '../handlers/oauth/userinfo';
 
 /**
  * OAuth 雜項端點。auth 模式對照舊 _middleware：`/api/oauth/*` 全部公開（端點自管認證），
- * 例外是 downscope（舊版也走 middleware 認證）。新增的 authorize requests 與 logout、userinfo 需要 bearer。
+ * 新增的 authorize requests 與 logout、userinfo 需要 bearer。
  * - revoke：client 認證（client_secret／public client_id）由 handler 自己做。
  * `_id_token` 只是 lib（token endpoint 之後接），不登記路由。
  */
@@ -80,13 +79,6 @@ export function registerOauthMiscRoutes(app: OpenAPIHono<AppEnv>): void {
       200: { description: '已註冊且啟用的 client 品牌資訊（snake_case）', schema: OauthMisc_ClientInfo },
       400: err('client_id 必填（DATA_VALIDATION）'),
       404: err('client 不存在或未啟用（DATA_NOT_FOUND）'),
-    } } });
-  legacyRoute(app, { method: 'post', path: '/api/oauth/downscope', auth: 'required', handler: downscopePost, summary: '換發單一行程的受限 token',
-    docs: { body: OauthMisc_DownscopeBody, responses: {
-      200: { description: '受限 access token（2 小時、無 refresh token）', schema: OauthMisc_RestrictedToken },
-      400: err('trip_id 必填（DATA_VALIDATION）'),
-      401: err('沒有有效 bearer'),
-      403: err('service token、已受限 token，或對該行程無寫入權限（PERM_DENIED）'),
     } } });
   legacyRoute(app, { method: 'post', path: '/api/oauth/revoke', auth: 'none', handler: revokePost, summary: 'RFC 7009 token revocation',
     docs: { body: OauthMisc_RevokeBody, responses: {

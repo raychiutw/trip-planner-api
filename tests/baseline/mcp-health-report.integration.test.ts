@@ -84,7 +84,7 @@ describe('saveHealthReport', () => {
     await client.close();
 
     const row = await reportRow(TRIP);
-    expect(row).toMatchObject({ status: 'completed', request_id: null, source_bot_name: 'MuseBot', source_credential_id: id, user_id: userIdFor(OWNER) });
+    expect(row).toMatchObject({ status: 'completed', source_bot_name: 'MuseBot', source_credential_id: id, user_id: userIdFor(OWNER) });
 
     const res = await api.get(`/api/trips/${TRIP}/health-check`, { as: OWNER });
     expect(res.status).toBe(200);

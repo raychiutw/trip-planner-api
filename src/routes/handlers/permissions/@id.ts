@@ -39,7 +39,7 @@ async function loadManageableRecord(
   try {
     await ensureCanManageTripPerms(context, auth, record.trip_id);
   } catch (e) {
-    if (e instanceof AppError) throw notFound(); // 無管理權（含受限 token、行程不存在）一律當作找不到
+    if (e instanceof AppError) throw notFound(); // 無管理權（含行程不存在）一律當作找不到
     throw e;
   }
   return record;

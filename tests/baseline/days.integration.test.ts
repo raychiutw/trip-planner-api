@@ -4,7 +4,7 @@
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { createTestDb, disposeMiniflare } from './setup';
-import { mockEnv, seedTrip, seedEntry, seedPoi, seedHotelForDay, seedEntryAlternate, getDayId } from './helpers';
+import { mockEnv, seedTrip, seedEntry, seedPoi, seedEntryAlternate, getDayId } from './helpers';
 import { createApi, type Api } from './http';
 import type { Env } from '../../src/env';
 
@@ -50,15 +50,6 @@ beforeAll(async () => {
   const d1ShopId = await seedPoi(db, { type: 'shopping', name: 'Day1 Shop' });
   await seedEntryAlternate(db, { entryId: d1EntryId, poiId: d1ShopId, sortOrder: 3 });
 
-  // Day1 hotel + parking — v2.29.0 用 trip_days.hotel_poi_id + poi_relations
-  const d1HotelId = await seedPoi(db, { type: 'hotel', name: 'Day1 Hotel' });
-  await seedHotelForDay(db, d1Id, d1HotelId);
-
-  const d1ParkId = await seedPoi(db, { type: 'parking', name: 'Day1 Parking' });
-  await db.prepare(
-    `INSERT INTO poi_relations (poi_id, related_poi_id, relation_type) VALUES (?, ?, 'parking')`,
-  ).bind(d1HotelId, d1ParkId).run();
-
   // Trip B: 3 天，無任何 entry / POI（測 fetchPoiMap empty branch）
   await seedTrip(db, { id: 'trip-empty', days: 3 });
 
@@ -98,7 +89,7 @@ describe('GET /api/trips/:id/days — summary 模式', () => {
 });
 
 describe('GET /api/trips/:id/days?all=1 — batch 模式', () => {
-  it('回傳完整 days 含 timeline / hotel / POI', async () => {
+  it('回傳完整 days 含 timeline / POI', async () => {
     const path = '/api/trips/trip-days/days?all=1';
     const resp = await api.get(path);
     expect(resp.status).toBe(200);
@@ -127,22 +118,9 @@ describe('GET /api/trips/:id/days?all=1 — batch 模式', () => {
     expect(d2Pois.find(p => p.name === 'Day1 Restaurant')).toBeUndefined();
   });
 
-  it('hotel context 正確歸類（含 parking 附加）', async () => {
-    const path = '/api/trips/trip-days/days?all=1';
-    const resp = await api.get(path);
-    const data = await resp.json() as Array<Record<string, unknown>>;
-
-    const d1 = data[0]!;
-    expect(d1.hotel).toBeTruthy();
-    const hotel = d1.hotel as Record<string, unknown>;
-    expect(hotel.name).toBe('Day1 Hotel');
-    expect(Array.isArray(hotel.parking)).toBe(true);
-    const parking = hotel.parking as Array<Record<string, unknown>>;
-    expect(parking).toHaveLength(1);
-    expect(parking[0]!.name).toBe('Day1 Parking');
-
-    // Day2 沒有 hotel
-    expect(data[1]!.hotel).toBeNull();
+  it('每日住宿已退場：回應沒有 hotel', async () => {
+    const all = await (await api.get('/api/trips/trip-days/days?all=1')).json() as Array<Record<string, unknown>>;
+    for (const day of all) expect(day).not.toHaveProperty('hotel');
   });
 
   it('shopping POI（v2.29.0 改 alternate type=shopping）出現在 stopPois', async () => {
@@ -177,6 +155,9 @@ describe('GET /api/trips/:id/days?all=1 — batch 模式', () => {
       min: 30,
       distanceM: null,
       source: null,
+      segmentId: expect.any(Number),
+      toEntryId: d1Timeline[1]!.id,
+      version: 0,
     });
     expect(d1Timeline[1]!.travel).toBeNull();
   });
@@ -233,14 +214,13 @@ describe('GET /api/trips/:id/days?all=1 — batch 模式', () => {
     expect('poi' in d1Timeline[0]!).toBe(false);
   });
 
-  it('空行程（有天但無 POI）不 crash，回傳空 hotel/timeline', async () => {
+  it('空行程（有天但無 POI）不 crash，回傳空 timeline', async () => {
     const path = '/api/trips/trip-empty/days?all=1';
     const resp = await api.get(path);
     expect(resp.status).toBe(200);
     const data = await resp.json() as Array<Record<string, unknown>>;
     expect(data).toHaveLength(3);
     data.forEach(day => {
-      expect(day.hotel).toBeNull();
       expect(day.timeline).toEqual([]);
     });
   });

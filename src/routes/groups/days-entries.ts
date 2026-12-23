@@ -6,7 +6,7 @@ import { ApiError } from '../../schemas/common';
 import * as S from '../../schemas/days-entries';
 import { onRequestGet as daysGet, onRequestPost as daysPost } from '../handlers/trips/@id/days';
 import { onRequestPost as daysShiftPost } from '../handlers/trips/@id/days/shift';
-import { onRequestGet as daysNumGet, onRequestPut as daysNumPut, onRequestDelete as daysNumDelete } from '../handlers/trips/@id/days/@num';
+import { onRequestGet as daysNumGet, onRequestPatch as daysNumPatch, onRequestPut as daysNumPut, onRequestDelete as daysNumDelete } from '../handlers/trips/@id/days/@num';
 import { onRequestPost as daysNumEntriesPost } from '../handlers/trips/@id/days/@num/entries';
 import { onRequestPatch as entriesBatchPatch } from '../handlers/trips/@id/entries/batch';
 import { onRequestGet as entryGet, onRequestPatch as entryPatch, onRequestDelete as entryDelete } from '../handlers/trips/@id/entries/@eid';
@@ -50,11 +50,12 @@ const docs = (
  */
 export function registerDaysEntriesRoutes(app: OpenAPIHono<AppEnv>): void {
   legacyRoute(app, { method: 'get', path: '/api/trips/:id/days', auth: 'optional', summary: '列出行程的天（摘要，或 ?all=1 完整內容）', docs: docs({ description: '?all=1 回完整陣列，否則回摘要陣列', schema: S.DaysListResponse }, [401, 403, 404], { query: S.DaysListQuery }), handler: daysGet });
-  legacyRoute(app, { method: 'post', path: '/api/trips/:id/days', auth: 'required', summary: '新增一天（最前／最後／依日期插入）', docs: docs({ description: '新增的那一天', schema: S.DayCreateResponse }, [400, 401, 403], { body: S.DaysCreateBody }), handler: daysPost });
-  legacyRoute(app, { method: 'post', path: '/api/trips/:id/days/shift', auth: 'required', summary: '整體平移行程日期', docs: docs({ description: '平移結果', schema: S.DayShiftResponse }, [400, 401, 403], { body: S.DaysShiftBody }), handler: daysShiftPost });
-  legacyRoute(app, { method: 'get', path: '/api/trips/:id/days/:num', auth: 'optional', summary: '讀取單日完整內容', docs: docs({ description: '該天的飯店與 timeline', schema: S.DayFull }, [401, 403, 404]), handler: daysNumGet });
-  legacyRoute(app, { method: 'put', path: '/api/trips/:id/days/:num', auth: 'required', summary: '整天覆寫（飯店＋timeline）', docs: docs({ description: '寫入完成，回新的 Day 版本', schema: S.DayReplaceResponse }, [400, 401, 403, 404, 409], { body: S.DayReplaceBody }), handler: daysNumPut });
-  legacyRoute(app, { method: 'delete', path: '/api/trips/:id/days/:num', auth: 'required', summary: '刪除一天（連同 entries，後面的天順位上移）', docs: docs({ description: '已刪除', schema: S.DayDeleteResponse }, [400, 401, 403, 404]), handler: daysNumDelete });
+  legacyRoute(app, { method: 'post', path: '/api/trips/:id/days', auth: 'required', summary: '新增一天（最前／最後／依日期插入）', docs: docs({ description: '新增的那一天', schema: S.DayCreateResponse }, [400, 401, 403, 409], { body: S.DaysCreateBody }), handler: daysPost });
+  legacyRoute(app, { method: 'post', path: '/api/trips/:id/days/shift', auth: 'required', summary: '整體平移行程日期', docs: docs({ description: '平移結果', schema: S.DayShiftResponse }, [400, 401, 403, 409], { body: S.DaysShiftBody }), handler: daysShiftPost });
+  legacyRoute(app, { method: 'get', path: '/api/trips/:id/days/:num', auth: 'optional', summary: '讀取單日完整內容', docs: docs({ description: '該天的 timeline', schema: S.DayFull }, [401, 403, 404]), handler: daysNumGet });
+  legacyRoute(app, { method: 'put', path: '/api/trips/:id/days/:num', auth: 'required', summary: '整天覆寫（timeline）', docs: docs({ description: '寫入完成，回新的 Day 版本', schema: S.DayReplaceResponse }, [400, 401, 403, 404, 409], { body: S.DayReplaceBody }), handler: daysNumPut });
+  legacyRoute(app, { method: 'patch', path: '/api/trips/:id/days/:num', auth: 'required', summary: '修改當日標題', docs: docs({ description: '更新後的這一天', schema: S.DayPatchResponse }, [400, 401, 403, 404, 409], { body: S.DayPatchBody }), handler: daysNumPatch });
+  legacyRoute(app, { method: 'delete', path: '/api/trips/:id/days/:num', auth: 'required', summary: '刪除一天（連同 entries，後面的天順位上移）', docs: docs({ description: '已刪除', schema: S.DayDeleteResponse }, [400, 401, 403, 404, 409], { query: S.DayDeleteQuery }), handler: daysNumDelete });
   legacyRoute(app, { method: 'post', path: '/api/trips/:id/days/:num/entries', auth: 'required', summary: '在指定天新增一個 entry（含正選 POI）', docs: docs({ status: 201, description: '新增的 entry 資料列', schema: S.EntryRow }, [400, 401, 403, 404], { body: S.EntryCreateBody }), handler: daysNumEntriesPost });
   legacyRoute(app, { method: 'patch', path: '/api/trips/:id/entries/batch', auth: 'required', summary: '批次更新多個 entry 的排序／所屬天／時間', docs: docs({ description: '已更新的筆數', schema: S.EntriesBatchResponse }, [400, 401, 403, 404], { body: S.EntriesBatchBody }), handler: entriesBatchPatch });
   legacyRoute(app, { method: 'get', path: '/api/trips/:id/entries/:eid', auth: 'optional', summary: '讀取單一 entry（含正選／備選 POI）', docs: docs({ description: 'entry 與其 POI', schema: S.EntryDetail }, [400, 401, 403, 404]), handler: entryGet });
@@ -66,6 +67,6 @@ export function registerDaysEntriesRoutes(app: OpenAPIHono<AppEnv>): void {
   legacyRoute(app, { method: 'post', path: '/api/trips/:id/entries/:eid/copy', auth: 'required', summary: '複製 entry 到同行程的另一天', docs: docs({ description: '新建立的 entry 資料列（狀態碼是 200，不是 201）', schema: S.EntryRow }, [400, 401, 403, 404], { body: S.EntryCopyBody }), handler: entryCopyPost });
   legacyRoute(app, { method: 'patch', path: '/api/trips/:id/entries/:eid/master', auth: 'required', summary: '設定或更換正選 POI', docs: docs({ description: '新舊正選與最新的 entryPoisVersion', schema: S.EntryMasterResponse }, [400, 401, 403, 404, 409], { body: S.EntryMasterBody }), handler: entryMasterPatch });
   legacyRoute(app, { method: 'put', path: '/api/trips/:id/entries/:eid/poi-id', auth: 'required', summary: '把正選 POI 換成指定的或新建的 POI', docs: docs({ description: '換上的 POI id', schema: S.PoiIdReplaceResponse }, [400, 401, 403, 404, 409], { body: S.PoiIdReplaceBody }), handler: entryPoiIdPut });
-  legacyRoute(app, { method: 'patch', path: '/api/trips/:id/entries/:eid/pois/:poiId', auth: 'required', summary: '編輯 entry 底下某個 POI 的備註／訂位／分類', docs: docs({ description: '更新後的狀態（改分類時 poiId 可能不同於路徑上的值）', schema: S.EntryPoiPatchResponse }, [400, 401, 403, 404], { body: S.EntryPoiPatchBody }), handler: entryPoiPatch });
+  legacyRoute(app, { method: 'patch', path: '/api/trips/:id/entries/:eid/pois/:poiId', auth: 'required', summary: '編輯 entry 底下某個 POI 的備註／訂位／訂位連結／分類', docs: docs({ description: '更新後的狀態（改分類時 poiId 可能不同於路徑上的值）', schema: S.EntryPoiPatchResponse }, [400, 401, 403, 404, 409], { body: S.EntryPoiPatchBody }), handler: entryPoiPatch });
   legacyRoute(app, { method: 'post', path: '/api/trips/:id/entries/:eid/trip-pois', auth: 'required', summary: '新增一個 POI 到 entry（成為備選）', docs: docs({ status: 201, description: '新增的 trip_entry_pois 資料列', schema: S.EntryPoiRow }, [400, 401, 403, 409], { body: S.EntryTripPoiBody }), handler: entryTripPoisPost });
 }

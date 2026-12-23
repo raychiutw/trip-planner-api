@@ -14,7 +14,6 @@ import { AppError, errorResponse } from './errors';
 import type { AppEnv } from './env';
 import { checkDpopProof, dpopJtiInsertForToken, type DpopChecked } from './lib/dpop';
 import { classifyDpopFailure, recordSecurityEvent, type SecurityEvent } from './lib/security-events';
-import { isFirstPartyClientId } from './lib/first-party';
 import { looksLikeAccessToken } from './lib/access-token-format';
 import type { AdapterPayload } from './lib/oauth-d1-adapter';
 import type { AuthData } from './types';
@@ -45,7 +44,6 @@ interface TokenRow { payload: string; expires_at: number; u_email: string | null
 async function resolveToken(
   db: D1Database,
   token: string,
-  firstPartyOverride?: string,
   dpop?: { jkt: string; jti: string; expiresAt: number },
 ): Promise<{ auth: AuthData; boundJkt: string | null; jtiFresh: boolean } | 'mcp_audience' | null> {
   const select = db
@@ -76,8 +74,6 @@ async function resolveToken(
 
   const clientId = row.client_id;
   const scopes = Array.isArray(row.scopes) ? row.scopes.filter((s): s is string => typeof s === 'string') : [];
-  const restrictTrip = typeof row.restrict_trip === 'string' ? row.restrict_trip : undefined;
-  const isFirstPartyClient = isFirstPartyClientId(clientId, firstPartyOverride);
   const grantId = typeof row.grantId === 'string' ? row.grantId : undefined;
   const cnf = row.cnf as { jkt?: unknown } | undefined;
   const boundJkt = typeof cnf?.jkt === 'string' ? cnf.jkt : null;
@@ -85,13 +81,13 @@ async function resolveToken(
 
   if (row.user_id === null) {
     // service token：不繼承任何 email；維運權限靠 ops scope
-    return { auth: { email: `service:${clientId}`, userId: null, isServiceToken: true, scopes, clientId, isFirstPartyClient, restrictTrip, clientFirstParty }, boundJkt, jtiFresh };
+    return { auth: { email: `service:${clientId}`, userId: null, isServiceToken: true, scopes, clientId, clientFirstParty }, boundJkt, jtiFresh };
   }
   if (typeof row.user_id !== 'string') return null;
 
   // 使用者不存在或被停權 → 拒絕（舊入口是 best-effort 放行；新入口 fail-closed）
   if (found.u_email === null || found.u_status !== 'active') return null;
-  return { auth: { email: found.u_email.trim().toLowerCase(), userId: row.user_id, isServiceToken: false, scopes, clientId, grantId, isFirstPartyClient, restrictTrip, clientFirstParty }, boundJkt, jtiFresh };
+  return { auth: { email: found.u_email.trim().toLowerCase(), userId: row.user_id, isServiceToken: false, scopes, clientId, grantId, clientFirstParty }, boundJkt, jtiFresh };
 }
 
 export const bearerAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
@@ -116,7 +112,7 @@ export const bearerAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
     // proof 的純運算驗證（簽章、ath、時間窗）先做；要不要「採信」它的結果等 token 解出來再決定，
     // 所以無效 token 搭配壞 proof 仍然只記 invalid_token（不會變成會告警的 signature_error）。
     const checked: DpopChecked | undefined = scheme === 'DPoP' ? await checkDpopProof(c.req.raw, { accessToken: token }) : undefined;
-    const r = await resolveToken(c.env.DB, token, (c.env as { TP_REQUEST_CLIENT_ID?: string }).TP_REQUEST_CLIENT_ID, checked?.ok ? checked : undefined);
+    const r = await resolveToken(c.env.DB, token, checked?.ok ? checked : undefined);
     if (r === 'mcp_audience') return fail({ kind: 'auth_failure', reason: 'mcp_token_not_allowed' }, scheme);
     resolved = r;
     if (resolved) {

@@ -1,5 +1,5 @@
 {
-  "maxNumber": 96,
+  "maxNumber": 123,
   "files": {
     "0001_init.sql": "b90bd39ee1af083b091266a3df1261f777f70841b1e7c2432a6f67e4d6edfe96",
     "0002_trips.sql": "a8b16bdfc14e0c534dd88dbbd2dd3b8ea6d138dc1cb5477c2be5043d24530117",
@@ -96,6 +96,33 @@
     "0093_migrate_trip_docs_to_pretrip_notes.sql": "e988f513e2df5a4beff408cd79ea0d2f3241f9e7faeca1bbb6860177511396db",
     "0094_drop_trip_docs.sql": "90a4b3468c16add19193f273674a0139b9b8c872167ffcf73c404253c77f8a05",
     "0095_purge_phantom_maps_budget_settings.sql": "3b0a0242cfefeba71a3c890e0ec973a476e832f448bf2dd8f434e6afe45c1a6c",
-    "0096_trips_archive.sql": "fb9f49a1f1c8f4a2d85931f583e827a5ef5a4b57750f9991c1a719681acf25d3"
+    "0096_trips_archive.sql": "fb9f49a1f1c8f4a2d85931f583e827a5ef5a4b57750f9991c1a719681acf25d3",
+    "0097_mobile_oauth_callbacks.sql": "37108585e532661ccab2ff5e80debe54393e0095b20a7a0df8781b6da93674a8",
+    "0098_oauth_models_user_id_index.sql": "9c082eb9787975e355af8c169cde88445e706a293887049654c2c359ad2a0b40",
+    "0099_client_apps_first_party.sql": "ffdc28a3b38ac1730b055fc0ef3d49d9cee4bd78754615ef4ba06369a0205045",
+    "0100_rate_limit_lock_level.sql": "2431e0bdcb4518a1f4faf3aeeae02809124de3d734cef77034fa96039dc09c31",
+    "0101_ai_data_consent_events.sql": "938b4ea97eb04fd7696bd4baa1f9885837aa1e4ea01c3d745e244bb18fe1e218",
+    "0102_client_apps_trip_scopes.sql": "1b2fee21c5cae16b53e6814781530b149d558b2c317b9610094b6e51841025a9",
+    "0103_client_apps_web_callback.sql": "54f072cab9eadc10bcb17586d4e003a9f08fab8c4a169971a4dd977702dc089c",
+    "0104_client_apps_mobile_main_site_callback.sql": "0f199e85248d208bfd147d08a2820f5dd257ab9014582ea958adcd38ffbff060",
+    "0105_client_apps_remove_legacy_mobile_callback.sql": "50ca972192138cabf1c87f66aac849e40e6d241bd4e4341f285da1c43a6b8c26",
+    "0106_access_tokens.sql": "8859e7f60e82e782c5e379982851d49ab7b79eebb00d5207191c128587648f00",
+    "0107_oauth_cimd_clients.sql": "b2e9fa4ef065d1667401a19eabd11fd2366df11dcfd2a88202301ec72e3de446",
+    "0108_trip_health_reports_source_bot.sql": "ae180c4218dcc40a82d05cea52308ce18b1a843742049de1417d87aeb165877d",
+    "0109_trip_notes_bot_source.sql": "1fe37dd4503a4030cae31efa4a16a10c7a540bb2e2a0e550ae819d45960b9cd4",
+    "0110_retire_tp_request_client.sql": "2b3db05b70eb36ddffcf650a87f3f4833ff3d2925a2f982f0a01508c4b522332",
+    "0111_maps_monthly_usage.sql": "8896e1ca3f301e63f25e906b64439e60059cc33213bfc0dac7a0a3c3d9bee68a",
+    "0112_rename_mobile_uat_client_to_beta.sql": "6faf5d007b5f79458fc635b14c62c98c65d813173ef84eccdba4b98666cda504",
+    "0113_trip_permissions_orphans.sql": "ae19e13742165b6e57097593b088bcd2c0a21b436111a522c488faf1a3c6aca6",
+    "0114_trip_expense_settings.sql": "38de1869c9772d16e697216ea3d44c8d69374cd3706bfb51e27eda8e2880e2b7",
+    "0115_trip_expense_ledger.sql": "ceb67fdee740492b49bf0521c24b830e13d7e521185a02da7e772e31cf83fce5",
+    "0116_trip_expense_repayments.sql": "395d4e17472d963fe027bf942fdf5ad55237c5888a7b198e7872659d50d2daa9",
+    "0117_trip_expense_members_settings_bot_source.sql": "03bed16c0c1a9b9bcb11bf3bd2715526c6eba3f2a30d795fb21853f4720a4c74",
+    "0118_backfill_poi_and_trip_countries.sql": "c4a2b2cc7a29d5018ea4d75a32d94db318c1c1f812943a0d38e18b79a9714062",
+    "0119_drop_ai_request_residue.sql": "0cc20f3c5a8c5cf0fa84e2a59267f519b9c97632afd83cea830888178ceb675b",
+    "0120_trip_destination_country.sql": "dd045ced3d7569c49a9749df1199d7429719d282e1e39a4b34640b17e646a034",
+    "0121_backfill_destination_country.sql": "71533fe69803f001ae79a255ad94034ff90466901e8cf51580b955d3f3c80090",
+    "0122_mcp_full_edit.sql": "58fc332438b3b4c609563aedf35f7285423b405bfd727d31034d321ec27aecdd",
+    "0123_drop_day_hotel.sql": "d973e9c0c77d95902601ad1ac0ecdf3371bd81dd350bcfe35bde19f20037aec8"
   }
 }

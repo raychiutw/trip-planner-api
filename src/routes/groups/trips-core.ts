@@ -33,7 +33,7 @@ export function registerTripsCoreRoutes(app: OpenAPIHono<AppEnv>): void {
   legacyRoute(app, {
     method: 'get', path: '/api/my-trips', auth: 'required', handler: myTripsGet, summary: '我的行程列表',
     docs: { responses: {
-      200: { description: '呼叫者有 trip_permissions 的行程摘要（受限 token 只會看到自己那一個行程）', schema: S.Trips_MyTripList },
+      200: { description: '呼叫者有 trip_permissions 的行程摘要', schema: S.Trips_MyTripList },
       401: E.unauthorized,
     } },
   });
@@ -51,7 +51,6 @@ export function registerTripsCoreRoutes(app: OpenAPIHono<AppEnv>): void {
       201: { description: '建立成功；行程 ID 由伺服器產生，請讀回應的 tripId', schema: S.Trips_CreateResult },
       400: { description: 'DATA_VALIDATION：缺必填欄位、日期不合法、超過天數或目的地上限，或行程數已達上限（每帳號 1000，與匯入相同）', schema: ApiError },
       401: E.unauthorized,
-      403: { description: '受限 token（POST /api/oauth/downscope 換發的單一行程 token）不可建立行程；委派憑證需 trips:write 且行程範圍為全部行程', schema: ApiError },
       429: { description: 'SYS_RATE_LIMIT：per-IP（經 MCP 時為 per-credential）／per-user 額度用盡（附 Retry-After）', schema: ApiError },
     } },
   });
@@ -61,7 +60,6 @@ export function registerTripsCoreRoutes(app: OpenAPIHono<AppEnv>): void {
       201: { description: '匯入成功，建立一個新行程', schema: S.Trips_ImportResult },
       400: { description: '檔案過大（512KB）、不是 JSON、格式版本不符、內容超過上限、缺名稱，或行程數已達上限', schema: ApiError },
       401: E.unauthorized,
-      403: { description: '受限 token 不可匯入；委派憑證需 trips:write 且行程範圍為全部行程', schema: ApiError },
       429: { description: 'SYS_RATE_LIMIT：per-IP（經 MCP 時為 per-credential）／per-user 額度用盡（附 Retry-After），與新建行程同數值、額度分開計', schema: ApiError },
     } },
   });
@@ -71,17 +69,18 @@ export function registerTripsCoreRoutes(app: OpenAPIHono<AppEnv>): void {
     docs: { responses: {
       200: { description: '行程本體與目的地。已發布行程可匿名讀；未發布需為成員', schema: S.Trips_Trip },
       401: { description: '帶了無效的 bearer', schema: ApiError },
-      403: { description: '未發布且呼叫者不是成員（匿名亦同），或 token scope／受限行程不符', schema: ApiError },
+      403: { description: '未發布且呼叫者不是成員（匿名亦同），或 token scope 不符', schema: ApiError },
       404: E.notFound,
     } },
   });
   legacyRoute(app, {
     method: 'put', path: '/api/trips/:id', auth: 'required', handler: tripPut, summary: '更新行程',
     docs: { body: S.Trips_UpdateBody, responses: {
-      200: { description: '更新成功', schema: S.Trips_Ok },
+      200: { description: '更新成功', schema: S.Trips_UpdateResult },
       400: { description: 'lang／data_source 不合法、destinations 超過 30 筆、或沒有任何可更新的欄位', schema: ApiError },
       401: E.unauthorized,
       403: { description: '沒有此行程的寫入權限（viewer、非成員、scope 不足皆是）', schema: ApiError },
+      409: { description: 'expectedVersion 與目前版本不符（STALE_ENTRY）', schema: ApiError },
     } },
   });
   legacyRoute(app, {
@@ -89,7 +88,7 @@ export function registerTripsCoreRoutes(app: OpenAPIHono<AppEnv>): void {
     docs: { responses: {
       200: { description: '已刪除（相關資料以 FK cascade 清除）', schema: S.Trips_Ok },
       401: E.unauthorized,
-      403: { description: '僅行程擁有者可刪除；受限 token 不可刪除', schema: ApiError },
+      403: { description: '僅行程擁有者可刪除', schema: ApiError },
       404: E.notFound,
     } },
   });
@@ -99,7 +98,7 @@ export function registerTripsCoreRoutes(app: OpenAPIHono<AppEnv>): void {
     docs: { responses: {
       200: { description: '已封存（已封存則維持原封存時間）', schema: S.Trips_ArchiveResult },
       401: E.unauthorized,
-      403: { description: '僅擁有者可封存；受限 token 或缺 trips:write scope 不可', schema: ApiError },
+      403: { description: '僅擁有者可封存；缺 trips:write scope 不可', schema: ApiError },
       404: E.notFound,
     } },
   });
@@ -108,7 +107,7 @@ export function registerTripsCoreRoutes(app: OpenAPIHono<AppEnv>): void {
     docs: { responses: {
       200: { description: '已取消封存（archivedAt 為 null）', schema: S.Trips_ArchiveResult },
       401: E.unauthorized,
-      403: { description: '僅擁有者可取消封存；受限 token 或缺 trips:write scope 不可', schema: ApiError },
+      403: { description: '僅擁有者可取消封存；缺 trips:write scope 不可', schema: ApiError },
       404: E.notFound,
     } },
   });
@@ -178,7 +177,7 @@ export function registerTripsCoreRoutes(app: OpenAPIHono<AppEnv>): void {
     docs: { responses: {
       200: { description: '行程所有交通段（依天數與景點順序）。已發布行程可匿名讀', schema: S.Trips_SegmentList },
       401: { description: '帶了無效的 bearer', schema: ApiError },
-      403: { description: '未發布且呼叫者不是成員，或 token scope／受限行程不符', schema: ApiError },
+      403: { description: '未發布且呼叫者不是成員，或 token scope 不符', schema: ApiError },
       404: E.notFound,
     } },
   });

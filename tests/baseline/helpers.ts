@@ -139,14 +139,6 @@ export async function getDayId(db: D1Database, tripId: string, dayNum: number): 
   return row!.id;
 }
 
-/** v2.29.0: trip_pois 整表 DROPPED. seedTripPoi removed.
- *  - hotel: 設 trip_days.hotel_poi_id (UPDATE)
- *  - shopping / entry-level POI: INSERT trip_entry_pois (sort_order > 1)
- */
-export async function seedHotelForDay(db: D1Database, dayId: number, poiId: number): Promise<void> {
-  await db.prepare('UPDATE trip_days SET hotel_poi_id = ? WHERE id = ?').bind(poiId, dayId).run();
-}
-
 export async function seedEntryAlternate(db: D1Database, opts: {
   entryId: number;
   poiId: number;

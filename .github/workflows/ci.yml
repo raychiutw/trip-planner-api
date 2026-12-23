@@ -4,6 +4,8 @@ on:
   pull_request:
   push:
     branches: [master]
+  # deploy-production.yml 在「這個 commit 的 CI 沒過」時重跑它
+  workflow_call:
 
 permissions:
   contents: read
@@ -24,6 +26,28 @@ jobs:
       - run: npm run typecheck
       - run: npm run typecheck:split-core
       - run: npm test
+
+  # 發版流程的守門腳本與它們的 mutation 測試（見 README「發版與部署」）
+  release-guards:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      # ruby 與 jq 是 ubuntu-latest 預裝的;守門以 Psych 解析 YAML 語法樹
+      - name: 守門腳本（stage 與 production workflow 的結構式不變式與必要項）
+        run: |
+          sh scripts/check-staging-workflow.sh
+          sh scripts/check-production-workflow.sh
+      - name: 腳本測試（含 mutation）
+        run: |
+          for t in scripts/tests/*-test.sh; do
+            echo "== $t"
+            bash "$t"
+          done
+      - name: production preflight 的環境設定檢查（對目前的 wrangler.toml）
+        run: PREFLIGHT_ONLY=wrangler sh scripts/production-preflight.sh
 
   dependency-review:
     if: github.event_name == 'pull_request'

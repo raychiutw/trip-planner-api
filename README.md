@@ -37,6 +37,11 @@ Cloudflare 的 API token 只能限定到「帳號」這一層，**無法限定�
 - 資源：只選這個帳號，不給 Zone 層權限。
 - 只放在本 repo 的 GitHub secret `CLOUDFLARE_API_TOKEN`，不放進任何 workflow 檔、log 或 `.dev.vars`。
 - 要真正隔離到單一 Worker，需要獨立的 Cloudflare 帳號；這是已知的殘留風險。
+
+## 版號
+
+規則與發版要改的檔案見 [docs/versioning.md](docs/versioning.md)；執行中的版本看 `GET /api/health`。
+
 ## Migration（T15）
 
 migration 歸本 repo 管理，`migrations/` 的 0001～0096 是從舊入口（trip-planner）帶來的基準線。

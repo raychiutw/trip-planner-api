@@ -56,9 +56,9 @@ describe('GET /api/health — 回應形狀', () => {
     return { resp, body: (await resp.json()) as Record<string, unknown> };
   };
 
-  it('回應的 key 集合就是 status / checks / ts —— 沒有 version，沒有別的', async () => {
+  it('回應的 key 集合就是 status / checks / ts / version —— 沒有別的', async () => {
     const { body } = await call();
-    expect(Object.keys(body).sort()).toEqual(['checks', 'status', 'ts']);
+    expect(Object.keys(body).sort()).toEqual(['checks', 'status', 'ts', 'version']);
     expect(Object.keys(body.checks as object).sort()).toEqual(['d1', 'googleMapsKey', 'oauthSigningKey']);
   });
 

@@ -102,7 +102,7 @@ jobs:
   verify:
     name: 驗證(migration 閘門與測試)
     needs: [stage-health]
-    if: ${{ github.ref == 'refs/heads/master' }}
+    if: ${{ !cancelled() && github.ref == 'refs/heads/master' && needs.stage-health.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -120,7 +120,7 @@ jobs:
   migrate:
     name: 套用 production migration
     needs: [verify]
-    if: ${{ github.ref == 'refs/heads/master' }}
+    if: ${{ !cancelled() && github.ref == 'refs/heads/master' && needs.verify.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: production
@@ -145,7 +145,7 @@ jobs:
   deploy:
     name: 部署 production Worker
     needs: [migrate]
-    if: ${{ github.ref == 'refs/heads/master' }}
+    if: ${{ !cancelled() && github.ref == 'refs/heads/master' && needs.migrate.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: production
@@ -172,7 +172,7 @@ jobs:
   post-check:
     name: 部署後確認 production 健康
     needs: [deploy]
-    if: ${{ github.ref == 'refs/heads/master' }}
+    if: ${{ !cancelled() && github.ref == 'refs/heads/master' && needs.deploy.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -186,7 +186,7 @@ jobs:
   github-release:
     name: 建立 GitHub Release
     needs: [post-check]
-    if: ${{ github.ref == 'refs/heads/master' }}
+    if: ${{ !cancelled() && github.ref == 'refs/heads/master' && needs.post-check.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

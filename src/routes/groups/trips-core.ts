@@ -76,10 +76,11 @@ export function registerTripsCoreRoutes(app: OpenAPIHono<AppEnv>): void {
   legacyRoute(app, {
     method: 'put', path: '/api/trips/:id', auth: 'required', handler: tripPut, summary: '更新行程',
     docs: { body: S.Trips_UpdateBody, responses: {
-      200: { description: '更新成功', schema: S.Trips_Ok },
+      200: { description: '更新成功', schema: S.Trips_UpdateResult },
       400: { description: 'lang／data_source 不合法、destinations 超過 30 筆、或沒有任何可更新的欄位', schema: ApiError },
       401: E.unauthorized,
       403: { description: '沒有此行程的寫入權限（viewer、非成員、scope 不足皆是）', schema: ApiError },
+      409: { description: 'expectedVersion 與目前版本不符（STALE_ENTRY）', schema: ApiError },
     } },
   });
   legacyRoute(app, {

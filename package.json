@@ -1,6 +1,6 @@
 {
   "name": "trip-planner-api",
-  "version": "0.2.1",
+  "version": "0.4.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -11,17 +11,17 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@hono/zod-openapi": "^1.6.3",
-    "@modelcontextprotocol/server": "^2.5.0",
+    "@hono/zod-openapi": "^1.6.4",
+    "@modelcontextprotocol/server": "^2.6.0",
     "hono": "^4.13.16",
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "^5.20261104.1",
-    "@modelcontextprotocol/client": "^2.5.0",
-    "@types/node": "^26.6.6",
-    "typescript": "^7.0.2",
-    "vitest": "^5.1.0",
-    "wrangler": "^4.157.0"
+    "@cloudflare/workers-types": "^5.20261217.1",
+    "@modelcontextprotocol/client": "^2.6.0",
+    "@types/node": "^26.6.12",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2",
+    "wrangler": "^4.176.0"
   }
 }

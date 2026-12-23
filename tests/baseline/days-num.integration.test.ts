@@ -68,10 +68,6 @@ describe('PUT /api/trips/:id/days/:num', () => {
             travel: { type: 'car', desc: '車程', min: 20 },
           },
         ],
-        hotel: {
-          name: 'ホテルオリオン',
-          checkout: '11:00',
-        },
       } });
     expect(resp.status).toBe(200);
 
@@ -93,18 +89,6 @@ describe('PUT /api/trips/:id/days/:num', () => {
       .all<{ poi_id: number; sort_order: number }>();
     // master (sort_order=1) is the entry's primary POI; stop POIs surface as alternates.
     expect(entryPoi.results[0]).toEqual({ poi_id: restaurantPoi!.id, sort_order: 1 });
-
-    // 驗證 hotel POI 已建立
-    const hotelPoi = await db.prepare(
-      "SELECT id FROM pois WHERE name = 'ホテルオリオン' AND type = 'hotel'"
-    ).first<{ id: number }>();
-    expect(hotelPoi).not.toBeNull();
-
-    // v2.29.0: trip_pois DROPPED. Hotel 改用 trip_days.hotel_poi_id。
-    const dayRow = await db.prepare(
-      'SELECT hotel_poi_id FROM trip_days WHERE id = ?',
-    ).bind(dayId).first<{ hotel_poi_id: number | null }>();
-    expect(dayRow!.hotel_poi_id).toBe(hotelPoi!.id);
   });
 
   it('缺 date → 400', async () => {

@@ -1,5 +1,5 @@
 {
-  "maxNumber": 119,
+  "maxNumber": 123,
   "files": {
     "0001_init.sql": "b90bd39ee1af083b091266a3df1261f777f70841b1e7c2432a6f67e4d6edfe96",
     "0002_trips.sql": "a8b16bdfc14e0c534dd88dbbd2dd3b8ea6d138dc1cb5477c2be5043d24530117",
@@ -119,6 +119,10 @@
     "0116_trip_expense_repayments.sql": "395d4e17472d963fe027bf942fdf5ad55237c5888a7b198e7872659d50d2daa9",
     "0117_trip_expense_members_settings_bot_source.sql": "03bed16c0c1a9b9bcb11bf3bd2715526c6eba3f2a30d795fb21853f4720a4c74",
     "0118_backfill_poi_and_trip_countries.sql": "c4a2b2cc7a29d5018ea4d75a32d94db318c1c1f812943a0d38e18b79a9714062",
-    "0119_drop_ai_request_residue.sql": "0cc20f3c5a8c5cf0fa84e2a59267f519b9c97632afd83cea830888178ceb675b"
+    "0119_drop_ai_request_residue.sql": "0cc20f3c5a8c5cf0fa84e2a59267f519b9c97632afd83cea830888178ceb675b",
+    "0120_trip_destination_country.sql": "dd045ced3d7569c49a9749df1199d7429719d282e1e39a4b34640b17e646a034",
+    "0121_backfill_destination_country.sql": "71533fe69803f001ae79a255ad94034ff90466901e8cf51580b955d3f3c80090",
+    "0122_mcp_full_edit.sql": "58fc332438b3b4c609563aedf35f7285423b405bfd727d31034d321ec27aecdd",
+    "0123_drop_day_hotel.sql": "d973e9c0c77d95902601ad1ac0ecdf3371bd81dd350bcfe35bde19f20037aec8"
   }
 }

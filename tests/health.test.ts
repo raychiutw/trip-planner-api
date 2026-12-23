@@ -33,31 +33,10 @@ async function call(overrides: Partial<Env> = {}) {
 }
 
 describe('GET /api/health — 回應形狀', () => {
-  it('沒注入版本與 sha 時，key 集合就是 status / checks / ts（version、sha 是選填，缺就不出現）', async () => {
+  it('回應的 key 集合就是 status / checks / ts / version —— 沒有別的', async () => {
     const { body } = await call();
-    expect(Object.keys(body).sort()).toEqual(['checks', 'status', 'ts']);
+    expect(Object.keys(body).sort()).toEqual(['checks', 'status', 'ts', 'version']);
     expect(Object.keys(body.checks as object).sort()).toEqual(['d1', 'googleMapsKey', 'oauthSigningKey']);
-  });
-
-  it('部署時注入 APP_VERSION 與 GIT_SHA → 回報 version 與 sha（發版流程用它確認部署的是哪個 commit）', async () => {
-    const { body } = await call({ APP_VERSION: '0.2.0', GIT_SHA: 'a1b2c3d' });
-    expect(Object.keys(body).sort()).toEqual(['checks', 'sha', 'status', 'ts', 'version']);
-    expect(body.version).toBe('0.2.0');
-    expect(body.sha).toBe('a1b2c3d');
-  });
-
-  it('只注入其中一個就只回報那一個；空字串視為沒注入', async () => {
-    const onlyVersion = await call({ APP_VERSION: '0.2.0' });
-    expect(Object.keys(onlyVersion.body).sort()).toEqual(['checks', 'status', 'ts', 'version']);
-    const empty = await call({ APP_VERSION: '', GIT_SHA: '' });
-    expect(Object.keys(empty.body).sort()).toEqual(['checks', 'status', 'ts']);
-  });
-
-  it('unhealthy 的 503 也帶 version 與 sha（部署後檢查要能認出是哪一版壞了）', async () => {
-    const { resp, body } = await call({ DB: throwingDb, APP_VERSION: '0.2.0', GIT_SHA: 'a1b2c3d' });
-    expect(resp.status).toBe(503);
-    expect(body.version).toBe('0.2.0');
-    expect(body.sha).toBe('a1b2c3d');
   });
 
   it('全 ok → healthy + 200', async () => {
@@ -121,7 +100,7 @@ describe('GET /api/health — 回應形狀', () => {
 
   it('503 的回應形狀與 200 相同（key 集合一致）', async () => {
     const { body } = await call({ DB: throwingDb });
-    expect(Object.keys(body).sort()).toEqual(['checks', 'status', 'ts']);
+    expect(Object.keys(body).sort()).toEqual(['checks', 'status', 'ts', 'version']);
     expect(Object.keys(body.checks as object).sort()).toEqual(['d1', 'googleMapsKey', 'oauthSigningKey']);
   });
 

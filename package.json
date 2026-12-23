@@ -1,12 +1,13 @@
 {
   "name": "trip-planner-api",
-  "version": "0.1.0",
+  "version": "0.2.1",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
     "typecheck": "tsc --noEmit",
+    "typecheck:split-core": "tsc -p tsconfig.split-core.json",
     "test": "vitest run"
   },
   "dependencies": {

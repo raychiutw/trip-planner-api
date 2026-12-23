@@ -4,9 +4,6 @@
  * 身分已由 `/mcp` 的 mcpAuth 驗過（resolveMcpCredential：撤銷、過期、停權、audience 不符一律拒絕），所以略過 bearerAuth。
  * `/api/*` 上只放在 middleware 的檢查，這裡逐一補上等效處理（新增 handler 呼叫時要重新確認）：
  *
- * - **companion 路徑白名單**（legacyGates）：它只在請求帶 `X-Request-Scope: companion` 時生效。
- *   內部請求一律從零建構、只帶 `content-type`，外部 `/mcp` 請求上的任何 header（含 companion）都不會轉進來；
- *   所以第三方無法借 companion 身分，handler 看到的永遠是一般請求。
  * - **非 JSON body 的 UTF-8 檢查**（legacyGates）：內部 body 一律是 `JSON.stringify` 的 `application/json`，
  *   該檢查本來就跳過 JSON；JSON 欄位的亂碼偵測在各 handler 內，照常生效。
  * - **全域 onError**：handler 丟出的 AppError 在這裡轉成同形狀的錯誤回應；權限拒絕同樣寫 security event。

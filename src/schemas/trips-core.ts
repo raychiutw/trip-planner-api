@@ -25,6 +25,7 @@ export const Trips_DestinationInput = z.object({
   lng: z.number().nullable().optional(),
   day_quota: z.number().nullable().optional(),
   sub_areas: z.array(z.string()).nullable().optional(),
+  country: z.string().nullable().optional().openapi({ description: '目的地所在國家的 ISO 3166-1 alpha-2 代碼（不分大小寫，存成大寫；不限於 `GET /api/currencies` 的國家清單）。沒給或格式不對存成 null。' }),
 }).openapi('Trips_DestinationInput');
 
 /* ───────────── 列表 ───────────── */
@@ -89,7 +90,8 @@ export const Trips_CreateBody = z.object({
   endDate: z.string().regex(DATE_RE),
   title: z.string().optional(),
   description: z.string().optional(),
-  countries: z.string().optional().openapi({ description: '預設 `JP`。' }),
+  countries: z.string().optional().openapi({ description: 'ISO 3166-1 alpha-2 國家代碼，多個以逗號分隔；必須在 `GET /api/currencies` 的國家清單內（不分大小寫，存成大寫並去重複），否則 400。沒給或空字串存成 null。' }),
+  destination_countries: z.string().nullable().optional().openapi({ description: '`countries` 之中由目的地帶入（不是使用者手動加）的國家，格式與規則同 `countries`。沒給存成 null，代表來源不明。' }),
   /** handler 以 `Number(value)` 轉換，所以布林與數字都接受；預設 0（未發布）。 */
   published: z.union([z.number(), z.boolean()]).optional(),
   data_source: z.enum(['manual', 'tp-create', 'imported']).optional(),
@@ -119,7 +121,7 @@ export const Trips_ImportBody = z.object({
     name: z.string().optional(),
     title: z.string().optional(),
     description: z.string().optional(),
-    countries: z.string().optional(),
+    countries: z.string().optional().openapi({ description: '只保留 `GET /api/currencies` 國家清單內的代碼，都不在清單內就存成 null。' }),
     lang: z.enum(['zh-TW', 'en', 'ja']).optional(),
     destinations: z.array(z.record(z.string(), z.unknown())).max(30).optional(),
   }).catchall(z.unknown()).openapi({ description: '`name` 與 `title` 至少要有一個非空字串，否則回 400「行程缺少名稱」。' }),
@@ -144,6 +146,7 @@ export const Trips_TripDestination = z.object({
   dayQuota: z.number().int().nullable(),
   /** 存成 JSON 字串；handler 解析後回傳（正常為字串陣列，解析失敗時回原字串，無則 null），型別因此不固定。 */
   subAreas: z.unknown(),
+  country: z.string().nullable().openapi({ description: '目的地所在國家的 ISO 3166-1 alpha-2 代碼；沒有資料為 null。' }),
 }).openapi('Trips_TripDestination');
 
 /** GET /api/trips/:id：`SELECT * FROM trips` 加上別名 `tripId`（等於 `id`）與 `destinations`。 */
@@ -155,6 +158,7 @@ export const Trips_Trip = z.object({
   title: z.string().nullable(),
   description: z.string().nullable(),
   countries: z.string().nullable(),
+  destinationCountries: z.string().nullable().openapi({ description: '`countries` 之中由目的地帶入的國家；null 代表來源不明。' }),
   /** 1 = 已發布（可匿名讀取）。 */
   published: z.number().int(),
   dataSource: z.string().nullable(),
@@ -167,14 +171,15 @@ export const Trips_Trip = z.object({
 
 /**
  * PUT /api/trips/:id 的 body：只更新有帶的白名單欄位；至少要有一個白名單欄位或 `destinations`，
- * 否則 400。欄位值 handler 不做型別驗證（直接綁進 SQL），lang／data_source 有列舉檢查。
+ * 否則 400。欄位值 handler 不做型別驗證（直接綁進 SQL），lang／data_source 有列舉檢查，countries 檢查國家清單。
  * `destinations` 是整批取代（帶空陣列＝清空；沒帶＝不動），最多 30 筆。
  */
 export const Trips_UpdateBody = z.object({
   name: z.string().optional(),
   title: z.string().optional(),
   description: z.string().optional(),
-  countries: z.string().optional(),
+  countries: z.string().nullable().optional().openapi({ description: '同建立行程的規則；空字串或 null 清空國家。' }),
+  destination_countries: z.string().nullable().optional().openapi({ description: '同建立行程的規則。只帶 `countries` 而沒帶這個欄位時，會清成 null（來源不明）。' }),
   published: z.union([z.number(), z.boolean()]).optional(),
   data_source: z.enum(['manual', 'tp-create', 'imported']).optional(),
   lang: z.enum(['zh-TW', 'en', 'ja']).optional(),
@@ -188,8 +193,7 @@ export const Trips_ArchiveResult = z.object({
 /* ───────────── 稽核與還原 ───────────── */
 
 export const Trips_AuditQuery = z.object({
-  limit: z.coerce.number().optional().openapi({ description: '預設 20，範圍 1–100（超出會被夾住）。' }),
-  request_id: z.string().optional().openapi({ description: '只看某個 request 產生的紀錄；必須是正整數，否則 400。' }),
+  limit: z.coerce.number().optional().openapi({ description: '預設 20，範圍 1–100（超出會被夾住）。帶 `request_id` 參數會回 400（已於 #1866 移除）。' }),
 });
 
 /** audit_log 的一列（`SELECT *` 轉 camelCase）。`diffJson`／`snapshot` 是 JSON 字串，內容依 `tableName` 而異。 */
@@ -201,7 +205,6 @@ export const Trips_AuditEntry = z.object({
   action: z.enum(['insert', 'update', 'delete']),
   changedBy: z.string().nullable(),
   changedByUserId: z.string().nullable(),
-  requestId: z.number().int().nullable(),
   diffJson: z.string().nullable(),
   snapshot: z.string().nullable(),
   createdAt: z.string(),
@@ -224,9 +227,8 @@ export const Trips_RollbackResult = z.object({
 export const Trips_HealthReport = z.object({
   tripId: z.string(),
   userId: z.string().nullable(),
-  /** `pending`／`completed`／`failed`（由 PATCH /api/requests/:id 的完成 hook 寫入）。 */
+  /** `pending`／`completed`／`failed`（由 Bot 透過公開 MCP 的 saveHealthReport，即 `PUT /api/trips/:id/health-check` 寫入）。 */
   status: z.string(),
-  requestId: z.number().int().nullable(),
   findings: z.array(z.record(z.string(), z.unknown())),
   /** POST 回應不帶此欄位（只有 GET 有）。 */
   errorMessage: z.string().nullable().optional(),

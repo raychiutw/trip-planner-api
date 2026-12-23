@@ -81,6 +81,9 @@ export const ErrorCode = {
   ACCESS_TOKEN_NOT_FOUND: 'ACCESS_TOKEN_NOT_FOUND',
   // 第三方授權：授權請求不存在、已過期、已使用或已失效（410；重送也沒用，要回 client 重新發起，#121）
   OAUTH_REQUEST_GONE: 'OAUTH_REQUEST_GONE',
+  EXPENSE_MEMBER_IN_USE: 'EXPENSE_MEMBER_IN_USE',
+  EXPENSE_MEMBER_USER_TAKEN: 'EXPENSE_MEMBER_USER_TAKEN',
+  EXPENSE_CURRENCY_IN_USE: 'EXPENSE_CURRENCY_IN_USE',
 } as const;
 
 export type ErrorCodeType = typeof ErrorCode[keyof typeof ErrorCode];
@@ -145,6 +148,9 @@ export const ERROR_MESSAGES: Record<ErrorCodeType, string> = {
   ACCESS_TOKEN_LIMIT_REACHED: '存取權杖已達上限，請先撤銷不用的存取權杖',
   ACCESS_TOKEN_NOT_FOUND: '找不到此存取權杖',
   OAUTH_REQUEST_GONE: '授權請求不存在、已過期或已使用',
+  EXPENSE_MEMBER_IN_USE: '這位分帳成員已出現在支出或還款裡，不能刪除；可以改成取消「新支出預設包含」',
+  EXPENSE_MEMBER_USER_TAKEN: '這個帳號已經對應到其他分帳成員',
+  EXPENSE_CURRENCY_IN_USE: '這個幣別已有支出或還款使用，不能從分帳設定移除',
 };
 
 // ---------------------------------------------------------------------------
@@ -176,30 +182,10 @@ export interface AuthData {
   /** token 所屬 client 的 client_apps.first_party（1／0）；沒有 client 列為 null；未經 bearerAuth 解出的 auth 為 undefined。 */
   clientFirstParty?: number | null;
   /**
-   * Trip-scoped token restriction (v2.55.56, tp-request downscope). When set, the
-   * token may ONLY read/write this one trip — hasWritePermission / requireTripReadAccess
-   * deny any other tripId. Issued by /api/oauth/downscope so the automated tp-request
-   * agent, even if prompt-injected, physically cannot touch trips other than the one
-   * its current request belongs to. Undefined for normal (unrestricted) tokens.
-   */
-  restrictTrip?: string;
-  /**
-   * 這個 Bearer token 是否來自**第一方** client（自家 tp-request AI pipeline）。
-   * 由 middleware 依 `clientId === env.TP_REQUEST_CLIENT_ID` 判定 —— 判斷放在
-   * middleware 是因為只有那裡拿得到 env。
-   *
-   * 用途：OAuth scope gate（_auth.ts `hasTripScope`）豁免第一方 client。
-   * 它的授權來自 Consent + restrict_trip 機制而**非 scopes** ——
-   * `ai-authorization.ts` 的 Consent 只存 openid/profile，見該檔 authz-drift 警語。
-   * 不豁免的話，downscope（尚未取得 restrictTrip 的那一步）會被擋，整條 AI pipeline 斷掉。
-   */
-  isFirstPartyClient?: boolean;
-  /**
    * 委派憑證（ADR-0014）：使用者把部分能力委派給第三方工具的憑證。有值時：
    *   - `scopes` 是**存取範圍**（上限），缺少或空陣列一律拒絕（fail closed）；
-   *   - 不套用 `restrictTrip` 與第一方 client 的豁免；
    *   - 能碰的行程由 `tripRange` 決定，再與當下的成員角色取交集。
-   * 第一方 session、自家受限 token、第一方 client 都不會有這個欄位。
+   * 第一方 session 不會有這個欄位。
    */
   delegated?: DelegatedCredential;
 }

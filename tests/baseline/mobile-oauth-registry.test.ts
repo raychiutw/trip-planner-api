@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createTestDb, disposeMiniflare } from './setup';
-import { MOBILE_PROD_REDIRECT, MOBILE_UAT_REDIRECT } from '../../src/lib/mobile-oauth';
+import { MOBILE_PROD_REDIRECT, MOBILE_BETA_REDIRECT } from '../../src/lib/mobile-oauth';
 
 let db: D1Database;
 beforeAll(async () => { db = await createTestDb(); }, 30000);
@@ -17,12 +17,12 @@ describe('mobile OAuth callback 註冊', () => {
     const prod = await db.prepare('SELECT client_type, redirect_uris, first_party FROM client_apps WHERE client_id = ?')
       .bind('tripline-mobile').first<{ client_type: string; redirect_uris: string; first_party: number }>();
     const uat = await db.prepare('SELECT client_type, redirect_uris, first_party FROM client_apps WHERE client_id = ?')
-      .bind('tripline-mobile-uat').first<{ client_type: string; redirect_uris: string; first_party: number }>();
+      .bind('tripline-mobile-beta').first<{ client_type: string; redirect_uris: string; first_party: number }>();
     expect(prod?.client_type).toBe('public');
     // 0097 的舊 callback 已由 0105 移除，只剩 0104 追加的主站 callback
     expect(JSON.parse(prod!.redirect_uris)).toEqual(['http://127.0.0.1:8765', MOBILE_PROD_REDIRECT]); // loopback 為保留值
     expect(uat?.client_type).toBe('public');
-    expect(JSON.parse(uat!.redirect_uris)).toEqual([MOBILE_UAT_REDIRECT]);
+    expect(JSON.parse(uat!.redirect_uris)).toEqual([MOBILE_BETA_REDIRECT]);
     expect([prod!.first_party, uat!.first_party], 'requireAccountUser 只收第一方 client').toEqual([1, 1]);
   });
 
@@ -38,7 +38,7 @@ describe('mobile OAuth callback 註冊', () => {
       const legacy = 'https://mobile-callback.trip-planner-dby.pages.dev/oauth/callback';
       expect(after.filter((u) => u === legacy)).toHaveLength(1); // 0097 單獨重跑會加回；0105 才是現況的收斂
       expect(after).toContain('https://operator.example/cb');
-      const n = await db.prepare("SELECT COUNT(*) AS n FROM client_apps WHERE client_id IN ('tripline-mobile-uat','tripline-mobile-dev')").first<{ n: number }>();
+      const n = await db.prepare("SELECT COUNT(*) AS n FROM client_apps WHERE client_id IN ('tripline-mobile-beta','tripline-mobile-dev')").first<{ n: number }>();
       expect(n!.n).toBe(2);
     } finally {
       await db.prepare("UPDATE client_apps SET redirect_uris = ? WHERE client_id = 'tripline-mobile'").bind(JSON.stringify(original)).run();

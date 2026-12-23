@@ -374,7 +374,7 @@ const PLACE_DETAILS_FIELD_MASK = [
  * Used by:
  *   - scripts/google-poi-initial-backfill.ts (one-time after migration 0051)
  *   - scripts/google-poi-refresh-30d.ts (daily 30d refresh job)
- *   - tp-* skills via mac mini cron
+ *   - 每日健檢（trip-planner-agent 的 tp-daily-check）間接呼叫
  *
  * Returns null if Google returns 404 NOT_FOUND（POI delisted from Google Maps）—
  * caller should mark `pois.status = 'missing'`. Throws MAPS_UPSTREAM_FAILED on

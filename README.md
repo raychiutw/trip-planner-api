@@ -48,7 +48,7 @@ Cloudflare 的 API token 只能限定到「帳號」這一層，**無法限定�
 - **Production（手動）**：維護者在 Actions 手動觸發 `deploy-production.yml`（只能在 `master`、綁 environment `production`、不設審核人）：
   preflight → CI 已過 → stage 健康且 sha 與要部署的 commit 相同 → 驗證 → production migration → 部署 → 事後 `/api/health` 檢查 → 建 `v<版本>` Release。
   每個階段是獨立 job，部署途中網路逾時時按 Re-run failed jobs 只會重跑失敗的那段。
-- **發版 PR**：遞增 `package.json` 的 `version`，並在 `CHANGELOG.md` 寫 `## [x.y.z] - 日期` 段落（白話寫對 api 使用者的影響）；版本必須大於最近的 `v<x.y.z>` tag。
+- **發版 PR**：依 [docs/versioning.md](docs/versioning.md) 遞增 `package.json` 的 `version`，並在 `CHANGELOG.md` 寫 `## [x.y.z] - 日期` 段落（白話寫對 api 使用者的影響）；版本必須大於最近的 `v<x.y.z>` tag。
   發版後 production 的 `/api/health` 會回報 `version` 與 `sha`。
 - **守門**：`scripts/check-staging-workflow.sh`、`scripts/check-production-workflow.sh` 守兩支 workflow 的結構，`scripts/tests/*-test.sh` 以 mutation 證明守門有效，CI 的 `release-guards` job 會跑。
 
@@ -59,9 +59,10 @@ migration 歸本 repo 管理，`migrations/` 的 0001～0096 是從舊入口（t
 - **只加不刪**：`node scripts/migration-gate.ts` 擋下編號大於基準線的新 migration 出現任何 `DROP`、`RENAME`
   （含 `ALTER TABLE … RENAME／DROP COLUMN`、`PRAGMA writable_schema`）；改動或刪除基準線內的舊檔、跳號、重複編號、
   檔名格式不對也都失敗。舊入口存在期間隨時要能切回，所以新 schema 必須與舊程式碼相容。
+  - **例外（已於 trip-planner#1866 完成）**：ADR-0018 對 `trip_requests`、`requests`、`companion_request_actions`（及 `trip_note_ai_jobs`、`trip_note_ai_exclusions`、兩個 `request_id` 欄位）的 DROP 已由 0119 完成；gate 邏輯沒改，是以 `--write-baseline` 人工審查後把基準線推進到 0119 放行。
 - **fail closed**：目錄或基準線檔讀不到、沒有任何 migration，結束碼是 2（沒檢查），不是通過。
 - **部署順序**：stage 與 production 都是 閘門 → 測試 → `wrangler d1 migrations apply DB --remote` → `wrangler deploy`，
-  migration 一定先於程式碼；migration 失敗不自動重試。細節見下一節「發版與部署」。
-- 新增 migration：下一個編號（目前是 0097）、`NNNN_name.sql`、純加法。舊入口那邊尚未合併的 0097（#1458，只是資料更新）
+  migration 一定先於程式碼；migration 失敗不自動重試。細節見「發版與部署」。
+- 新增 migration：下一個編號（目前是 0122）、`NNNN_name.sql`、純加法。舊入口那邊尚未合併的 0097（#1458，只是資料更新）
   合併後，需要把它同步成本 repo 的 0097。
 - 重新產生基準線（人工審查後才提交）：`node scripts/migration-gate.ts --write-baseline`。

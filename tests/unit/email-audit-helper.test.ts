@@ -37,11 +37,12 @@ describe('recordEmailEvent', () => {
       latencyMs: 1234,
     });
     expect(captured.sql).toMatch(/INSERT INTO audit_log/);
+    expect(captured.sql).not.toMatch(/request_id/);
     expect(captured.bindings[0]).toBe('system'); // trip_id default
     expect(captured.bindings[1]).toBe('email'); // table_name
     expect(captured.bindings[3]).toBe('insert'); // action
     expect(captured.bindings[4]).toBe('system'); // changed_by default
-    const diff = JSON.parse(captured.bindings[6] as string);
+    const diff = JSON.parse(captured.bindings[5] as string);
     expect(diff).toEqual({
       template: 'verification',
       recipient: 'user@example.com',
@@ -74,7 +75,7 @@ describe('recordEmailEvent', () => {
       status: 'failed',
       error: 'SMTP unreachable',
     });
-    const diff = JSON.parse(captured.bindings[6] as string);
+    const diff = JSON.parse(captured.bindings[5] as string);
     expect(diff.status).toBe('failed');
     expect(diff.error).toBe('SMTP unreachable');
     expect(diff.latency_ms).toBeNull();
@@ -87,9 +88,9 @@ describe('recordEmailEvent', () => {
       template: 'verification',
       recipient: 'a@b.c',
       status: 'config-missing',
-      error: 'TRIPLINE_API_URL not set',
+      error: 'MAIL_APPS_SCRIPT_URL not set',
     });
-    const diff = JSON.parse(captured.bindings[6] as string);
+    const diff = JSON.parse(captured.bindings[5] as string);
     expect(diff.status).toBe('config-missing');
   });
 
@@ -104,7 +105,7 @@ describe('recordEmailEvent', () => {
       error: 'Trigger responded 502',
     });
     expect(captured.bindings[0]).toBe('sample-trip');
-    const diff = JSON.parse(captured.bindings[6] as string);
+    const diff = JSON.parse(captured.bindings[5] as string);
     expect(diff.template).toBe('trigger');
     expect(diff.status).toBe('trigger-failed');
   });

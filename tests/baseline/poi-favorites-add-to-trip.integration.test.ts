@@ -21,7 +21,7 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import { createTestDb, disposeMiniflare } from './setup';
 import { mockEnv, seedPoi, seedUser, seedTrip } from './helpers';
 import { createApi, type Api } from './http';
-import { mintToken, cleanupFavorites, TP_REQUEST_CLIENT_ID } from './favorites-http';
+import { mintToken, cleanupFavorites } from './favorites-http';
 import type { Env } from '../../src/env';
 
 const PREFIX = 'favatt-';
@@ -31,18 +31,17 @@ const TEST_IP = '198.51.100.23';
 let db: D1Database;
 let env: Env;
 let api: Api;
-const requestIds: number[] = [];
 
 beforeAll(async () => {
   db = await createTestDb();
-  env = mockEnv(db, { TP_REQUEST_CLIENT_ID });
+  env = mockEnv(db);
   api = createApi({ env });
   await seedUser(db, SUBMITTER_EMAIL);
 });
 
 afterAll(async () => {
   await db.prepare('DELETE FROM rate_limit_buckets WHERE bucket_key LIKE ?').bind(`%${TEST_IP}`).run();
-  await cleanupFavorites(db, PREFIX, requestIds);
+  await cleanupFavorites(db, PREFIX);
   await disposeMiniflare();
 });
 
@@ -91,20 +90,6 @@ async function entriesOfDay(day: number) {
     .all<{ id: number; sort_order: number; start_time: string | null; end_time: string | null }>();
   return r.results;
 }
-
-describe('POST /api/poi-favorites/:id/add-to-trip — restrict_trip containment（回歸；security-auditor HIGH）', () => {
-  it('受限 token 經收藏 fast-path 加入 trip → 403（即使 tripId===restrictTrip：仍讀 owner 收藏含私 note）', async () => {
-    const email = `${PREFIX}restrict@test.com`;
-    const tripId = `${PREFIX}restrict-trip`;
-    await seedAddTripFixture({ tripId, ownerEmail: email });
-    const { favId } = await seedFavorite({ email });
-
-    const bearer = await mintToken(env, { email, restrictTrip: tripId });
-    const resp = await addToTrip(favId, { tripId, dayNum: 1, startTime: '10:00', endTime: '11:00' }, { bearer });
-    expect(resp.status).toBe(403);
-    expect(await entriesOfDay(await dayId(tripId, 1))).toHaveLength(0);
-  });
-});
 
 // --- §9.1 4 fields validation ---
 

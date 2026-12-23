@@ -131,8 +131,6 @@ describe('POST /api/trips', () => {
     await err('POST', '/api/trips', '/api/trips', 400, { as: OWNER, json: bad(S.Trips_CreateBody, { name: 123, startDate: '2026-05-05', endDate: '2026-05-01' }) });
   });
   it('401：未登入', () => err('POST', '/api/trips', '/api/trips', 401, { json: { name: 'n', startDate: '2026-05-01', endDate: '2026-05-02' } }));
-  it('403：受限 token 不可建立行程', () =>
-    err('POST', '/api/trips', '/api/trips', 403, { as: OWNER, restrictTrip: PUB, json: { name: 'n', startDate: '2026-05-01', endDate: '2026-05-02' } }));
   it('429：帳號建立行程超過頻率上限（#119）', async () => {
     const key = `trip-create:user:${userIdFor(OWNER)}`;
     await db.prepare('INSERT OR REPLACE INTO rate_limit_buckets (bucket_key, count, window_start, locked_until) VALUES (?, 30, ?, NULL)').bind(key, Date.now()).run();
@@ -167,7 +165,6 @@ describe('POST /api/trips/import', () => {
   it('400：原文超過 512KB', () =>
     err('POST', '/api/trips/import', '/api/trips/import', 400, { as: OWNER, json: { ...file, notes: { pad: 'x'.repeat(520 * 1024) } } }));
   it('401：未登入', () => err('POST', '/api/trips/import', '/api/trips/import', 401, { json: file }));
-  it('403：受限 token 不可匯入', () => err('POST', '/api/trips/import', '/api/trips/import', 403, { as: OWNER, restrictTrip: PUB, json: file }));
   it('429：帳號匯入超過頻率上限（#120）', async () => {
     const key = `trip-import:user:${userIdFor(OWNER)}`;
     await db.prepare('INSERT OR REPLACE INTO rate_limit_buckets (bucket_key, count, window_start, locked_until) VALUES (?, 30, ?, NULL)').bind(key, Date.now()).run();
@@ -228,10 +225,9 @@ describe('PUT／DELETE /api/trips/:id/archive', () => {
     await err('PUT', t, p, 401);
     await err('DELETE', t, p, 401);
   });
-  it('403：非 owner／受限 token', async () => {
+  it('403：非 owner', async () => {
     await err('PUT', t, p, 403, { as: STRANGER });
     await err('DELETE', t, p, 403, { as: STRANGER });
-    await err('PUT', t, p, 403, { as: OWNER, restrictTrip: EMPTY });
   });
   it('404：行程不存在', async () => {
     await err('PUT', t, `/api/trips/${MISSING}/archive`, 404, { as: OWNER });
@@ -248,13 +244,19 @@ describe('GET /api/trips/:id/audit 與 POST …/audit/:aid/rollback', () => {
     return r!.id;
   }
 
-  it('200：成員讀稽核紀錄（含 limit、request_id 篩選）', async () => {
+  it('200：成員讀稽核紀錄（含 limit），回應不再有 requestId', async () => {
     await auditRow('update', 'trip_entries', e1, { description: { old: 'a', new: 'b' } });
-    const body = await check('GET', t, `/api/trips/${PUB}/audit`, 200, S.Trips_AuditList, { as: OWNER }) as unknown[];
+    const body = await check('GET', t, `/api/trips/${PUB}/audit`, 200, S.Trips_AuditList, { as: OWNER }) as Array<Record<string, unknown>>;
     expect(body.length).toBeGreaterThan(0);
-    await check('GET', t, `/api/trips/${PUB}/audit?limit=1&request_id=1`, 200, S.Trips_AuditList, { as: OWNER });
+    expect(body.every((r) => !('requestId' in r) && !('request_id' in r))).toBe(true);
+    await check('GET', t, `/api/trips/${PUB}/audit?limit=1`, 200, S.Trips_AuditList, { as: OWNER });
   });
-  it('400：request_id 不是正整數', () => err('GET', t, `/api/trips/${PUB}/audit?request_id=abc`, 400, { as: OWNER }));
+  // request_id 篩選已於 #1866 移除；帶了回 400，不默默忽略（免得呼叫端以為篩選生效）。
+  it('400：帶 request_id（不論值）', async () => {
+    await err('GET', t, `/api/trips/${PUB}/audit?request_id=1`, 400, { as: OWNER });
+    await err('GET', t, `/api/trips/${PUB}/audit?request_id=abc`, 400, { as: OWNER });
+    await err('GET', t, `/api/trips/${PUB}/audit?request_id=`, 400, { as: OWNER });
+  });
   it('401：未登入（這條與 health／health-check 的 GET 一律要登入，登記為 required）', () => err('GET', t, `/api/trips/${PUB}/audit`, 401));
   it('403：非成員', () => err('GET', t, `/api/trips/${PUB}/audit`, 403, { as: STRANGER }));
 
@@ -297,11 +299,12 @@ describe('GET /api/trips/:id/health-check', () => {
   });
   it('200：GET 取回已存的報告', async () => {
     await db.prepare(
-      `INSERT INTO trip_health_reports (trip_id, user_id, status, request_id, findings_json, created_at, completed_at)
-       VALUES (?, ?, 'completed', NULL, ?, datetime('now'), datetime('now'))`,
+      `INSERT INTO trip_health_reports (trip_id, user_id, status, findings_json, created_at, completed_at)
+       VALUES (?, ?, 'completed', ?, datetime('now'), datetime('now'))`,
     ).bind(PUB, userIdFor(OWNER), JSON.stringify([{ severity: 'high', dimension: 'timing', title: 't', description: 'd', action_target: { day: 1, entry_id: e1 } }])).run();
     const got = await check('GET', t, `/api/trips/${PUB}/health-check`, 200, S.Trips_HealthCheckResult, { as: OWNER }) as { report: { status: string; completedAt: string | null; findings: Array<Record<string, unknown>> } };
     expect(got.report.status).toBe('completed');
+    expect('requestId' in got.report).toBe(false);
     expect(typeof got.report.completedAt).toBe('string');
     expect(got.report.findings[0]!.actionTarget).toEqual({ day: 1, entryId: e1 });
   });

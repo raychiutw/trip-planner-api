@@ -15,6 +15,7 @@
  */
 import { auditActor } from '../../../lib/audit';
 import type { Env } from '../../../env';
+import { keepKnownTripCountries } from '../../../lib/trip-countries';
 import { requireAuth, assertCanCreateTrip } from '../../../lib/permissions';
 import { json } from '../../../lib/utils';
 import { AppError } from '../../../errors';
@@ -27,7 +28,6 @@ type Stmt = D1PreparedStatement;
 
 export const onRequestPost: PagesFunction<Env> = async (context) => {
   const auth = requireAuth(context);
-  // v2.55.56: 受限 token 只做單一 trip 內容編輯 — 不可匯入（建立新 trip）。
   // 委派憑證要 trips:write＋全部行程範圍（#118）。
   assertCanCreateTrip(auth);
   if (!auth.userId) throw new AppError('AUTH_REQUIRED', '需 V2 OAuth 登入才能匯入行程');
@@ -68,7 +68,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   });
   const plan: NewTripPlan = {
     tripId, ownerId: auth.userId, name: data.name, title: data.title, description: data.description,
-    countries: data.countries ?? 'JP', published: 0, dataSource: 'imported', lang: data.lang,
+    countries: keepKnownTripCountries(data.countries), destinationCountries: keepKnownTripCountries(data.destinationCountries), published: 0, dataSource: 'imported', lang: data.lang,
     destinations: data.destinations.map((d) => ({ ...d, subAreas: d.subAreas ? JSON.stringify(d.subAreas) : null })),
     notes: noteStatements(db, tripId, data.notes),
     days: data.days.map((d, i) => ({

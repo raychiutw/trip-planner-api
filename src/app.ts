@@ -4,6 +4,7 @@ import type { AppEnv } from './env';
 import { AppError, errorResponse } from './errors';
 import { recordSecurityEvent } from './lib/security-events';
 import { checkHealth, healthRoute } from './health';
+import { API_VERSION } from './version';
 import { cors, requestId, securityHeaders } from './middleware';
 import { legacyGates } from './middleware/legacy-gates';
 import { registerOpenApiDocs } from './openapi-docs';
@@ -74,7 +75,7 @@ export function createApp() {
 
   app.doc('/openapi.json', {
     openapi: '3.1.0',
-    info: { title: 'Tripline API', version: '0.1.0' },
+    info: { title: 'Tripline API', version: API_VERSION },
   });
 
   return app;

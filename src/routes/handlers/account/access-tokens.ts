@@ -1,8 +1,8 @@
 /**
  * GET／POST /api/account/access-tokens — 存取權杖的列出與建立（ADR-0014、#1768）。
  *
- * 只有第一方 session 能操作（requireAccountUser）：存取權杖、MCP OAuth token、第三方 OAuth token、
- * 受限 token 都不能管理存取權杖（存取權杖打 /api/* 本來就會在 bearerAuth 被拒）。
+ * 只有第一方 session 能操作（requireAccountUser）：存取權杖、MCP OAuth token、第三方 OAuth token
+ * 都不能管理存取權杖（存取權杖打 /api/* 本來就會在 bearerAuth 被拒）。
  * 明文只在建立的回應出現一次；建立寫 auth_audit_log。
  */
 import { AppError } from '../../../errors';

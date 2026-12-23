@@ -24,6 +24,7 @@ jobs:
       # 相依漏洞：high 以上直接擋 CI
       - run: npm audit --audit-level=high
       - run: npm run typecheck
+      - run: npm run typecheck:split-core
       - run: npm test
 
   # 發版流程的守門腳本與它們的 mutation 測試（見 README「發版與部署」）

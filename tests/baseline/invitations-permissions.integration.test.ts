@@ -237,21 +237,6 @@ describe('共編管理只有 owner 能做（非 owner 與未登入都被擋，�
     expect(row?.role).toBe('viewer');
   });
 
-  it('受限 token（restrict_trip）即使是 owner 本人也不能管理共編', async () => {
-    const inviteEmail = `s15-pr41-restricted-invite-${Date.now()}@test.com`;
-    await seedInvitation(inviteEmail);
-    const id = await seedPermission(`s15-pr41-restricted-target-${Date.now()}@test.com`, 'viewer');
-    const opts = { as: ownerEmail, restrictTrip: tripId };
-    expect((await api.request('POST', '/api/invitations/revoke', { ...opts, json: { tripId, email: inviteEmail } })).status).toBe(403);
-    // permissions/:id 對沒有管理權的呼叫者（含受限 token）一律 404，不洩漏紀錄是否存在；邀請端點仍是 403
-    expect((await api.request('PATCH', `/api/permissions/${id}`, { ...opts, json: { role: 'member' } })).status).toBe(404);
-    expect((await api.request('DELETE', `/api/permissions/${id}`, opts)).status).toBe(404);
-    expect((await api.get(`/api/invitations?tripId=${tripId}`, opts)).status).toBe(403);
-    expect(await db.prepare('SELECT 1 AS x FROM trip_invitations WHERE trip_id = ? AND invited_email = ?').bind(tripId, inviteEmail).first()).not.toBeNull();
-    const row = await db.prepare('SELECT role FROM trip_permissions WHERE id = ?').bind(id).first<{ role: string }>();
-    expect(row?.role).toBe('viewer');
-  });
-
   it('owner 不能把 role 升成 owner／admin（只允許 member、viewer）', async () => {
     const id = await seedPermission(`s15-pr41-escalate-${Date.now()}@test.com`, 'viewer');
     for (const role of ['owner', 'admin']) {

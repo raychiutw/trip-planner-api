@@ -175,16 +175,21 @@ describe('DELETE /api/trips/:id', () => {
     }
   });
 
-  it('受限 token（restrict_trip）→ 403，即使是 owner 且目標就是 scoped trip（v2.55.56 confused-deputy）', async () => {
-    // 受限 token 不可刪任何 trip（destructive，超出內容編輯 agent 職權）；assertNotTripRestricted
-    // 在任何 DB mutation 前就擋下 → 行程不會被刪，後續測試不受影響。
-    const resp = await api.request('DELETE', `/api/trips/${TRIP}`, {
-      as: OWNER,
-      restrictTrip: TRIP,
-    });
-    expect(resp.status).toBe(403);
-    // 確認行程仍在
-    const still = await db.prepare('SELECT 1 FROM trips WHERE id = ?').bind(TRIP).first();
-    expect(still).toBeTruthy();
+  it('owner 刪除行程 → 該行程的成員權限列一併清除', async () => {
+    const doomed = 'trips-id-delete-perms';
+    const memberEmail = 'trips-id-delete-member@test.com';
+    await seedTrip(db, { id: doomed, owner: OWNER });
+    await seedTrip(db, { id: 'trips-id-delete-member-seed', owner: memberEmail });
+    const memberId = (await db.prepare('SELECT id FROM users WHERE email = ?').bind(memberEmail).first<{ id: string }>())!.id;
+    await db.prepare("INSERT OR IGNORE INTO trip_permissions (user_id, trip_id, role) VALUES (?, ?, 'member')").bind(memberId, doomed).run();
+    try {
+      const resp = await api.request('DELETE', `/api/trips/${doomed}`, { as: OWNER });
+      expect(resp.status).toBe(200);
+      expect(await db.prepare('SELECT 1 FROM trips WHERE id = ?').bind(doomed).first()).toBeNull();
+      const left = await db.prepare('SELECT COUNT(*) AS n FROM trip_permissions WHERE trip_id = ?').bind(doomed).first<{ n: number }>();
+      expect(left!.n).toBe(0);
+    } finally {
+      await cleanupTrips(db, [doomed, 'trips-id-delete-member-seed']);
+    }
   });
 });

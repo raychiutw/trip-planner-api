@@ -10,19 +10,14 @@ const ORIGIN = 'https://trip-planner-dby.pages.dev';
 
 let db: D1Database;
 let api: Api;
-let requestId: number;
 
 beforeAll(async () => {
   db = await createTestDb();
   api = createApi({ env: mockEnv(db, { ALLOWED_ORIGINS: ORIGIN }) });
   await seedTrip(db, { id: TRIP, owner: OWNER });
-  const row = await db.prepare("INSERT INTO trip_requests (trip_id, message, submitted_by, status) VALUES (?, '舊請求', ?, 'open') RETURNING id")
-    .bind(TRIP, OWNER).first<{ id: number }>();
-  requestId = row!.id;
 });
 
 afterAll(async () => {
-  await db.prepare('DELETE FROM trip_requests WHERE trip_id = ?').bind(TRIP).run();
   await cleanupTrips(db, [TRIP]);
   await disposeMiniflare();
 });
@@ -44,11 +39,12 @@ const RETIRED: Array<[method: string, path: string, doc: string, json?: unknown]
   ['POST', '/api/account/ai-data-consent', '/api/account/ai-data-consent', { version: 'ai-data-v1' }],
   ['DELETE', '/api/account/ai-data-consent', '/api/account/ai-data-consent'],
   ['POST', '/api/oauth/mint-restricted', '/api/oauth/mint-restricted', { request_id: 1 }],
+  ['POST', '/api/oauth/downscope', '/api/oauth/downscope', { trip_id: TRIP }],
 ];
 
 describe('已退場的端點', () => {
   it.each(RETIRED)('%s %s → 404', async (method, path, _doc, json) => {
-    const res = await api.request(method, path.replace('{req}', String(requestId)), { as: OWNER, json, headers: { Origin: ORIGIN } });
+    const res = await api.request(method, path.replace('{req}', '1'), { as: OWNER, json, headers: { Origin: ORIGIN } });
     expect(res.status).toBe(404);
     expect(((await res.json()) as { error: { code: string } }).error.code).toBe('DATA_NOT_FOUND');
   });
@@ -64,9 +60,9 @@ describe('已退場的端點', () => {
 describe('讀取既有的健檢報告與筆記照常', () => {
   it('GET /api/trips/:id/health-check 回最新報告', async () => {
     await db.prepare(
-      `INSERT INTO trip_health_reports (trip_id, user_id, status, request_id, findings_json, created_at, completed_at)
-       SELECT ?, owner_user_id, 'completed', ?, '[]', datetime('now'), datetime('now') FROM trips WHERE id = ?`,
-    ).bind(TRIP, requestId, TRIP).run();
+      `INSERT INTO trip_health_reports (trip_id, user_id, status, findings_json, created_at, completed_at)
+       SELECT ?, owner_user_id, 'completed', '[]', datetime('now'), datetime('now') FROM trips WHERE id = ?`,
+    ).bind(TRIP, TRIP).run();
     const res = await api.get(`/api/trips/${TRIP}/health-check`, { as: OWNER });
     expect(res.status).toBe(200);
     const body = (await res.json()) as { report: { status: string; findings: unknown[] } };

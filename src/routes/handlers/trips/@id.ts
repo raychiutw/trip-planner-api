@@ -3,6 +3,7 @@ import { assertDelegatedScopeAllowed, hasWritePermission, requireAuth, requireTr
 import { AppError } from '../../../errors';
 import { json, parseJsonBody, buildUpdateClause, getAuth, publicIfAnonymous } from '../../../lib/utils';
 import type { Env } from '../../../env';
+import { destinationCountry, parseTripCountries } from '../../../lib/trip-countries';
 
 // Migration 0045: dropped og_description/self_drive/food_prefs/auto_scroll/footer/is_default.
 // Added data_source/lang (Q1, Q2). `region` derived from trip_destinations join — not a writable column.
@@ -11,7 +12,7 @@ import type { Env } from '../../../env';
 // Migration 0068 (v2.31.36): DROP default_travel_mode + 5 self_drive_* — dead columns。
 const ALLOWED_FIELDS = [
   'name', 'title', 'description',
-  'countries', 'published',
+  'countries', 'destination_countries', 'published',
   'data_source', 'lang',
 ] as const;
 
@@ -22,6 +23,7 @@ interface TripDestRow {
   lng: number | null;
   day_quota: number | null;
   sub_areas: string | null;
+  country: string | null;
 }
 
 export const onRequestGet: PagesFunction<Env> = async (context) => {
@@ -40,7 +42,7 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
   // sub_areas stored as JSON array string — parse for client convenience.
   const dests = await db
     .prepare(
-      'SELECT dest_order, name, lat, lng, day_quota, sub_areas FROM trip_destinations WHERE trip_id = ? ORDER BY dest_order ASC',
+      'SELECT dest_order, name, lat, lng, day_quota, sub_areas, country FROM trip_destinations WHERE trip_id = ? ORDER BY dest_order ASC',
     )
     .bind(id)
     .all<TripDestRow>();
@@ -63,14 +65,15 @@ function safeParseJson(raw: string): unknown {
  * V2-P7 PR-Q：trips 列表卡片 ... 菜單的「刪除」入口。權限：僅 trip owner
  *（Phase 3 移除全域 admin；co-editor 雖能編輯，destructive 操作仍限 owner）。
  *
- * Cascade：trip_days / trip_entries / pois (via trip_pois) / trip_pois /
- * poi_relations / trip_permissions / ideas /
- * trip_requests 都有 FK ON DELETE CASCADE references trips(id)，自動清。
+ * Cascade：trip_days（連帶 trip_entries）/ trip_segments / trip_destinations /
+ * trip_flights / trip_lodgings / trip_reservations / trip_pretrip_notes /
+ * trip_emergency_contacts / trip_invitations / trip_shares / trip_health_reports /
+ * trip_expense_settings / trip_expense_members / trip_expenses / trip_expense_repayments 有 FK ON DELETE CASCADE，自動清。
+ * trip_permissions 沒有指向 trips 的 FK，在同一批次顯式刪除。
  */
 export const onRequestDelete: PagesFunction<Env> = async (context) => {
   const auth = requireAuth(context);
   const { id } = context.params as { id: string };
-  // v2.55.56: 受限 token 不可刪任何 trip（含自己那個）— destructive，超出內容編輯 agent 的職權。
   // 委派憑證要 trips:delete 且行程在範圍內；仍須是擁有者（下方 owner 檢查）。
   assertDelegatedScopeAllowed(auth, 'trips:delete', id);
 
@@ -90,7 +93,10 @@ export const onRequestDelete: PagesFunction<Env> = async (context) => {
     throw new AppError('PERM_DENIED', '僅行程擁有者可刪除');
   }
 
-  await db.prepare('DELETE FROM trips WHERE id = ?').bind(id).run();
+  await db.batch([
+    db.prepare('DELETE FROM trip_permissions WHERE trip_id = ?').bind(id),
+    db.prepare('DELETE FROM trips WHERE id = ?').bind(id),
+  ]);
 
   await logAudit(db, {
     tripId: id,
@@ -110,6 +116,7 @@ interface DestinationInput {
   lng?: number | null;
   day_quota?: number | null;
   sub_areas?: string[] | null;
+  country?: unknown;
 }
 
 const MAX_DESTINATIONS = 30;
@@ -160,6 +167,10 @@ export const onRequestPut: PagesFunction<Env> = async (context) => {
 
   // 2026-05-02 follow-up: enum validation 防 hostile / typo payload 寫進 prod。
   validateEnumFields(body);
+  if ('countries' in body) body.countries = parseTripCountries(body.countries);
+  if ('countries' in body || 'destination_countries' in body) {
+    body.destination_countries = parseTripCountries(body.destination_countries, 'destination_countries');
+  }
 
   // OSM PR (migration 0045)：destinations[] 為非 trips 欄位的特殊 nested resource，
   // 用 full-replacement 語意 — 給定 array 即 DELETE existing + INSERT all。
@@ -187,8 +198,8 @@ export const onRequestPut: PagesFunction<Env> = async (context) => {
       stmts.push(
         db.prepare(
           `INSERT INTO trip_destinations
-            (trip_id, dest_order, name, lat, lng, day_quota, sub_areas)
-           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+            (trip_id, dest_order, name, lat, lng, day_quota, sub_areas, country)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
         ).bind(
           id,
           idx,
@@ -197,6 +208,7 @@ export const onRequestPut: PagesFunction<Env> = async (context) => {
           d.lng ?? null,
           d.day_quota ?? null,
           safeSubAreas(d.sub_areas),
+          destinationCountry(d.country),
         ),
       );
     });

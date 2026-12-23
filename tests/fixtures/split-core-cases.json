@@ -1,0 +1,3426 @@
+{
+  "version": 1,
+  "spec": {
+    "format": "每個群組對應分帳核心的一個進入點；每個案例有 name、輸入欄位與 expected。實作各自讀這個檔，逐案呼叫進入點並以深度相等比對 expected。陣列順序有意義。",
+    "currencies": "幣別清單（代碼、最小單位 decimals、對應國家），與 api 的 GET /api/currencies 相同；案例以代碼引用，測試從這裡查出幣別物件傳入。",
+    "amounts": "金額一律是該幣別最小單位的整數（decimals 0＝元，2＝分）。合法金額為 1 到 999999999999999 的整數。分攤與換算的中間值超過 2^53，必須用任意精度整數（TypeScript BigInt、Dart BigInt）。",
+    "toMinorUnits": "十進位字串轉最小單位整數：整數部分為 0 或不以 0 開頭的數字，小數最多 decimals 位（decimals 為 0 時不得有小數點），不接受正負號、空白、千分位、指數；格式不符或超過上限回傳 null。",
+    "formatMinorUnits": "最小單位整數轉十進位字串：decimals 為 2 時固定兩位小數，負數前加 '-'。",
+    "apportion": "參與者依 memberId 以 UTF-16 code unit 升冪排序（UUID 只有 ASCII，等同位元組排序）。權重：equal 每人 1（value 忽略）、exact 直接回傳 value、percent 以萬分比 value 為權重、shares 以份數 value 為權重。每人先得 floor(amount × w ÷ W)，餘數 R = amount − 總和，依最大餘數法（Hamilton）把 R 個最小單位逐一分給 (amount × w) mod W 最大的人。餘數相同時，依輪流順序決定：start = FNV-1a(expense.id) mod 參與人數，排序後第 start 位排最前，往後繞回。結果依排序後的參與者順序回傳。",
+    "hash": "FNV-1a 32 位元：h = 0x811c9dc5；對 id 的 UTF-8 位元組逐一 h = (h XOR byte) × 0x01000193 mod 2^32；結果視為無號整數。檢查值：'' → 0x811c9dc5，'a' → 0xe40c292c，'foobar' → 0xbf9cf968，'e-1' → 0x3029aaf2，'支出-1' → 0x7042e708（若誤用 UTF-16 code unit 會得到不同的起點，見 apportion 的「UTF-8 雜湊」案例）。",
+    "validate": "validateExpense、validateRepayment 回傳第一個不符合的錯誤碼，全部合法回傳 null。檢查順序：支出為 CURRENCY_NOT_ALLOWED → AMOUNT_INVALID → PAYER_UNKNOWN → SPLIT_METHOD_INVALID → SPLIT_EMPTY → SPLIT_MEMBER_UNKNOWN → SPLIT_MEMBER_DUPLICATE → SPLIT_VALUE_INVALID → SPLIT_SUM_MISMATCH；還款為 CURRENCY_NOT_ALLOWED → AMOUNT_INVALID → MEMBER_UNKNOWN → SAME_MEMBER。exact 的 value 是 ≥ 0 的整數且加總等於 amount；percent 是 0–10000 的整數且加總 10000；shares 是 ≥ 1 的安全整數；equal 不檢查 value。",
+    "rates": "匯率是十進位字串（整數最多 12 位、小數最多 8 位、必須大於 0），意思是 1 單位該幣別等於多少單位結算幣別。換算時以整數運算：rate = 整數 N ÷ 10^8；最小單位淨額 n（來源 decimals dc、結算 decimals ds）的精確值為 n × N × 10^ds × 10^(2 − dc) ÷ 10^10。不使用浮點數。",
+    "settle": "byCurrency 列出支出或還款用到的每個幣別，順序為旅行幣別順序、本國幣別、其餘依代碼排序；balances 依 memberIds 順序列出全部成員：paid＝付款的支出總額、owed＝分攤總額、sent＝還款付出、received＝還款收到，net = paid − owed + sent − received。轉帳簡化：每一步取剩餘淨額最大的債權人與絕對值最大的債務人（同額取 memberIds 順序在前者），轉 min(兩者)，直到全部為 0；因此轉帳次數不超過有餘額人數 − 1。settled＝該幣別沒有轉帳。",
+    "combined": "settings.settlementCurrency 為 null 時 combined 為 null、missingRates 為空。否則用到的其他幣別都要有合法匯率，缺的依 byCurrency 順序列在 missingRates，combined 為 null。都有時，每位成員把各幣別淨額依 rates 換算的精確值加總（分母 10^10），先各自取 floor（向負無窮），差額 K =（−floor 總和）個最小單位依最大餘數法分給餘數最大的人，餘數相同依 memberIds 順序；總和必為 0。再用同一套轉帳簡化。"
+  },
+  "currencies": [
+    {
+      "code": "TWD",
+      "decimals": 0,
+      "countries": [
+        "TW"
+      ]
+    },
+    {
+      "code": "JPY",
+      "decimals": 0,
+      "countries": [
+        "JP"
+      ]
+    },
+    {
+      "code": "KRW",
+      "decimals": 0,
+      "countries": [
+        "KR"
+      ]
+    },
+    {
+      "code": "HKD",
+      "decimals": 2,
+      "countries": [
+        "HK"
+      ]
+    },
+    {
+      "code": "MOP",
+      "decimals": 2,
+      "countries": [
+        "MO"
+      ]
+    },
+    {
+      "code": "CNY",
+      "decimals": 2,
+      "countries": [
+        "CN"
+      ]
+    },
+    {
+      "code": "THB",
+      "decimals": 2,
+      "countries": [
+        "TH"
+      ]
+    },
+    {
+      "code": "VND",
+      "decimals": 0,
+      "countries": [
+        "VN"
+      ]
+    },
+    {
+      "code": "SGD",
+      "decimals": 2,
+      "countries": [
+        "SG"
+      ]
+    },
+    {
+      "code": "MYR",
+      "decimals": 2,
+      "countries": [
+        "MY"
+      ]
+    },
+    {
+      "code": "PHP",
+      "decimals": 2,
+      "countries": [
+        "PH"
+      ]
+    },
+    {
+      "code": "IDR",
+      "decimals": 0,
+      "countries": [
+        "ID"
+      ]
+    },
+    {
+      "code": "KHR",
+      "decimals": 0,
+      "countries": [
+        "KH"
+      ]
+    },
+    {
+      "code": "USD",
+      "decimals": 2,
+      "countries": [
+        "US",
+        "GU",
+        "MP",
+        "PW"
+      ]
+    },
+    {
+      "code": "CAD",
+      "decimals": 2,
+      "countries": [
+        "CA"
+      ]
+    },
+    {
+      "code": "AUD",
+      "decimals": 2,
+      "countries": [
+        "AU"
+      ]
+    },
+    {
+      "code": "NZD",
+      "decimals": 2,
+      "countries": [
+        "NZ"
+      ]
+    },
+    {
+      "code": "EUR",
+      "decimals": 2,
+      "countries": [
+        "DE",
+        "FR",
+        "IT",
+        "ES",
+        "NL",
+        "BE",
+        "AT",
+        "PT",
+        "GR",
+        "FI",
+        "IE",
+        "LU",
+        "SK",
+        "SI",
+        "EE",
+        "LV",
+        "LT",
+        "MT",
+        "CY",
+        "HR"
+      ]
+    },
+    {
+      "code": "GBP",
+      "decimals": 2,
+      "countries": [
+        "GB"
+      ]
+    },
+    {
+      "code": "CHF",
+      "decimals": 2,
+      "countries": [
+        "CH"
+      ]
+    },
+    {
+      "code": "CZK",
+      "decimals": 0,
+      "countries": [
+        "CZ"
+      ]
+    },
+    {
+      "code": "HUF",
+      "decimals": 0,
+      "countries": [
+        "HU"
+      ]
+    },
+    {
+      "code": "DKK",
+      "decimals": 2,
+      "countries": [
+        "DK"
+      ]
+    },
+    {
+      "code": "SEK",
+      "decimals": 0,
+      "countries": [
+        "SE"
+      ]
+    },
+    {
+      "code": "NOK",
+      "decimals": 0,
+      "countries": [
+        "NO"
+      ]
+    },
+    {
+      "code": "ISK",
+      "decimals": 0,
+      "countries": [
+        "IS"
+      ]
+    },
+    {
+      "code": "TRY",
+      "decimals": 2,
+      "countries": [
+        "TR"
+      ]
+    },
+    {
+      "code": "AED",
+      "decimals": 2,
+      "countries": [
+        "AE"
+      ]
+    },
+    {
+      "code": "INR",
+      "decimals": 2,
+      "countries": [
+        "IN"
+      ]
+    },
+    {
+      "code": "MNT",
+      "decimals": 0,
+      "countries": [
+        "MN"
+      ]
+    }
+  ],
+  "toMinorUnits": [
+    {
+      "name": "日圓整數",
+      "input": "4800",
+      "currency": "JPY",
+      "expected": 4800
+    },
+    {
+      "name": "整數幣別不得有小數點",
+      "input": "4800.0",
+      "currency": "JPY",
+      "expected": null
+    },
+    {
+      "name": "美元兩位小數",
+      "input": "12.50",
+      "currency": "USD",
+      "expected": 1250
+    },
+    {
+      "name": "美元一位小數",
+      "input": "12.5",
+      "currency": "USD",
+      "expected": 1250
+    },
+    {
+      "name": "美元三位小數",
+      "input": "12.505",
+      "currency": "USD",
+      "expected": null
+    },
+    {
+      "name": "零",
+      "input": "0",
+      "currency": "TWD",
+      "expected": 0
+    },
+    {
+      "name": "零點幾",
+      "input": "0.05",
+      "currency": "EUR",
+      "expected": 5
+    },
+    {
+      "name": "前導零",
+      "input": "01",
+      "currency": "TWD",
+      "expected": null
+    },
+    {
+      "name": "負數",
+      "input": "-1",
+      "currency": "TWD",
+      "expected": null
+    },
+    {
+      "name": "正號",
+      "input": "+1",
+      "currency": "TWD",
+      "expected": null
+    },
+    {
+      "name": "空字串",
+      "input": "",
+      "currency": "TWD",
+      "expected": null
+    },
+    {
+      "name": "空白",
+      "input": " 1",
+      "currency": "TWD",
+      "expected": null
+    },
+    {
+      "name": "千分位",
+      "input": "1,000",
+      "currency": "TWD",
+      "expected": null
+    },
+    {
+      "name": "指數",
+      "input": "1e3",
+      "currency": "TWD",
+      "expected": null
+    },
+    {
+      "name": "結尾小數點",
+      "input": "1.",
+      "currency": "USD",
+      "expected": null
+    },
+    {
+      "name": "印尼盾上限",
+      "input": "999999999999999",
+      "currency": "IDR",
+      "expected": 999999999999999
+    },
+    {
+      "name": "印尼盾超過上限",
+      "input": "1000000000000000",
+      "currency": "IDR",
+      "expected": null
+    },
+    {
+      "name": "美元上限",
+      "input": "9999999999999.99",
+      "currency": "USD",
+      "expected": 999999999999999
+    },
+    {
+      "name": "美元超過上限",
+      "input": "10000000000000.00",
+      "currency": "USD",
+      "expected": null
+    },
+    {
+      "name": "TWD 是整數幣別",
+      "input": "1500",
+      "currency": "TWD",
+      "expected": 1500
+    },
+    {
+      "name": "TWD 不接受小數",
+      "input": "1.5",
+      "currency": "TWD",
+      "expected": null
+    },
+    {
+      "name": "JPY 是整數幣別",
+      "input": "1500",
+      "currency": "JPY",
+      "expected": 1500
+    },
+    {
+      "name": "JPY 不接受小數",
+      "input": "1.5",
+      "currency": "JPY",
+      "expected": null
+    },
+    {
+      "name": "KRW 是整數幣別",
+      "input": "1500",
+      "currency": "KRW",
+      "expected": 1500
+    },
+    {
+      "name": "KRW 不接受小數",
+      "input": "1.5",
+      "currency": "KRW",
+      "expected": null
+    },
+    {
+      "name": "VND 是整數幣別",
+      "input": "1500",
+      "currency": "VND",
+      "expected": 1500
+    },
+    {
+      "name": "VND 不接受小數",
+      "input": "1.5",
+      "currency": "VND",
+      "expected": null
+    },
+    {
+      "name": "IDR 是整數幣別",
+      "input": "1500",
+      "currency": "IDR",
+      "expected": 1500
+    },
+    {
+      "name": "IDR 不接受小數",
+      "input": "1.5",
+      "currency": "IDR",
+      "expected": null
+    },
+    {
+      "name": "KHR 是整數幣別",
+      "input": "1500",
+      "currency": "KHR",
+      "expected": 1500
+    },
+    {
+      "name": "KHR 不接受小數",
+      "input": "1.5",
+      "currency": "KHR",
+      "expected": null
+    },
+    {
+      "name": "HUF 是整數幣別",
+      "input": "1500",
+      "currency": "HUF",
+      "expected": 1500
+    },
+    {
+      "name": "HUF 不接受小數",
+      "input": "1.5",
+      "currency": "HUF",
+      "expected": null
+    },
+    {
+      "name": "ISK 是整數幣別",
+      "input": "1500",
+      "currency": "ISK",
+      "expected": 1500
+    },
+    {
+      "name": "ISK 不接受小數",
+      "input": "1.5",
+      "currency": "ISK",
+      "expected": null
+    },
+    {
+      "name": "MNT 是整數幣別",
+      "input": "1500",
+      "currency": "MNT",
+      "expected": 1500
+    },
+    {
+      "name": "MNT 不接受小數",
+      "input": "1.5",
+      "currency": "MNT",
+      "expected": null
+    },
+    {
+      "name": "CZK 是整數幣別",
+      "input": "1500",
+      "currency": "CZK",
+      "expected": 1500
+    },
+    {
+      "name": "CZK 不接受小數",
+      "input": "1.5",
+      "currency": "CZK",
+      "expected": null
+    },
+    {
+      "name": "SEK 是整數幣別",
+      "input": "1500",
+      "currency": "SEK",
+      "expected": 1500
+    },
+    {
+      "name": "SEK 不接受小數",
+      "input": "1.5",
+      "currency": "SEK",
+      "expected": null
+    },
+    {
+      "name": "NOK 是整數幣別",
+      "input": "1500",
+      "currency": "NOK",
+      "expected": 1500
+    },
+    {
+      "name": "NOK 不接受小數",
+      "input": "1.5",
+      "currency": "NOK",
+      "expected": null
+    },
+    {
+      "name": "HKD 是小數兩位幣別",
+      "input": "1.5",
+      "currency": "HKD",
+      "expected": 150
+    },
+    {
+      "name": "MOP 是小數兩位幣別",
+      "input": "1.5",
+      "currency": "MOP",
+      "expected": 150
+    },
+    {
+      "name": "CNY 是小數兩位幣別",
+      "input": "1.5",
+      "currency": "CNY",
+      "expected": 150
+    },
+    {
+      "name": "THB 是小數兩位幣別",
+      "input": "1.5",
+      "currency": "THB",
+      "expected": 150
+    },
+    {
+      "name": "SGD 是小數兩位幣別",
+      "input": "1.5",
+      "currency": "SGD",
+      "expected": 150
+    },
+    {
+      "name": "MYR 是小數兩位幣別",
+      "input": "1.5",
+      "currency": "MYR",
+      "expected": 150
+    },
+    {
+      "name": "PHP 是小數兩位幣別",
+      "input": "1.5",
+      "currency": "PHP",
+      "expected": 150
+    },
+    {
+      "name": "USD 是小數兩位幣別",
+      "input": "1.5",
+      "currency": "USD",
+      "expected": 150
+    },
+    {
+      "name": "CAD 是小數兩位幣別",
+      "input": "1.5",
+      "currency": "CAD",
+      "expected": 150
+    },
+    {
+      "name": "AUD 是小數兩位幣別",
+      "input": "1.5",
+      "currency": "AUD",
+      "expected": 150
+    },
+    {
+      "name": "NZD 是小數兩位幣別",
+      "input": "1.5",
+      "currency": "NZD",
+      "expected": 150
+    },
+    {
+      "name": "EUR 是小數兩位幣別",
+      "input": "1.5",
+      "currency": "EUR",
+      "expected": 150
+    },
+    {
+      "name": "GBP 是小數兩位幣別",
+      "input": "1.5",
+      "currency": "GBP",
+      "expected": 150
+    },
+    {
+      "name": "CHF 是小數兩位幣別",
+      "input": "1.5",
+      "currency": "CHF",
+      "expected": 150
+    },
+    {
+      "name": "DKK 是小數兩位幣別",
+      "input": "1.5",
+      "currency": "DKK",
+      "expected": 150
+    },
+    {
+      "name": "TRY 是小數兩位幣別",
+      "input": "1.5",
+      "currency": "TRY",
+      "expected": 150
+    },
+    {
+      "name": "AED 是小數兩位幣別",
+      "input": "1.5",
+      "currency": "AED",
+      "expected": 150
+    },
+    {
+      "name": "INR 是小數兩位幣別",
+      "input": "1.5",
+      "currency": "INR",
+      "expected": 150
+    }
+  ],
+  "formatMinorUnits": [
+    {
+      "name": "日圓",
+      "amount": 4800,
+      "currency": "JPY",
+      "expected": "4800"
+    },
+    {
+      "name": "日圓負數",
+      "amount": -4800,
+      "currency": "JPY",
+      "expected": "-4800"
+    },
+    {
+      "name": "美元",
+      "amount": 1250,
+      "currency": "USD",
+      "expected": "12.50"
+    },
+    {
+      "name": "美元不足一元",
+      "amount": 5,
+      "currency": "USD",
+      "expected": "0.05"
+    },
+    {
+      "name": "美元負數不足一元",
+      "amount": -5,
+      "currency": "USD",
+      "expected": "-0.05"
+    },
+    {
+      "name": "美元零",
+      "amount": 0,
+      "currency": "USD",
+      "expected": "0.00"
+    },
+    {
+      "name": "印尼盾大額",
+      "amount": 999999999999999,
+      "currency": "IDR",
+      "expected": "999999999999999"
+    },
+    {
+      "name": "歐元大額",
+      "amount": 999999999999999,
+      "currency": "EUR",
+      "expected": "9999999999999.99"
+    }
+  ],
+  "apportion": [
+    {
+      "name": "均分整除",
+      "expense": {
+        "id": "e-7",
+        "currency": "JPY",
+        "amount": 3000,
+        "payerId": "m-a",
+        "splitMethod": "equal",
+        "splits": [
+          {
+            "memberId": "m-a"
+          },
+          {
+            "memberId": "m-b"
+          },
+          {
+            "memberId": "m-c"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "memberId": "m-a",
+          "amount": 1000
+        },
+        {
+          "memberId": "m-b",
+          "amount": 1000
+        },
+        {
+          "memberId": "m-c",
+          "amount": 1000
+        }
+      ]
+    },
+    {
+      "name": "零頭輪流：e-1 起點 0",
+      "expense": {
+        "id": "e-1",
+        "currency": "JPY",
+        "amount": 1000,
+        "payerId": "m-a",
+        "splitMethod": "equal",
+        "splits": [
+          {
+            "memberId": "m-a"
+          },
+          {
+            "memberId": "m-b"
+          },
+          {
+            "memberId": "m-c"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "memberId": "m-a",
+          "amount": 334
+        },
+        {
+          "memberId": "m-b",
+          "amount": 333
+        },
+        {
+          "memberId": "m-c",
+          "amount": 333
+        }
+      ]
+    },
+    {
+      "name": "零頭輪流：e-2 起點 1",
+      "expense": {
+        "id": "e-2",
+        "currency": "JPY",
+        "amount": 1000,
+        "payerId": "m-a",
+        "splitMethod": "equal",
+        "splits": [
+          {
+            "memberId": "m-a"
+          },
+          {
+            "memberId": "m-b"
+          },
+          {
+            "memberId": "m-c"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "memberId": "m-a",
+          "amount": 333
+        },
+        {
+          "memberId": "m-b",
+          "amount": 334
+        },
+        {
+          "memberId": "m-c",
+          "amount": 333
+        }
+      ]
+    },
+    {
+      "name": "零頭輪流：e-3 起點 2",
+      "expense": {
+        "id": "e-3",
+        "currency": "JPY",
+        "amount": 1000,
+        "payerId": "m-a",
+        "splitMethod": "equal",
+        "splits": [
+          {
+            "memberId": "m-a"
+          },
+          {
+            "memberId": "m-b"
+          },
+          {
+            "memberId": "m-c"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "memberId": "m-a",
+          "amount": 333
+        },
+        {
+          "memberId": "m-b",
+          "amount": 333
+        },
+        {
+          "memberId": "m-c",
+          "amount": 334
+        }
+      ]
+    },
+    {
+      "name": "兩個零頭從起點 2 繞回",
+      "expense": {
+        "id": "e-6",
+        "currency": "JPY",
+        "amount": 1001,
+        "payerId": "m-a",
+        "splitMethod": "equal",
+        "splits": [
+          {
+            "memberId": "m-a"
+          },
+          {
+            "memberId": "m-b"
+          },
+          {
+            "memberId": "m-c"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "memberId": "m-a",
+          "amount": 334
+        },
+        {
+          "memberId": "m-b",
+          "amount": 333
+        },
+        {
+          "memberId": "m-c",
+          "amount": 334
+        }
+      ]
+    },
+    {
+      "name": "參與者輸入順序不影響結果",
+      "expense": {
+        "id": "e-2",
+        "currency": "JPY",
+        "amount": 1000,
+        "payerId": "m-c",
+        "splitMethod": "equal",
+        "splits": [
+          {
+            "memberId": "m-c"
+          },
+          {
+            "memberId": "m-a"
+          },
+          {
+            "memberId": "m-b"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "memberId": "m-a",
+          "amount": 333
+        },
+        {
+          "memberId": "m-b",
+          "amount": 334
+        },
+        {
+          "memberId": "m-c",
+          "amount": 333
+        }
+      ]
+    },
+    {
+      "name": "UTF-8 雜湊",
+      "expense": {
+        "id": "支出-1",
+        "currency": "JPY",
+        "amount": 1003,
+        "payerId": "m-a",
+        "splitMethod": "equal",
+        "splits": [
+          {
+            "memberId": "m-a"
+          },
+          {
+            "memberId": "m-b"
+          },
+          {
+            "memberId": "m-c"
+          },
+          {
+            "memberId": "m-d"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "memberId": "m-a",
+          "amount": 251
+        },
+        {
+          "memberId": "m-b",
+          "amount": 251
+        },
+        {
+          "memberId": "m-c",
+          "amount": 251
+        },
+        {
+          "memberId": "m-d",
+          "amount": 250
+        }
+      ]
+    },
+    {
+      "name": "部分人參與",
+      "expense": {
+        "id": "exp-krw",
+        "currency": "KRW",
+        "amount": 15001,
+        "payerId": "m-a",
+        "splitMethod": "equal",
+        "splits": [
+          {
+            "memberId": "m-b"
+          },
+          {
+            "memberId": "m-d"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "memberId": "m-b",
+          "amount": 7500
+        },
+        {
+          "memberId": "m-d",
+          "amount": 7501
+        }
+      ]
+    },
+    {
+      "name": "印尼盾大額均分",
+      "expense": {
+        "id": "exp-idr",
+        "currency": "IDR",
+        "amount": 1000000000001,
+        "payerId": "m-a",
+        "splitMethod": "equal",
+        "splits": [
+          {
+            "memberId": "m-a"
+          },
+          {
+            "memberId": "m-b"
+          },
+          {
+            "memberId": "m-c"
+          },
+          {
+            "memberId": "m-d"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "memberId": "m-a",
+          "amount": 250000000001
+        },
+        {
+          "memberId": "m-b",
+          "amount": 250000000000
+        },
+        {
+          "memberId": "m-c",
+          "amount": 250000000000
+        },
+        {
+          "memberId": "m-d",
+          "amount": 250000000000
+        }
+      ]
+    },
+    {
+      "name": "越南盾大額均分",
+      "expense": {
+        "id": "e-4",
+        "currency": "VND",
+        "amount": 1000000000,
+        "payerId": "m-a",
+        "splitMethod": "equal",
+        "splits": [
+          {
+            "memberId": "m-a"
+          },
+          {
+            "memberId": "m-b"
+          },
+          {
+            "memberId": "m-c"
+          }
+        ]
+      },
+      "expected": [
+        {
+          "memberId": "m-a",
+          "amount": 333333334
+        },
+        {
+          "memberId": "m-b",
+          "amount": 333333333
+        },
+        {
+          "memberId": "m-c",
+          "amount": 333333333
+        }
+      ]
+    },
+    {
+      "name": "印尼盾上限以百分比分攤（中間值超過 2^53）",
+      "expense": {
+        "id": "e-5",
+        "currency": "IDR",
+        "amount": 999999999999999,
+        "payerId": "m-a",
+        "splitMethod": "percent",
+        "splits": [
+          {
+            "memberId": "m-a",
+            "value": 3333
+          },
+          {
+            "memberId": "m-b",
+            "value": 3333
+          },
+          {
+            "memberId": "m-c",
+            "value": 3334
+          }
+        ]
+      },
+      "expected": [
+        {
+          "memberId": "m-a",
+          "amount": 333300000000000
+        },
+        {
+          "memberId": "m-b",
+          "amount": 333300000000000
+        },
+        {
+          "memberId": "m-c",
+          "amount": 333399999999999
+        }
+      ]
+    },
+    {
+      "name": "指定金額",
+      "expense": {
+        "id": "e-8",
+        "currency": "TWD",
+        "amount": 1000,
+        "payerId": "m-a",
+        "splitMethod": "exact",
+        "splits": [
+          {
+            "memberId": "m-b",
+            "value": 650
+          },
+          {
+            "memberId": "m-a",
+            "value": 350
+          },
+          {
+            "memberId": "m-c",
+            "value": 0
+          }
+        ]
+      },
+      "expected": [
+        {
+          "memberId": "m-a",
+          "amount": 350
+        },
+        {
+          "memberId": "m-b",
+          "amount": 650
+        },
+        {
+          "memberId": "m-c",
+          "amount": 0
+        }
+      ]
+    },
+    {
+      "name": "百分比",
+      "expense": {
+        "id": "e-8",
+        "currency": "TWD",
+        "amount": 1001,
+        "payerId": "m-a",
+        "splitMethod": "percent",
+        "splits": [
+          {
+            "memberId": "m-a",
+            "value": 5000
+          },
+          {
+            "memberId": "m-b",
+            "value": 3000
+          },
+          {
+            "memberId": "m-c",
+            "value": 2000
+          }
+        ]
+      },
+      "expected": [
+        {
+          "memberId": "m-a",
+          "amount": 501
+        },
+        {
+          "memberId": "m-b",
+          "amount": 300
+        },
+        {
+          "memberId": "m-c",
+          "amount": 200
+        }
+      ]
+    },
+    {
+      "name": "份數（小數兩位幣別）",
+      "expense": {
+        "id": "e-8",
+        "currency": "USD",
+        "amount": 10000,
+        "payerId": "m-a",
+        "splitMethod": "shares",
+        "splits": [
+          {
+            "memberId": "m-a",
+            "value": 3
+          },
+          {
+            "memberId": "m-b",
+            "value": 1
+          },
+          {
+            "memberId": "m-c",
+            "value": 2
+          }
+        ]
+      },
+      "expected": [
+        {
+          "memberId": "m-a",
+          "amount": 5000
+        },
+        {
+          "memberId": "m-b",
+          "amount": 1667
+        },
+        {
+          "memberId": "m-c",
+          "amount": 3333
+        }
+      ]
+    }
+  ],
+  "validateExpense": [
+    {
+      "name": "合法的均分",
+      "expense": {
+        "id": "e-1",
+        "currency": "JPY",
+        "amount": 3000,
+        "payerId": "m-a",
+        "splitMethod": "equal",
+        "splits": [
+          {
+            "memberId": "m-a"
+          },
+          {
+            "memberId": "m-b"
+          }
+        ]
+      },
+      "context": {
+        "memberIds": [
+          "m-a",
+          "m-b",
+          "m-c"
+        ],
+        "allowedCurrencies": [
+          "JPY",
+          "TWD"
+        ]
+      },
+      "expected": null
+    },
+    {
+      "name": "幣別不在行程的幣別內",
+      "expense": {
+        "id": "e-1",
+        "currency": "USD",
+        "amount": 3000,
+        "payerId": "m-a",
+        "splitMethod": "equal",
+        "splits": [
+          {
+            "memberId": "m-a"
+          },
+          {
+            "memberId": "m-b"
+          }
+        ]
+      },
+      "context": {
+        "memberIds": [
+          "m-a",
+          "m-b",
+          "m-c"
+        ],
+        "allowedCurrencies": [
+          "JPY",
+          "TWD"
+        ]
+      },
+      "expected": "CURRENCY_NOT_ALLOWED"
+    },
+    {
+      "name": "金額為 0",
+      "expense": {
+        "id": "e-1",
+        "currency": "JPY",
+        "amount": 0,
+        "payerId": "m-a",
+        "splitMethod": "equal",
+        "splits": [
+          {
+            "memberId": "m-a"
+          },
+          {
+            "memberId": "m-b"
+          }
+        ]
+      },
+      "context": {
+        "memberIds": [
+          "m-a",
+          "m-b",
+          "m-c"
+        ],
+        "allowedCurrencies": [
+          "JPY",
+          "TWD"
+        ]
+      },
+      "expected": "AMOUNT_INVALID"
+    },
+    {
+      "name": "金額為負",
+      "expense": {
+        "id": "e-1",
+        "currency": "JPY",
+        "amount": -1,
+        "payerId": "m-a",
+        "splitMethod": "equal",
+        "splits": [
+          {
+            "memberId": "m-a"
+          },
+          {
+            "memberId": "m-b"
+          }
+        ]
+      },
+      "context": {
+        "memberIds": [
+          "m-a",
+          "m-b",
+          "m-c"
+        ],
+        "allowedCurrencies": [
+          "JPY",
+          "TWD"
+        ]
+      },
+      "expected": "AMOUNT_INVALID"
+    },
+    {
+      "name": "金額有小數",
+      "expense": {
+        "id": "e-1",
+        "currency": "JPY",
+        "amount": 1.5,
+        "payerId": "m-a",
+        "splitMethod": "equal",
+        "splits": [
+          {
+            "memberId": "m-a"
+          },
+          {
+            "memberId": "m-b"
+          }
+        ]
+      },
+      "context": {
+        "memberIds": [
+          "m-a",
+          "m-b",
+          "m-c"
+        ],
+        "allowedCurrencies": [
+          "JPY",
+          "TWD"
+        ]
+      },
+      "expected": "AMOUNT_INVALID"
+    },
+    {
+      "name": "金額超過上限",
+      "expense": {
+        "id": "e-1",
+        "currency": "JPY",
+        "amount": 1000000000000000,
+        "payerId": "m-a",
+        "splitMethod": "equal",
+        "splits": [
+          {
+            "memberId": "m-a"
+          },
+          {
+            "memberId": "m-b"
+          }
+        ]
+      },
+      "context": {
+        "memberIds": [
+          "m-a",
+          "m-b",
+          "m-c"
+        ],
+        "allowedCurrencies": [
+          "JPY",
+          "TWD"
+        ]
+      },
+      "expected": "AMOUNT_INVALID"
+    },
+    {
+      "name": "付款人不是分帳成員",
+      "expense": {
+        "id": "e-1",
+        "currency": "JPY",
+        "amount": 3000,
+        "payerId": "m-x",
+        "splitMethod": "equal",
+        "splits": [
+          {
+            "memberId": "m-a"
+          },
+          {
+            "memberId": "m-b"
+          }
+        ]
+      },
+      "context": {
+        "memberIds": [
+          "m-a",
+          "m-b",
+          "m-c"
+        ],
+        "allowedCurrencies": [
+          "JPY",
+          "TWD"
+        ]
+      },
+      "expected": "PAYER_UNKNOWN"
+    },
+    {
+      "name": "未知的分攤方式",
+      "expense": {
+        "id": "e-1",
+        "currency": "JPY",
+        "amount": 3000,
+        "payerId": "m-a",
+        "splitMethod": "ratio",
+        "splits": [
+          {
+            "memberId": "m-a"
+          },
+          {
+            "memberId": "m-b"
+          }
+        ]
+      },
+      "context": {
+        "memberIds": [
+          "m-a",
+          "m-b",
+          "m-c"
+        ],
+        "allowedCurrencies": [
+          "JPY",
+          "TWD"
+        ]
+      },
+      "expected": "SPLIT_METHOD_INVALID"
+    },
+    {
+      "name": "沒有參與者",
+      "expense": {
+        "id": "e-1",
+        "currency": "JPY",
+        "amount": 3000,
+        "payerId": "m-a",
+        "splitMethod": "equal",
+        "splits": []
+      },
+      "context": {
+        "memberIds": [
+          "m-a",
+          "m-b",
+          "m-c"
+        ],
+        "allowedCurrencies": [
+          "JPY",
+          "TWD"
+        ]
+      },
+      "expected": "SPLIT_EMPTY"
+    },
+    {
+      "name": "參與者不是分帳成員",
+      "expense": {
+        "id": "e-1",
+        "currency": "JPY",
+        "amount": 3000,
+        "payerId": "m-a",
+        "splitMethod": "equal",
+        "splits": [
+          {
+            "memberId": "m-a"
+          },
+          {
+            "memberId": "m-x"
+          }
+        ]
+      },
+      "context": {
+        "memberIds": [
+          "m-a",
+          "m-b",
+          "m-c"
+        ],
+        "allowedCurrencies": [
+          "JPY",
+          "TWD"
+        ]
+      },
+      "expected": "SPLIT_MEMBER_UNKNOWN"
+    },
+    {
+      "name": "參與者重複",
+      "expense": {
+        "id": "e-1",
+        "currency": "JPY",
+        "amount": 3000,
+        "payerId": "m-a",
+        "splitMethod": "equal",
+        "splits": [
+          {
+            "memberId": "m-a"
+          },
+          {
+            "memberId": "m-a"
+          }
+        ]
+      },
+      "context": {
+        "memberIds": [
+          "m-a",
+          "m-b",
+          "m-c"
+        ],
+        "allowedCurrencies": [
+          "JPY",
+          "TWD"
+        ]
+      },
+      "expected": "SPLIT_MEMBER_DUPLICATE"
+    },
+    {
+      "name": "合法的指定金額",
+      "expense": {
+        "id": "e-1",
+        "currency": "JPY",
+        "amount": 3000,
+        "payerId": "m-a",
+        "splitMethod": "exact",
+        "splits": [
+          {
+            "memberId": "m-a",
+            "value": 1000
+          },
+          {
+            "memberId": "m-b",
+            "value": 2000
+          },
+          {
+            "memberId": "m-c",
+            "value": 0
+          }
+        ]
+      },
+      "context": {
+        "memberIds": [
+          "m-a",
+          "m-b",
+          "m-c"
+        ],
+        "allowedCurrencies": [
+          "JPY",
+          "TWD"
+        ]
+      },
+      "expected": null
+    },
+    {
+      "name": "指定金額加總不等於支出",
+      "expense": {
+        "id": "e-1",
+        "currency": "JPY",
+        "amount": 3000,
+        "payerId": "m-a",
+        "splitMethod": "exact",
+        "splits": [
+          {
+            "memberId": "m-a",
+            "value": 1000
+          },
+          {
+            "memberId": "m-b",
+            "value": 1999
+          }
+        ]
+      },
+      "context": {
+        "memberIds": [
+          "m-a",
+          "m-b",
+          "m-c"
+        ],
+        "allowedCurrencies": [
+          "JPY",
+          "TWD"
+        ]
+      },
+      "expected": "SPLIT_SUM_MISMATCH"
+    },
+    {
+      "name": "指定金額為負",
+      "expense": {
+        "id": "e-1",
+        "currency": "JPY",
+        "amount": 3000,
+        "payerId": "m-a",
+        "splitMethod": "exact",
+        "splits": [
+          {
+            "memberId": "m-a",
+            "value": 3001
+          },
+          {
+            "memberId": "m-b",
+            "value": -1
+          }
+        ]
+      },
+      "context": {
+        "memberIds": [
+          "m-a",
+          "m-b",
+          "m-c"
+        ],
+        "allowedCurrencies": [
+          "JPY",
+          "TWD"
+        ]
+      },
+      "expected": "SPLIT_VALUE_INVALID"
+    },
+    {
+      "name": "指定金額缺 value",
+      "expense": {
+        "id": "e-1",
+        "currency": "JPY",
+        "amount": 3000,
+        "payerId": "m-a",
+        "splitMethod": "exact",
+        "splits": [
+          {
+            "memberId": "m-a",
+            "value": 3000
+          },
+          {
+            "memberId": "m-b"
+          }
+        ]
+      },
+      "context": {
+        "memberIds": [
+          "m-a",
+          "m-b",
+          "m-c"
+        ],
+        "allowedCurrencies": [
+          "JPY",
+          "TWD"
+        ]
+      },
+      "expected": "SPLIT_VALUE_INVALID"
+    },
+    {
+      "name": "合法的百分比",
+      "expense": {
+        "id": "e-1",
+        "currency": "JPY",
+        "amount": 3000,
+        "payerId": "m-a",
+        "splitMethod": "percent",
+        "splits": [
+          {
+            "memberId": "m-a",
+            "value": 7000
+          },
+          {
+            "memberId": "m-b",
+            "value": 3000
+          }
+        ]
+      },
+      "context": {
+        "memberIds": [
+          "m-a",
+          "m-b",
+          "m-c"
+        ],
+        "allowedCurrencies": [
+          "JPY",
+          "TWD"
+        ]
+      },
+      "expected": null
+    },
+    {
+      "name": "百分比加總不是 10000",
+      "expense": {
+        "id": "e-1",
+        "currency": "JPY",
+        "amount": 3000,
+        "payerId": "m-a",
+        "splitMethod": "percent",
+        "splits": [
+          {
+            "memberId": "m-a",
+            "value": 7000
+          },
+          {
+            "memberId": "m-b",
+            "value": 2999
+          }
+        ]
+      },
+      "context": {
+        "memberIds": [
+          "m-a",
+          "m-b",
+          "m-c"
+        ],
+        "allowedCurrencies": [
+          "JPY",
+          "TWD"
+        ]
+      },
+      "expected": "SPLIT_SUM_MISMATCH"
+    },
+    {
+      "name": "百分比超過 10000",
+      "expense": {
+        "id": "e-1",
+        "currency": "JPY",
+        "amount": 3000,
+        "payerId": "m-a",
+        "splitMethod": "percent",
+        "splits": [
+          {
+            "memberId": "m-a",
+            "value": 10001
+          },
+          {
+            "memberId": "m-b",
+            "value": -1
+          }
+        ]
+      },
+      "context": {
+        "memberIds": [
+          "m-a",
+          "m-b",
+          "m-c"
+        ],
+        "allowedCurrencies": [
+          "JPY",
+          "TWD"
+        ]
+      },
+      "expected": "SPLIT_VALUE_INVALID"
+    },
+    {
+      "name": "百分比有小數",
+      "expense": {
+        "id": "e-1",
+        "currency": "JPY",
+        "amount": 3000,
+        "payerId": "m-a",
+        "splitMethod": "percent",
+        "splits": [
+          {
+            "memberId": "m-a",
+            "value": 5000.5
+          },
+          {
+            "memberId": "m-b",
+            "value": 4999.5
+          }
+        ]
+      },
+      "context": {
+        "memberIds": [
+          "m-a",
+          "m-b",
+          "m-c"
+        ],
+        "allowedCurrencies": [
+          "JPY",
+          "TWD"
+        ]
+      },
+      "expected": "SPLIT_VALUE_INVALID"
+    },
+    {
+      "name": "合法的份數",
+      "expense": {
+        "id": "e-1",
+        "currency": "JPY",
+        "amount": 3000,
+        "payerId": "m-a",
+        "splitMethod": "shares",
+        "splits": [
+          {
+            "memberId": "m-a",
+            "value": 3
+          },
+          {
+            "memberId": "m-b",
+            "value": 1
+          }
+        ]
+      },
+      "context": {
+        "memberIds": [
+          "m-a",
+          "m-b",
+          "m-c"
+        ],
+        "allowedCurrencies": [
+          "JPY",
+          "TWD"
+        ]
+      },
+      "expected": null
+    },
+    {
+      "name": "份數為 0",
+      "expense": {
+        "id": "e-1",
+        "currency": "JPY",
+        "amount": 3000,
+        "payerId": "m-a",
+        "splitMethod": "shares",
+        "splits": [
+          {
+            "memberId": "m-a",
+            "value": 3
+          },
+          {
+            "memberId": "m-b",
+            "value": 0
+          }
+        ]
+      },
+      "context": {
+        "memberIds": [
+          "m-a",
+          "m-b",
+          "m-c"
+        ],
+        "allowedCurrencies": [
+          "JPY",
+          "TWD"
+        ]
+      },
+      "expected": "SPLIT_VALUE_INVALID"
+    },
+    {
+      "name": "均分不檢查 value",
+      "expense": {
+        "id": "e-1",
+        "currency": "JPY",
+        "amount": 3000,
+        "payerId": "m-a",
+        "splitMethod": "equal",
+        "splits": [
+          {
+            "memberId": "m-a",
+            "value": 99
+          },
+          {
+            "memberId": "m-b"
+          }
+        ]
+      },
+      "context": {
+        "memberIds": [
+          "m-a",
+          "m-b",
+          "m-c"
+        ],
+        "allowedCurrencies": [
+          "JPY",
+          "TWD"
+        ]
+      },
+      "expected": null
+    },
+    {
+      "name": "先報較前面的錯",
+      "expense": {
+        "id": "e-1",
+        "currency": "USD",
+        "amount": 0,
+        "payerId": "m-x",
+        "splitMethod": "equal",
+        "splits": [
+          {
+            "memberId": "m-a"
+          },
+          {
+            "memberId": "m-b"
+          }
+        ]
+      },
+      "context": {
+        "memberIds": [
+          "m-a",
+          "m-b",
+          "m-c"
+        ],
+        "allowedCurrencies": [
+          "JPY",
+          "TWD"
+        ]
+      },
+      "expected": "CURRENCY_NOT_ALLOWED"
+    }
+  ],
+  "validateRepayment": [
+    {
+      "name": "合法的還款",
+      "repayment": {
+        "id": "r-1",
+        "currency": "TWD",
+        "amount": 1000,
+        "fromId": "m-b",
+        "toId": "m-a"
+      },
+      "context": {
+        "memberIds": [
+          "m-a",
+          "m-b",
+          "m-c"
+        ],
+        "allowedCurrencies": [
+          "JPY",
+          "TWD"
+        ]
+      },
+      "expected": null
+    },
+    {
+      "name": "跨幣別還款也合法",
+      "repayment": {
+        "id": "r-1",
+        "currency": "JPY",
+        "amount": 1000,
+        "fromId": "m-b",
+        "toId": "m-a"
+      },
+      "context": {
+        "memberIds": [
+          "m-a",
+          "m-b",
+          "m-c"
+        ],
+        "allowedCurrencies": [
+          "JPY",
+          "TWD"
+        ]
+      },
+      "expected": null
+    },
+    {
+      "name": "幣別不在行程的幣別內",
+      "repayment": {
+        "id": "r-1",
+        "currency": "USD",
+        "amount": 1000,
+        "fromId": "m-b",
+        "toId": "m-a"
+      },
+      "context": {
+        "memberIds": [
+          "m-a",
+          "m-b",
+          "m-c"
+        ],
+        "allowedCurrencies": [
+          "JPY",
+          "TWD"
+        ]
+      },
+      "expected": "CURRENCY_NOT_ALLOWED"
+    },
+    {
+      "name": "金額為 0",
+      "repayment": {
+        "id": "r-1",
+        "currency": "TWD",
+        "amount": 0,
+        "fromId": "m-b",
+        "toId": "m-a"
+      },
+      "context": {
+        "memberIds": [
+          "m-a",
+          "m-b",
+          "m-c"
+        ],
+        "allowedCurrencies": [
+          "JPY",
+          "TWD"
+        ]
+      },
+      "expected": "AMOUNT_INVALID"
+    },
+    {
+      "name": "付款的成員不存在",
+      "repayment": {
+        "id": "r-1",
+        "currency": "TWD",
+        "amount": 1000,
+        "fromId": "m-x",
+        "toId": "m-a"
+      },
+      "context": {
+        "memberIds": [
+          "m-a",
+          "m-b",
+          "m-c"
+        ],
+        "allowedCurrencies": [
+          "JPY",
+          "TWD"
+        ]
+      },
+      "expected": "MEMBER_UNKNOWN"
+    },
+    {
+      "name": "收款的成員不存在",
+      "repayment": {
+        "id": "r-1",
+        "currency": "TWD",
+        "amount": 1000,
+        "fromId": "m-b",
+        "toId": "m-x"
+      },
+      "context": {
+        "memberIds": [
+          "m-a",
+          "m-b",
+          "m-c"
+        ],
+        "allowedCurrencies": [
+          "JPY",
+          "TWD"
+        ]
+      },
+      "expected": "MEMBER_UNKNOWN"
+    },
+    {
+      "name": "付款與收款是同一人",
+      "repayment": {
+        "id": "r-1",
+        "currency": "TWD",
+        "amount": 1000,
+        "fromId": "m-b",
+        "toId": "m-b"
+      },
+      "context": {
+        "memberIds": [
+          "m-a",
+          "m-b",
+          "m-c"
+        ],
+        "allowedCurrencies": [
+          "JPY",
+          "TWD"
+        ]
+      },
+      "expected": "SAME_MEMBER"
+    }
+  ],
+  "suggestTravelCurrencies": [
+    {
+      "name": "單一國家",
+      "countries": [
+        "JP"
+      ],
+      "homeCurrency": "TWD",
+      "expected": [
+        "JPY"
+      ]
+    },
+    {
+      "name": "多國依國家順序",
+      "countries": [
+        "TH",
+        "JP",
+        "KR"
+      ],
+      "homeCurrency": "TWD",
+      "expected": [
+        "THB",
+        "JPY",
+        "KRW"
+      ]
+    },
+    {
+      "name": "重複幣別只出現一次",
+      "countries": [
+        "FR",
+        "DE",
+        "JP",
+        "IT"
+      ],
+      "homeCurrency": "TWD",
+      "expected": [
+        "EUR",
+        "JPY"
+      ]
+    },
+    {
+      "name": "同一幣別的不同地區",
+      "countries": [
+        "GU",
+        "US"
+      ],
+      "homeCurrency": "TWD",
+      "expected": [
+        "USD"
+      ]
+    },
+    {
+      "name": "清單外國家不建議",
+      "countries": [
+        "TH",
+        "XX",
+        "BR",
+        "SG"
+      ],
+      "homeCurrency": "TWD",
+      "expected": [
+        "THB",
+        "SGD"
+      ]
+    },
+    {
+      "name": "只有清單外國家",
+      "countries": [
+        "BR"
+      ],
+      "homeCurrency": "TWD",
+      "expected": []
+    },
+    {
+      "name": "沒有國家",
+      "countries": [],
+      "homeCurrency": "TWD",
+      "expected": []
+    },
+    {
+      "name": "不建議本國幣別",
+      "countries": [
+        "TW",
+        "JP"
+      ],
+      "homeCurrency": "TWD",
+      "expected": [
+        "JPY"
+      ]
+    },
+    {
+      "name": "沒有本國幣別時不排除",
+      "countries": [
+        "TW"
+      ],
+      "homeCurrency": null,
+      "expected": [
+        "TWD"
+      ]
+    }
+  ],
+  "settle": [
+    {
+      "name": "各幣別分開結算，跨幣別還款只沖抵該幣別",
+      "input": {
+        "memberIds": [
+          "m-a",
+          "m-b",
+          "m-c"
+        ],
+        "expenses": [
+          {
+            "id": "e-7",
+            "currency": "JPY",
+            "amount": 3000,
+            "payerId": "m-a",
+            "splitMethod": "equal",
+            "splits": [
+              {
+                "memberId": "m-a"
+              },
+              {
+                "memberId": "m-b"
+              },
+              {
+                "memberId": "m-c"
+              }
+            ]
+          },
+          {
+            "id": "e-8",
+            "currency": "TWD",
+            "amount": 600,
+            "payerId": "m-b",
+            "splitMethod": "equal",
+            "splits": [
+              {
+                "memberId": "m-a"
+              },
+              {
+                "memberId": "m-b"
+              },
+              {
+                "memberId": "m-c"
+              }
+            ]
+          }
+        ],
+        "repayments": [
+          {
+            "id": "r-1",
+            "currency": "TWD",
+            "amount": 1000,
+            "fromId": "m-c",
+            "toId": "m-a"
+          }
+        ],
+        "settings": {
+          "homeCurrency": "TWD",
+          "travelCurrencies": [
+            "JPY"
+          ],
+          "settlementCurrency": null,
+          "rates": {}
+        }
+      },
+      "expected": {
+        "byCurrency": [
+          {
+            "currency": "JPY",
+            "settled": false,
+            "balances": [
+              {
+                "memberId": "m-a",
+                "paid": 3000,
+                "owed": 1000,
+                "sent": 0,
+                "received": 0,
+                "net": 2000
+              },
+              {
+                "memberId": "m-b",
+                "paid": 0,
+                "owed": 1000,
+                "sent": 0,
+                "received": 0,
+                "net": -1000
+              },
+              {
+                "memberId": "m-c",
+                "paid": 0,
+                "owed": 1000,
+                "sent": 0,
+                "received": 0,
+                "net": -1000
+              }
+            ],
+            "transfers": [
+              {
+                "fromId": "m-b",
+                "toId": "m-a",
+                "amount": 1000
+              },
+              {
+                "fromId": "m-c",
+                "toId": "m-a",
+                "amount": 1000
+              }
+            ]
+          },
+          {
+            "currency": "TWD",
+            "settled": false,
+            "balances": [
+              {
+                "memberId": "m-a",
+                "paid": 0,
+                "owed": 200,
+                "sent": 0,
+                "received": 1000,
+                "net": -1200
+              },
+              {
+                "memberId": "m-b",
+                "paid": 600,
+                "owed": 200,
+                "sent": 0,
+                "received": 0,
+                "net": 400
+              },
+              {
+                "memberId": "m-c",
+                "paid": 0,
+                "owed": 200,
+                "sent": 1000,
+                "received": 0,
+                "net": 800
+              }
+            ],
+            "transfers": [
+              {
+                "fromId": "m-a",
+                "toId": "m-c",
+                "amount": 800
+              },
+              {
+                "fromId": "m-a",
+                "toId": "m-b",
+                "amount": 400
+              }
+            ]
+          }
+        ],
+        "settled": false,
+        "combined": null,
+        "missingRates": []
+      }
+    },
+    {
+      "name": "合併結算的捨入差額依最大餘數法",
+      "input": {
+        "memberIds": [
+          "m-a",
+          "m-b",
+          "m-c"
+        ],
+        "expenses": [
+          {
+            "id": "e-7",
+            "currency": "JPY",
+            "amount": 3000,
+            "payerId": "m-a",
+            "splitMethod": "equal",
+            "splits": [
+              {
+                "memberId": "m-a"
+              },
+              {
+                "memberId": "m-b"
+              },
+              {
+                "memberId": "m-c"
+              }
+            ]
+          },
+          {
+            "id": "e-8",
+            "currency": "TWD",
+            "amount": 600,
+            "payerId": "m-b",
+            "splitMethod": "equal",
+            "splits": [
+              {
+                "memberId": "m-a"
+              },
+              {
+                "memberId": "m-b"
+              },
+              {
+                "memberId": "m-c"
+              }
+            ]
+          }
+        ],
+        "repayments": [
+          {
+            "id": "r-1",
+            "currency": "TWD",
+            "amount": 1000,
+            "fromId": "m-c",
+            "toId": "m-a"
+          }
+        ],
+        "settings": {
+          "homeCurrency": "TWD",
+          "travelCurrencies": [
+            "JPY"
+          ],
+          "settlementCurrency": "TWD",
+          "rates": {
+            "JPY": "0.2134"
+          }
+        }
+      },
+      "expected": {
+        "byCurrency": [
+          {
+            "currency": "JPY",
+            "settled": false,
+            "balances": [
+              {
+                "memberId": "m-a",
+                "paid": 3000,
+                "owed": 1000,
+                "sent": 0,
+                "received": 0,
+                "net": 2000
+              },
+              {
+                "memberId": "m-b",
+                "paid": 0,
+                "owed": 1000,
+                "sent": 0,
+                "received": 0,
+                "net": -1000
+              },
+              {
+                "memberId": "m-c",
+                "paid": 0,
+                "owed": 1000,
+                "sent": 0,
+                "received": 0,
+                "net": -1000
+              }
+            ],
+            "transfers": [
+              {
+                "fromId": "m-b",
+                "toId": "m-a",
+                "amount": 1000
+              },
+              {
+                "fromId": "m-c",
+                "toId": "m-a",
+                "amount": 1000
+              }
+            ]
+          },
+          {
+            "currency": "TWD",
+            "settled": false,
+            "balances": [
+              {
+                "memberId": "m-a",
+                "paid": 0,
+                "owed": 200,
+                "sent": 0,
+                "received": 1000,
+                "net": -1200
+              },
+              {
+                "memberId": "m-b",
+                "paid": 600,
+                "owed": 200,
+                "sent": 0,
+                "received": 0,
+                "net": 400
+              },
+              {
+                "memberId": "m-c",
+                "paid": 0,
+                "owed": 200,
+                "sent": 1000,
+                "received": 0,
+                "net": 800
+              }
+            ],
+            "transfers": [
+              {
+                "fromId": "m-a",
+                "toId": "m-c",
+                "amount": 800
+              },
+              {
+                "fromId": "m-a",
+                "toId": "m-b",
+                "amount": 400
+              }
+            ]
+          }
+        ],
+        "settled": false,
+        "combined": {
+          "currency": "TWD",
+          "settled": false,
+          "balances": [
+            {
+              "memberId": "m-a",
+              "net": -773
+            },
+            {
+              "memberId": "m-b",
+              "net": 187
+            },
+            {
+              "memberId": "m-c",
+              "net": 586
+            }
+          ],
+          "transfers": [
+            {
+              "fromId": "m-a",
+              "toId": "m-c",
+              "amount": 586
+            },
+            {
+              "fromId": "m-a",
+              "toId": "m-b",
+              "amount": 187
+            }
+          ]
+        },
+        "missingRates": []
+      }
+    },
+    {
+      "name": "合併結算缺匯率時回報缺哪些幣別",
+      "input": {
+        "memberIds": [
+          "m-a",
+          "m-b",
+          "m-c"
+        ],
+        "expenses": [
+          {
+            "id": "e-7",
+            "currency": "JPY",
+            "amount": 3000,
+            "payerId": "m-a",
+            "splitMethod": "equal",
+            "splits": [
+              {
+                "memberId": "m-a"
+              },
+              {
+                "memberId": "m-b"
+              },
+              {
+                "memberId": "m-c"
+              }
+            ]
+          },
+          {
+            "id": "e-8",
+            "currency": "TWD",
+            "amount": 600,
+            "payerId": "m-b",
+            "splitMethod": "equal",
+            "splits": [
+              {
+                "memberId": "m-a"
+              },
+              {
+                "memberId": "m-b"
+              },
+              {
+                "memberId": "m-c"
+              }
+            ]
+          }
+        ],
+        "repayments": [
+          {
+            "id": "r-1",
+            "currency": "TWD",
+            "amount": 1000,
+            "fromId": "m-c",
+            "toId": "m-a"
+          }
+        ],
+        "settings": {
+          "homeCurrency": "TWD",
+          "travelCurrencies": [
+            "JPY"
+          ],
+          "settlementCurrency": "TWD",
+          "rates": {}
+        }
+      },
+      "expected": {
+        "byCurrency": [
+          {
+            "currency": "JPY",
+            "settled": false,
+            "balances": [
+              {
+                "memberId": "m-a",
+                "paid": 3000,
+                "owed": 1000,
+                "sent": 0,
+                "received": 0,
+                "net": 2000
+              },
+              {
+                "memberId": "m-b",
+                "paid": 0,
+                "owed": 1000,
+                "sent": 0,
+                "received": 0,
+                "net": -1000
+              },
+              {
+                "memberId": "m-c",
+                "paid": 0,
+                "owed": 1000,
+                "sent": 0,
+                "received": 0,
+                "net": -1000
+              }
+            ],
+            "transfers": [
+              {
+                "fromId": "m-b",
+                "toId": "m-a",
+                "amount": 1000
+              },
+              {
+                "fromId": "m-c",
+                "toId": "m-a",
+                "amount": 1000
+              }
+            ]
+          },
+          {
+            "currency": "TWD",
+            "settled": false,
+            "balances": [
+              {
+                "memberId": "m-a",
+                "paid": 0,
+                "owed": 200,
+                "sent": 0,
+                "received": 1000,
+                "net": -1200
+              },
+              {
+                "memberId": "m-b",
+                "paid": 600,
+                "owed": 200,
+                "sent": 0,
+                "received": 0,
+                "net": 400
+              },
+              {
+                "memberId": "m-c",
+                "paid": 0,
+                "owed": 200,
+                "sent": 1000,
+                "received": 0,
+                "net": 800
+              }
+            ],
+            "transfers": [
+              {
+                "fromId": "m-a",
+                "toId": "m-c",
+                "amount": 800
+              },
+              {
+                "fromId": "m-a",
+                "toId": "m-b",
+                "amount": 400
+              }
+            ]
+          }
+        ],
+        "settled": false,
+        "combined": null,
+        "missingRates": [
+          "JPY"
+        ]
+      }
+    },
+    {
+      "name": "全部結清",
+      "input": {
+        "memberIds": [
+          "m-a",
+          "m-b"
+        ],
+        "expenses": [
+          {
+            "id": "e-7",
+            "currency": "USD",
+            "amount": 1000,
+            "payerId": "m-a",
+            "splitMethod": "equal",
+            "splits": [
+              {
+                "memberId": "m-a"
+              },
+              {
+                "memberId": "m-b"
+              }
+            ]
+          }
+        ],
+        "repayments": [
+          {
+            "id": "r-1",
+            "currency": "USD",
+            "amount": 500,
+            "fromId": "m-b",
+            "toId": "m-a"
+          }
+        ],
+        "settings": {
+          "homeCurrency": "TWD",
+          "travelCurrencies": [
+            "USD"
+          ],
+          "settlementCurrency": null,
+          "rates": {}
+        }
+      },
+      "expected": {
+        "byCurrency": [
+          {
+            "currency": "USD",
+            "settled": true,
+            "balances": [
+              {
+                "memberId": "m-a",
+                "paid": 1000,
+                "owed": 500,
+                "sent": 0,
+                "received": 500,
+                "net": 0
+              },
+              {
+                "memberId": "m-b",
+                "paid": 0,
+                "owed": 500,
+                "sent": 500,
+                "received": 0,
+                "net": 0
+              }
+            ],
+            "transfers": []
+          }
+        ],
+        "settled": true,
+        "combined": null,
+        "missingRates": []
+      }
+    },
+    {
+      "name": "用台幣還日圓：分開結算沒結清，合併結算結清",
+      "input": {
+        "memberIds": [
+          "m-a",
+          "m-b"
+        ],
+        "expenses": [
+          {
+            "id": "e-7",
+            "currency": "JPY",
+            "amount": 1000,
+            "payerId": "m-a",
+            "splitMethod": "equal",
+            "splits": [
+              {
+                "memberId": "m-a"
+              },
+              {
+                "memberId": "m-b"
+              }
+            ]
+          }
+        ],
+        "repayments": [
+          {
+            "id": "r-1",
+            "currency": "TWD",
+            "amount": 100,
+            "fromId": "m-b",
+            "toId": "m-a"
+          }
+        ],
+        "settings": {
+          "homeCurrency": "TWD",
+          "travelCurrencies": [
+            "JPY"
+          ],
+          "settlementCurrency": "TWD",
+          "rates": {
+            "JPY": "0.2"
+          }
+        }
+      },
+      "expected": {
+        "byCurrency": [
+          {
+            "currency": "JPY",
+            "settled": false,
+            "balances": [
+              {
+                "memberId": "m-a",
+                "paid": 1000,
+                "owed": 500,
+                "sent": 0,
+                "received": 0,
+                "net": 500
+              },
+              {
+                "memberId": "m-b",
+                "paid": 0,
+                "owed": 500,
+                "sent": 0,
+                "received": 0,
+                "net": -500
+              }
+            ],
+            "transfers": [
+              {
+                "fromId": "m-b",
+                "toId": "m-a",
+                "amount": 500
+              }
+            ]
+          },
+          {
+            "currency": "TWD",
+            "settled": false,
+            "balances": [
+              {
+                "memberId": "m-a",
+                "paid": 0,
+                "owed": 0,
+                "sent": 0,
+                "received": 100,
+                "net": -100
+              },
+              {
+                "memberId": "m-b",
+                "paid": 0,
+                "owed": 0,
+                "sent": 100,
+                "received": 0,
+                "net": 100
+              }
+            ],
+            "transfers": [
+              {
+                "fromId": "m-a",
+                "toId": "m-b",
+                "amount": 100
+              }
+            ]
+          }
+        ],
+        "settled": false,
+        "combined": {
+          "currency": "TWD",
+          "settled": true,
+          "balances": [
+            {
+              "memberId": "m-a",
+              "net": 0
+            },
+            {
+              "memberId": "m-b",
+              "net": 0
+            }
+          ],
+          "transfers": []
+        },
+        "missingRates": []
+      }
+    },
+    {
+      "name": "整數幣別換算成小數兩位幣別，同餘數依成員順序",
+      "input": {
+        "memberIds": [
+          "m-a",
+          "m-b"
+        ],
+        "expenses": [
+          {
+            "id": "e-1",
+            "currency": "JPY",
+            "amount": 1001,
+            "payerId": "m-a",
+            "splitMethod": "equal",
+            "splits": [
+              {
+                "memberId": "m-a"
+              },
+              {
+                "memberId": "m-b"
+              }
+            ]
+          }
+        ],
+        "repayments": [],
+        "settings": {
+          "homeCurrency": "TWD",
+          "travelCurrencies": [
+            "JPY",
+            "USD"
+          ],
+          "settlementCurrency": "USD",
+          "rates": {
+            "JPY": "0.00673"
+          }
+        }
+      },
+      "expected": {
+        "byCurrency": [
+          {
+            "currency": "JPY",
+            "settled": false,
+            "balances": [
+              {
+                "memberId": "m-a",
+                "paid": 1001,
+                "owed": 501,
+                "sent": 0,
+                "received": 0,
+                "net": 500
+              },
+              {
+                "memberId": "m-b",
+                "paid": 0,
+                "owed": 500,
+                "sent": 0,
+                "received": 0,
+                "net": -500
+              }
+            ],
+            "transfers": [
+              {
+                "fromId": "m-b",
+                "toId": "m-a",
+                "amount": 500
+              }
+            ]
+          }
+        ],
+        "settled": false,
+        "combined": {
+          "currency": "USD",
+          "settled": false,
+          "balances": [
+            {
+              "memberId": "m-a",
+              "net": 337
+            },
+            {
+              "memberId": "m-b",
+              "net": -337
+            }
+          ],
+          "transfers": [
+            {
+              "fromId": "m-b",
+              "toId": "m-a",
+              "amount": 337
+            }
+          ]
+        },
+        "missingRates": []
+      }
+    },
+    {
+      "name": "五人轉帳次數不超過人數減一",
+      "input": {
+        "memberIds": [
+          "m-a",
+          "m-b",
+          "m-c",
+          "m-d",
+          "m-e"
+        ],
+        "expenses": [
+          {
+            "id": "e-1",
+            "currency": "EUR",
+            "amount": 10000,
+            "payerId": "m-a",
+            "splitMethod": "exact",
+            "splits": [
+              {
+                "memberId": "m-a",
+                "value": 0
+              },
+              {
+                "memberId": "m-b",
+                "value": 2500
+              },
+              {
+                "memberId": "m-c",
+                "value": 2500
+              },
+              {
+                "memberId": "m-d",
+                "value": 2500
+              },
+              {
+                "memberId": "m-e",
+                "value": 2500
+              }
+            ]
+          },
+          {
+            "id": "e-2",
+            "currency": "EUR",
+            "amount": 6000,
+            "payerId": "m-b",
+            "splitMethod": "exact",
+            "splits": [
+              {
+                "memberId": "m-a",
+                "value": 3000
+              },
+              {
+                "memberId": "m-c",
+                "value": 3000
+              }
+            ]
+          }
+        ],
+        "repayments": [],
+        "settings": {
+          "homeCurrency": "TWD",
+          "travelCurrencies": [
+            "EUR"
+          ],
+          "settlementCurrency": null,
+          "rates": {}
+        }
+      },
+      "expected": {
+        "byCurrency": [
+          {
+            "currency": "EUR",
+            "settled": false,
+            "balances": [
+              {
+                "memberId": "m-a",
+                "paid": 10000,
+                "owed": 3000,
+                "sent": 0,
+                "received": 0,
+                "net": 7000
+              },
+              {
+                "memberId": "m-b",
+                "paid": 6000,
+                "owed": 2500,
+                "sent": 0,
+                "received": 0,
+                "net": 3500
+              },
+              {
+                "memberId": "m-c",
+                "paid": 0,
+                "owed": 5500,
+                "sent": 0,
+                "received": 0,
+                "net": -5500
+              },
+              {
+                "memberId": "m-d",
+                "paid": 0,
+                "owed": 2500,
+                "sent": 0,
+                "received": 0,
+                "net": -2500
+              },
+              {
+                "memberId": "m-e",
+                "paid": 0,
+                "owed": 2500,
+                "sent": 0,
+                "received": 0,
+                "net": -2500
+              }
+            ],
+            "transfers": [
+              {
+                "fromId": "m-c",
+                "toId": "m-a",
+                "amount": 5500
+              },
+              {
+                "fromId": "m-d",
+                "toId": "m-b",
+                "amount": 2500
+              },
+              {
+                "fromId": "m-e",
+                "toId": "m-a",
+                "amount": 1500
+              },
+              {
+                "fromId": "m-e",
+                "toId": "m-b",
+                "amount": 1000
+              }
+            ]
+          }
+        ],
+        "settled": false,
+        "combined": null,
+        "missingRates": []
+      }
+    },
+    {
+      "name": "債權人同額時依成員順序",
+      "input": {
+        "memberIds": [
+          "m-a",
+          "m-b",
+          "m-c"
+        ],
+        "expenses": [
+          {
+            "id": "e-1",
+            "currency": "TWD",
+            "amount": 200,
+            "payerId": "m-a",
+            "splitMethod": "exact",
+            "splits": [
+              {
+                "memberId": "m-c",
+                "value": 200
+              }
+            ]
+          },
+          {
+            "id": "e-2",
+            "currency": "TWD",
+            "amount": 200,
+            "payerId": "m-b",
+            "splitMethod": "exact",
+            "splits": [
+              {
+                "memberId": "m-c",
+                "value": 200
+              }
+            ]
+          }
+        ],
+        "repayments": [],
+        "settings": {
+          "homeCurrency": "TWD",
+          "travelCurrencies": [
+            "JPY"
+          ],
+          "settlementCurrency": null,
+          "rates": {}
+        }
+      },
+      "expected": {
+        "byCurrency": [
+          {
+            "currency": "TWD",
+            "settled": false,
+            "balances": [
+              {
+                "memberId": "m-a",
+                "paid": 200,
+                "owed": 0,
+                "sent": 0,
+                "received": 0,
+                "net": 200
+              },
+              {
+                "memberId": "m-b",
+                "paid": 200,
+                "owed": 0,
+                "sent": 0,
+                "received": 0,
+                "net": 200
+              },
+              {
+                "memberId": "m-c",
+                "paid": 0,
+                "owed": 400,
+                "sent": 0,
+                "received": 0,
+                "net": -400
+              }
+            ],
+            "transfers": [
+              {
+                "fromId": "m-c",
+                "toId": "m-a",
+                "amount": 200
+              },
+              {
+                "fromId": "m-c",
+                "toId": "m-b",
+                "amount": 200
+              }
+            ]
+          }
+        ],
+        "settled": false,
+        "combined": null,
+        "missingRates": []
+      }
+    },
+    {
+      "name": "沒有任何帳",
+      "input": {
+        "memberIds": [
+          "m-a",
+          "m-b",
+          "m-c"
+        ],
+        "expenses": [],
+        "repayments": [],
+        "settings": {
+          "homeCurrency": "TWD",
+          "travelCurrencies": [
+            "JPY"
+          ],
+          "settlementCurrency": "TWD",
+          "rates": {}
+        }
+      },
+      "expected": {
+        "byCurrency": [],
+        "settled": true,
+        "combined": {
+          "currency": "TWD",
+          "settled": true,
+          "balances": [
+            {
+              "memberId": "m-a",
+              "net": 0
+            },
+            {
+              "memberId": "m-b",
+              "net": 0
+            },
+            {
+              "memberId": "m-c",
+              "net": 0
+            }
+          ],
+          "transfers": []
+        },
+        "missingRates": []
+      }
+    },
+    {
+      "name": "幣別順序：旅行幣別、本國幣別、其餘依代碼",
+      "input": {
+        "memberIds": [
+          "m-a",
+          "m-b"
+        ],
+        "expenses": [
+          {
+            "id": "e-1",
+            "currency": "USD",
+            "amount": 200,
+            "payerId": "m-a",
+            "splitMethod": "equal",
+            "splits": [
+              {
+                "memberId": "m-a"
+              },
+              {
+                "memberId": "m-b"
+              }
+            ]
+          },
+          {
+            "id": "e-2",
+            "currency": "TWD",
+            "amount": 200,
+            "payerId": "m-a",
+            "splitMethod": "equal",
+            "splits": [
+              {
+                "memberId": "m-a"
+              },
+              {
+                "memberId": "m-b"
+              }
+            ]
+          },
+          {
+            "id": "e-3",
+            "currency": "KRW",
+            "amount": 200,
+            "payerId": "m-a",
+            "splitMethod": "equal",
+            "splits": [
+              {
+                "memberId": "m-a"
+              },
+              {
+                "memberId": "m-b"
+              }
+            ]
+          },
+          {
+            "id": "e-4",
+            "currency": "JPY",
+            "amount": 200,
+            "payerId": "m-a",
+            "splitMethod": "equal",
+            "splits": [
+              {
+                "memberId": "m-a"
+              },
+              {
+                "memberId": "m-b"
+              }
+            ]
+          }
+        ],
+        "repayments": [],
+        "settings": {
+          "homeCurrency": "TWD",
+          "travelCurrencies": [
+            "KRW",
+            "JPY"
+          ],
+          "settlementCurrency": null,
+          "rates": {}
+        }
+      },
+      "expected": {
+        "byCurrency": [
+          {
+            "currency": "KRW",
+            "settled": false,
+            "balances": [
+              {
+                "memberId": "m-a",
+                "paid": 200,
+                "owed": 100,
+                "sent": 0,
+                "received": 0,
+                "net": 100
+              },
+              {
+                "memberId": "m-b",
+                "paid": 0,
+                "owed": 100,
+                "sent": 0,
+                "received": 0,
+                "net": -100
+              }
+            ],
+            "transfers": [
+              {
+                "fromId": "m-b",
+                "toId": "m-a",
+                "amount": 100
+              }
+            ]
+          },
+          {
+            "currency": "JPY",
+            "settled": false,
+            "balances": [
+              {
+                "memberId": "m-a",
+                "paid": 200,
+                "owed": 100,
+                "sent": 0,
+                "received": 0,
+                "net": 100
+              },
+              {
+                "memberId": "m-b",
+                "paid": 0,
+                "owed": 100,
+                "sent": 0,
+                "received": 0,
+                "net": -100
+              }
+            ],
+            "transfers": [
+              {
+                "fromId": "m-b",
+                "toId": "m-a",
+                "amount": 100
+              }
+            ]
+          },
+          {
+            "currency": "TWD",
+            "settled": false,
+            "balances": [
+              {
+                "memberId": "m-a",
+                "paid": 200,
+                "owed": 100,
+                "sent": 0,
+                "received": 0,
+                "net": 100
+              },
+              {
+                "memberId": "m-b",
+                "paid": 0,
+                "owed": 100,
+                "sent": 0,
+                "received": 0,
+                "net": -100
+              }
+            ],
+            "transfers": [
+              {
+                "fromId": "m-b",
+                "toId": "m-a",
+                "amount": 100
+              }
+            ]
+          },
+          {
+            "currency": "USD",
+            "settled": false,
+            "balances": [
+              {
+                "memberId": "m-a",
+                "paid": 200,
+                "owed": 100,
+                "sent": 0,
+                "received": 0,
+                "net": 100
+              },
+              {
+                "memberId": "m-b",
+                "paid": 0,
+                "owed": 100,
+                "sent": 0,
+                "received": 0,
+                "net": -100
+              }
+            ],
+            "transfers": [
+              {
+                "fromId": "m-b",
+                "toId": "m-a",
+                "amount": 100
+              }
+            ]
+          }
+        ],
+        "settled": false,
+        "combined": null,
+        "missingRates": []
+      }
+    }
+  ]
+}

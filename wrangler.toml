@@ -6,12 +6,16 @@ compatibility_date = "2024-12-01"
 compatibility_flags = ["nodejs_compat", "global_fetch_strictly_public"]
 
 # staging（頂層）的非機密設定。機密（SESSION_SECRET、OAUTH_SIGNING_PRIVATE_KEY…）不放這裡，由 secrets 管理。
-# ENVIRONMENT=preview 是 src/lib/mobile-oauth.ts 的 UAT 契約：只認 tripline-mobile-uat、請求 origin 必須等於 PUBLIC_ORIGIN、
-# callback 必須是 /uat/oauth/callback（與 tripline-mobile 的 production callback 分開，避免 staging 與 production 的 app link 互相搶）。
+# ENVIRONMENT=preview 是 src/lib/mobile-oauth.ts 的 Beta 契約：只認 tripline-mobile-beta、請求 origin 必須等於 PUBLIC_ORIGIN、
+# callback 必須是 /mobile/beta/oauth/callback（與 tripline-mobile 的 production callback 分開，避免 staging 與 production 的 app link 互相搶）。
 # ⚠ 合併後由 deploy-staging.yml 部署到 staging：PUBLIC_ORIGIN 會改變 issuer、授權導向的 web origin（WEB_ORIGIN 未設時）與信件連結的 origin。
 [vars]
 ENVIRONMENT = "preview"
 PUBLIC_ORIGIN = "https://trip-planner-api.lean-lean.workers.dev"
+# staging 網頁版（web repo 的 scripts/deploy-staging.sh 部署，連這個 staging api）：Beta App 的授權流程把使用者導到
+# ${WEB_ORIGIN}/oauth/authorize 登入；沒設時會導回 api 自己而 404（Beta 無法登入）。CORS 也要放行同一個 origin。
+WEB_ORIGIN = "https://staging.trip-planner-dby.pages.dev"
+ALLOWED_ORIGINS = "https://staging.trip-planner-dby.pages.dev"
 # MCP OAuth 的 CIMD 註冊（#113）：開啟後探索文件宣告 client_id_metadata_document_supported，
 # /authorize、/token、/revoke 接受以 metadata document 網址當 client_id 的 client（Claude 等）。
 # 關掉（拿掉或設成其他值）＝不宣告、CIMD client 一律視為未知 client；已簽發的 MCP OAuth token 不受影響（要撤銷請走已連結的應用）。

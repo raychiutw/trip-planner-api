@@ -17,7 +17,7 @@ export async function sessionFor(
   db: D1Database,
   email: string,
   userId: string = userIdFor(email),
-  opts: { clientId?: string; scopes?: string[]; restrictTrip?: string } = {},
+  opts: { clientId?: string; scopes?: string[]} = {},
 ): Promise<TestSession> {
   await db.prepare('INSERT OR IGNORE INTO users (id, email, display_name) VALUES (?, ?, ?)')
     .bind(userId, email, email.split('@')[0]).run();
@@ -29,7 +29,6 @@ export async function sessionFor(
     user_id: userId,
     scopes: opts.scopes ?? ['openid', 'profile', 'email'],
     grantId,
-    ...(opts.restrictTrip ? { restrict_trip: opts.restrictTrip } : {}),
   };
   await new D1Adapter(db, 'AccessToken').upsert(bearer, payload, 3600);
   await new D1Adapter(db, 'RefreshToken').upsert(`acct-refresh-${tag}`, payload, 30 * 24 * 3600);

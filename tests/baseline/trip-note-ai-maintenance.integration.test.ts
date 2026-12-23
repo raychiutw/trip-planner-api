@@ -115,7 +115,7 @@ describe('人工維護與刪除', () => {
     expect((await rejected.json() as any).error.code).toBe('NOTES_AI_NOT_REASSIGNABLE');
   });
 
-  it('刪除 AI 維護項目只刪該筆，不寫排除紀錄', async () => {
+  it('刪除 AI 維護項目只刪該筆', async () => {
     const tripId = await freshTrip();
     const row = await db.prepare(
       `INSERT INTO trip_emergency_contacts
@@ -128,19 +128,13 @@ describe('人工維護與刪除', () => {
     expect(await deleted.json()).toEqual({ ok: true });
 
     expect((await db.prepare('SELECT COUNT(*) AS n FROM trip_emergency_contacts WHERE trip_id = ?').bind(tripId).first<{ n: number }>())!.n).toBe(0);
-    expect((await db.prepare('SELECT COUNT(*) AS n FROM trip_note_ai_exclusions WHERE trip_id = ?').bind(tripId).first<{ n: number }>())!.n).toBe(0);
   });
 
-  it('排除清單與恢復端點已移除：回 404，既有排除紀錄保留', async () => {
+  it('排除清單與恢復端點已移除：回 404', async () => {
     const tripId = await freshTrip();
-    const exclusion = await db.prepare(
-      `INSERT INTO trip_note_ai_exclusions (trip_id, doc_type, semantic_key, label)
-       VALUES (?, 'emergency', 'emergency:police', '日本警察') RETURNING id`,
-    ).bind(tripId).first<{ id: number }>();
 
     expect((await owner('GET', `/api/trips/${tripId}/notes/emergency/exclusions`)).status).toBe(404);
-    expect((await owner('DELETE', `/api/trips/${tripId}/notes/emergency/exclusions/${exclusion!.id}`)).status).toBe(404);
-    expect((await db.prepare('SELECT COUNT(*) AS n FROM trip_note_ai_exclusions WHERE trip_id = ?').bind(tripId).first<{ n: number }>())!.n).toBe(1);
+    expect((await owner('DELETE', `/api/trips/${tripId}/notes/emergency/exclusions/1`)).status).toBe(404);
   });
 
   it('刪除舊 AI 列只刪該筆，同主題的其他列保留', async () => {

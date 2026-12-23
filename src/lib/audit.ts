@@ -8,7 +8,6 @@ export async function logAudit(db: D1Database, opts: {
   recordId: number | null;
   action: 'insert' | 'update' | 'delete' | 'error';
   changedBy: string;
-  requestId?: number | null;
   diffJson?: string;
   snapshot?: string;
 }) {
@@ -23,14 +22,13 @@ export async function logAudit(db: D1Database, opts: {
 
   try {
     await db.prepare(
-      'INSERT INTO audit_log (trip_id, table_name, record_id, action, changed_by, request_id, diff_json, snapshot) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+      'INSERT INTO audit_log (trip_id, table_name, record_id, action, changed_by, diff_json, snapshot) VALUES (?, ?, ?, ?, ?, ?, ?)'
     ).bind(
       opts.tripId,
       opts.tableName,
       opts.recordId,
       opts.action,
       opts.changedBy,
-      opts.requestId ?? null,
       finalDiffJson,
       opts.snapshot ?? null,
     ).run();

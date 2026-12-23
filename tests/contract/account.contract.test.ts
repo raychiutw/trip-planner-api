@@ -87,7 +87,6 @@ const TRIP = 'acct-trip';
 let ownerBearer: string;
 let strangerBearer: string;
 let thirdPartyBearer: string;
-let restrictedBearer: string;
 
 beforeAll(async () => {
   db = await createTestDb();
@@ -106,7 +105,6 @@ beforeAll(async () => {
   ownerBearer = (await sessionFor(db, OWNER)).bearer;
   strangerBearer = (await sessionFor(db, STRANGER)).bearer;
   thirdPartyBearer = (await sessionFor(db, OWNER, undefined, { clientId: 'acct-third-party' })).bearer;
-  restrictedBearer = (await sessionFor(db, OWNER, undefined, { restrictTrip: TRIP })).bearer;
 }, 30000);
 
 afterAll(async () => { await disposeMiniflare(); });
@@ -178,12 +176,12 @@ describe('/api/account/access-tokens（存取權杖）', () => {
     for (let i = 0; i < 10; i++) expect((await hit(R, 'post', R, { bearer: s.bearer, json: { name: `t${i}`, expiresInDays: 30 } })).status).toBe(201);
     await expectApiError(await hit(R, 'post', R, { bearer: s.bearer, json: { name: 'over', expiresInDays: 30 } }), 409, 'ACCESS_TOKEN_LIMIT_REACHED');
   });
-  it('未登入 → 401；第三方 client／受限 token → 403', async () => {
+  it('未登入 → 401；第三方 client → 403', async () => {
     await expectApiError(await hit(R, 'get', R), 401, 'AUTH_REQUIRED');
     await expectApiError(await hit(R, 'post', R, { json: { name: 'x' } }), 401, 'AUTH_REQUIRED');
     await expectApiError(await hit(RID, 'delete', `${R}/x`), 401, 'AUTH_REQUIRED');
     await expectApiError(await hit(R, 'get', R, { bearer: thirdPartyBearer }), 403, 'PERM_DENIED');
-    await expectApiError(await hit(R, 'post', R, { bearer: restrictedBearer, json: { name: 'x' } }), 403, 'PERM_DENIED');
+    await expectApiError(await hit(R, 'post', R, { bearer: thirdPartyBearer, json: { name: 'x' } }), 403, 'PERM_DENIED');
     await expectApiError(await hit(RID, 'delete', `${R}/x`, { bearer: thirdPartyBearer }), 403, 'PERM_DENIED');
   });
 });
@@ -315,9 +313,8 @@ describe('PATCH /api/account/profile', () => {
       await expectApiError(await hit('/api/account/profile', 'patch', '/api/account/profile', { bearer: ownerBearer, json }), 400, 'DATA_VALIDATION');
     }
   });
-  it('未登入 → 401；受限 token → 403 PERM_DENIED', async () => {
+  it('未登入 → 401', async () => {
     await expectApiError(await hit('/api/account/profile', 'patch', '/api/account/profile', { json: { displayName: 'a' } }), 401);
-    await expectApiError(await hit('/api/account/profile', 'patch', '/api/account/profile', { bearer: restrictedBearer, json: { displayName: 'a' } }), 403, 'PERM_DENIED');
   });
 });
 
@@ -506,10 +503,9 @@ describe('/api/permissions', () => {
     expect((body as Array<{ role: string }>).some((r) => r.role === 'owner')).toBe(true);
   });
 
-  it('GET 400 缺 tripId；403 非 owner／受限 token；404 行程不存在；401', async () => {
+  it('GET 400 缺 tripId；403 非 owner；404 行程不存在；401', async () => {
     await expectApiError(await hit('/api/permissions', 'get', '/api/permissions', { bearer: ownerBearer }), 400, 'DATA_VALIDATION');
     await expectApiError(await hit('/api/permissions', 'get', `/api/permissions?tripId=${TRIP}`, { bearer: strangerBearer }), 403, 'PERM_ADMIN_ONLY');
-    await expectApiError(await hit('/api/permissions', 'get', `/api/permissions?tripId=${TRIP}`, { bearer: restrictedBearer }), 403, 'PERM_DENIED');
     await expectApiError(await hit('/api/permissions', 'get', '/api/permissions?tripId=no-such-trip', { bearer: ownerBearer }), 404, 'DATA_NOT_FOUND');
     await expectApiError(await hit('/api/permissions', 'get', `/api/permissions?tripId=${TRIP}`), 401);
   });
@@ -546,7 +542,6 @@ describe('/api/permissions', () => {
     await expectApiError(await post({ email: 'not-an-email', tripId: TRIP }, ownerBearer), 400, 'DATA_VALIDATION');
     await expectApiError(await post({ email: 'a@b.com', tripId: TRIP }), 401);
     await expectApiError(await post({ email: 'a@b.com', tripId: TRIP }, strangerBearer), 403, 'PERM_ADMIN_ONLY');
-    await expectApiError(await post({ email: 'a@b.com', tripId: TRIP }, restrictedBearer), 403, 'PERM_DENIED');
     await expectApiError(await post({ email: 'a@b.com', tripId: 'no-such-trip' }, ownerBearer), 404, 'DATA_NOT_FOUND');
     // 未註冊的 email 需要 SESSION_SECRET 簽邀請 token；沒設定 → 500（細節不外洩）
     const res = await post({ email: 'acct-nosecret@test.com', tripId: TRIP }, ownerBearer, apiNoSecret);
@@ -684,14 +679,13 @@ describe('/api/invitations', () => {
     await expectApiError(await hit('/api/invitations/accept', 'post', '/api/invitations/accept', { bearer: inviteeB, json: { token: t } }), 410, 'INVITATION_ACCEPTED');
   });
 
-  it('POST /accept 錯誤：400／401／403（email 不符、受限 token）／410（無效、過期）／500', async () => {
+  it('POST /accept 錯誤：400／401／403（email 不符）／410（無效、過期）／500', async () => {
     const accept = (json: unknown, bearer?: string, client: Api = api) => hit('/api/invitations/accept', 'post', '/api/invitations/accept', { bearer, json }, client);
     await expectApiError(await accept(invalid(S.Account_InvitationAcceptBody, {}), inviteeB), 400, 'INVITATION_TOKEN_MISSING');
     await expectApiError(await accept({ token: 'x' }), 401, 'AUTH_REQUIRED');
     const forOther = token();
     await seedInvitation(db, { tripId: INV_TRIP, token: forOther, invitedEmail: 'acct-someone-else@test.com', invitedBy: INV_OWNER });
     await expectApiError(await accept({ token: forOther }, inviteeB), 403, 'INVITATION_EMAIL_MISMATCH');
-    await expectApiError(await accept({ token: forOther }, restrictedBearer), 403, 'PERM_DENIED');
     await expectApiError(await accept({ token: 'never-issued' }, inviteeB), 410, 'INVITATION_INVALID');
     const expired = token();
     await seedInvitation(db, { tripId: INV_TRIP, token: expired, invitedEmail: 'acct-exp2@test.com', invitedBy: INV_OWNER, expiresAt: '2000-01-01T00:00:00Z' });

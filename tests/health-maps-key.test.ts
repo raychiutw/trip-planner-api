@@ -12,8 +12,8 @@ const google = stubGoogle();
 let keys = 0;
 const freshKey = () => `health-test-key-${++keys}`;
 
-async function health(apiKey: string) {
-  const env = { DB: db, GOOGLE_MAPS_API_KEY: apiKey, OAUTH_SIGNING_PRIVATE_KEY: pem } as Env;
+async function health(apiKey: string, DB: D1Database = db) {
+  const env = { DB, GOOGLE_MAPS_API_KEY: apiKey, OAUTH_SIGNING_PRIVATE_KEY: pem } as Env;
   const resp = await app.request('/api/health', {}, env);
   const body = (await resp.json()) as { status: string; checks: { googleMapsKey: string } };
   return { code: resp.status, status: body.status, key: body.checks.googleMapsKey };
@@ -108,5 +108,47 @@ describe('GET /api/health — 不是金鑰字樣的拒絕', () => {
   it('403 帳單停用 → rejected', async () => {
     google.respond(() => jsonOk({ error: { status: 'PERMISSION_DENIED', details: [{ reason: 'BILLING_DISABLED' }] } }, 403));
     expect((await health(freshKey())).key).toBe('rejected');
+  });
+});
+
+describe('GET /api/health — 同時進來的請求', () => {
+  it('共用同一個進行中的探測', async () => {
+    google.respond(invalidKey);
+    const apiKey = freshKey();
+    const results = await Promise.all([health(apiKey), health(apiKey), health(apiKey)]);
+    expect(results.map((r) => r.key)).toEqual(['rejected', 'rejected', 'rejected']);
+    expect(google.calls).toHaveLength(2);
+  });
+
+  it('D1 還沒回應時就已經在探測 Google', async () => {
+    google.respond(({ url }) => accepted(url));
+    let releaseD1 = () => {};
+    const gate = new Promise<void>((resolve) => { releaseD1 = resolve; });
+    const slow = { bind: () => slow, first: () => gate.then(() => ({ ok: 1 })) };
+    const pending = health(freshKey(), { prepare: () => slow } as unknown as D1Database);
+    try {
+      await vi.waitFor(() => expect(google.calls).toHaveLength(2));
+    } finally {
+      releaseD1();
+    }
+    expect((await pending).status).toBe('healthy');
+  });
+});
+
+describe('GET /api/health — 第一次探測就沒有結論', () => {
+  it('回報 ok，只快取 30 秒，連續沒結論也不會拉長', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const apiKey = freshKey();
+    google.respond(() => jsonOk({}, 500));
+    expect((await health(apiKey)).key).toBe('ok');
+    vi.advanceTimersByTime(29_000);
+    await health(apiKey);
+    expect(google.calls).toHaveLength(2);
+    vi.advanceTimersByTime(2_000);
+    expect((await health(apiKey)).key).toBe('ok');
+    expect(google.calls).toHaveLength(4);
+    google.respond(invalidKey);
+    vi.advanceTimersByTime(31_000);
+    expect((await health(apiKey)).key).toBe('rejected');
   });
 });

@@ -2,7 +2,7 @@
 
 格式依 [Keep a Changelog](https://keepachangelog.com/zh-TW/1.1.0/)。每一版寫對 api 使用者（Web、App、Bot）的影響，版號規則見 [docs/versioning.md](docs/versioning.md)。
 
-## [0.3.2] - 2026-12-24
+## [0.4.0] - 2026-12-24
 
 ### 修正
 

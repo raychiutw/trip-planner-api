@@ -39,6 +39,7 @@ import { consumeUserBucket, RATE_LIMITS } from '../../../../lib/rate-limit';
 import { assertGoogleAvailable } from '../../../../lib/maps-lock';
 import { refundMapsQuota, reserveMapsQuota } from '../../../../lib/maps-quota';
 import { computeRoute } from '../../../../lib/maps/google-client';
+import { MapsUpstreamError } from '../../../../lib/maps/upstream-error';
 import { haversineMeters } from '../../../../lib/geo';
 import { computeYuiTravel } from '../../../../lib/yuiRail';
 import type { Env } from '../../../../env';
@@ -292,8 +293,9 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
         rateLimited = err;
         break;
       }
-      const detail = err instanceof AppError ? (err.detail ?? err.message) : (err instanceof Error ? err.message : String(err));
-      outcomes.push({ ok: false, message: detail.split(' — ')[0]!.slice(0, 200) });
+      const message = err instanceof MapsUpstreamError ? err.summary
+        : err instanceof AppError ? (err.detail ?? err.message) : (err instanceof Error ? err.message : String(err));
+      outcomes.push({ ok: false, message: message.slice(0, 200) });
     }
   }
   if (rateLimited) plan = planPage(planInput, outcomes.length);

@@ -30,6 +30,7 @@
 import { AppError } from '../../errors';
 import { normalizePoiAddress } from './normalize-address';
 import { mapsQuotaExhausted } from './quota-error';
+import { MapsUpstreamError } from './upstream-error';
 
 const PLACES_BASE = 'https://places.googleapis.com';
 const DIRECTIONS_BASE = 'https://routes.googleapis.com';
@@ -37,8 +38,8 @@ const DIRECTIONS_BASE = 'https://routes.googleapis.com';
 const TIMEOUT_MS = 8_000;
 
 /** Throw MAPS_UPSTREAM_FAILED with a one-line detail. */
-function fail(detail: string): never {
-  throw new AppError('MAPS_UPSTREAM_FAILED', detail);
+function fail(summary: string, detail?: string): never {
+  throw new MapsUpstreamError(summary, detail);
 }
 
 const DEFAULT_QUOTA_RETRY_MS = 60_000;
@@ -80,9 +81,10 @@ async function failFromResponse(res: Response, label: string, apiKey: string): P
   const body = (await res.json().catch(() => null)) as GoogleErrorBody | null;
   const error = body?.error;
   const isQuota = isQuotaError(res.status, body);
-  const why = [[error?.status, ...errorReasons(body)].filter(Boolean).join(' '), error?.message].filter(Boolean).join(': ');
-  const detail = redactKey(why ? `${label} ${res.status} — ${why}` : `${label} ${res.status}`, apiKey).slice(0, MAX_DETAIL_LENGTH);
-  if (!isQuota) fail(detail);
+  const reason = [[error?.status, ...errorReasons(body)].filter(Boolean).join(' '), error?.message].filter(Boolean).join(': ');
+  const summary = `${label} ${res.status}`;
+  const detail = redactKey(reason ? `${summary} — ${reason}` : summary, apiKey).slice(0, MAX_DETAIL_LENGTH);
+  if (!isQuota) fail(summary, detail);
   throw mapsQuotaExhausted('upstream_rate_limit', new Date(Date.now() + quotaRetryMs(res, error?.details)), detail);
 }
 
@@ -115,9 +117,9 @@ function requireApiKey(apiKey: string): void {
 export type ApiKeyVerdict = 'ok' | 'rejected' | 'unknown';
 
 const PROBE_TIMEOUT_MS = 3_000;
-const PROBE_PLACE_ID = 'ChIJj61dQgK6j4AR4GeTYWZsKWw';
+const GOOGLEPLEX_PLACE_ID = 'ChIJj61dQgK6j4AR4GeTYWZsKWw';
 
-async function probe(url: string, init: RequestInit): Promise<ApiKeyVerdict> {
+async function probeEndpoint(url: string, init: RequestInit): Promise<ApiKeyVerdict> {
   const res = await fetchWithTimeout(url, init, PROBE_TIMEOUT_MS).catch(() => null);
   if (!res) return 'unknown';
   const body = (await res.json().catch(() => null)) as GoogleErrorBody | null;
@@ -128,11 +130,11 @@ async function probe(url: string, init: RequestInit): Promise<ApiKeyVerdict> {
 
 export async function probeApiKey(apiKey: string): Promise<ApiKeyVerdict> {
   const verdicts = await Promise.all([
-    probe(`${PLACES_BASE}/v1/places/${PROBE_PLACE_ID}`, {
+    probeEndpoint(`${PLACES_BASE}/v1/places/${GOOGLEPLEX_PLACE_ID}`, {
       method: 'GET',
       headers: { 'X-Goog-Api-Key': apiKey, 'X-Goog-FieldMask': 'id' },
     }),
-    probe(`${DIRECTIONS_BASE}/directions/v2:computeRoutes`, {
+    probeEndpoint(`${DIRECTIONS_BASE}/directions/v2:computeRoutes`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Goog-Api-Key': apiKey, 'X-Goog-FieldMask': 'routes.duration' },
       body: '{}',

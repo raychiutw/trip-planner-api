@@ -5,13 +5,15 @@
  * 是基準測試的第一批：同一份行為，舊入口與新 api 都要通過。
  * 進程內以 app.request 發 Request、拿 Response；env 由測試注入（D1 故障用會拋錯的 DB）。
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, afterAll } from 'vitest';
 import { app } from '../src/app';
 import type { Env } from '../src/env';
 import { keyMaterial } from './signing-key-fixture';
 import { stubGoogle, jsonOk } from './baseline/google-stub';
 
-stubGoogle().respond(() => jsonOk({ id: 'x' }));
+const google = stubGoogle();
+google.respond(() => jsonOk({ id: 'x' }));
+afterAll(() => google.restore());
 
 /** D1 outage：每個 query 都 reject；prepare／bind 本身不拋，執行時才失敗（與真實 D1 一致）。 */
 const failingStatement = {

@@ -3,6 +3,7 @@ import { createTestDb, disposeMiniflare } from './setup';
 import { mockEnv } from './helpers';
 import { createApi, type Api } from './http';
 import { stubGoogle, jsonOk } from './google-stub';
+import { computeRoute } from '../../src/lib/maps/google-client';
 
 const API_KEY = 'AIzaTestKey_0123456789abcdefghijklmnopq';
 const google = stubGoogle();
@@ -61,5 +62,16 @@ describe('Google 拒絕原因寫進 api_logs', () => {
     expect(error).not.toContain(API_KEY);
     expect(error).not.toMatch(/AIza[0-9A-Za-z_-]{10}/);
     expect(error.length).toBeLessThanOrEqual('MAPS_UPSTREAM_FAILED: '.length + 300);
+  });
+});
+
+describe('maps 錯誤分成摘要與細節', () => {
+  it('summary 只有 API 名稱與狀態碼，detail 帶 Google 拒絕原因', async () => {
+    google.respond(() => jsonOk({ error: { status: 'PERMISSION_DENIED', message: 'blocked' } }, 403));
+    await expect(computeRoute(API_KEY, { lat: 26.1, lng: 127.1 }, { lat: 26.2, lng: 127.2 })).rejects.toMatchObject({
+      code: 'MAPS_UPSTREAM_FAILED',
+      summary: 'Routes 403',
+      detail: expect.stringContaining('PERMISSION_DENIED: blocked'),
+    });
   });
 });

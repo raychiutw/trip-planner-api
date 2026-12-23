@@ -2,6 +2,12 @@
 
 格式依 [Keep a Changelog](https://keepachangelog.com/zh-TW/1.1.0/)。每一版寫對 api 使用者（Web、App、Bot）的影響，版號規則見 [docs/versioning.md](docs/versioning.md)。
 
+## [0.3.1] - 2026-12-23
+
+### 移除
+
+- 刪除資料庫中已停用的每日住宿欄位與飯店停車場關聯，API 的讀寫行為不變（trip-planner#1899）。
+
 ## [0.3.0] - 2026-12-23
 
 ### 新增

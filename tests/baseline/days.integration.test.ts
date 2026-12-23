@@ -4,7 +4,7 @@
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { createTestDb, disposeMiniflare } from './setup';
-import { mockEnv, seedTrip, seedEntry, seedPoi, seedHotelForDay, seedEntryAlternate, getDayId } from './helpers';
+import { mockEnv, seedTrip, seedEntry, seedPoi, seedEntryAlternate, getDayId } from './helpers';
 import { createApi, type Api } from './http';
 import type { Env } from '../../src/env';
 
@@ -49,15 +49,6 @@ beforeAll(async () => {
   // （shopping POI 改為 alternates 中 type='shopping' 的 POI，由 frontend filter）。
   const d1ShopId = await seedPoi(db, { type: 'shopping', name: 'Day1 Shop' });
   await seedEntryAlternate(db, { entryId: d1EntryId, poiId: d1ShopId, sortOrder: 3 });
-
-  // Day1 hotel + parking — v2.29.0 用 trip_days.hotel_poi_id + poi_relations
-  const d1HotelId = await seedPoi(db, { type: 'hotel', name: 'Day1 Hotel' });
-  await seedHotelForDay(db, d1Id, d1HotelId);
-
-  const d1ParkId = await seedPoi(db, { type: 'parking', name: 'Day1 Parking' });
-  await db.prepare(
-    `INSERT INTO poi_relations (poi_id, related_poi_id, relation_type) VALUES (?, ?, 'parking')`,
-  ).bind(d1HotelId, d1ParkId).run();
 
   // Trip B: 3 天，無任何 entry / POI（測 fetchPoiMap empty branch）
   await seedTrip(db, { id: 'trip-empty', days: 3 });

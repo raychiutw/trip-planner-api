@@ -61,7 +61,7 @@ describe('GET /api/poi-favorites — §7.1 V2 user / anonymous', () => {
   });
 
   // v2.29.0: 「contextual trip_pois usage」test removed — trip_pois table DROPPED。
-  // usage 來源改為 trip_entry_pois + trip_days.hotel_poi_id（測在其他 it 涵蓋）。
+  // usage 來源改為 trip_entry_pois（測在其他 it 涵蓋）。
 
   it('anonymous（無 auth）→ 401，不洩漏任何收藏', async () => {
     // 原本直呼 handler（auth = null）得到 200 + []；走 HTTP 邊界後 middleware 先擋下，

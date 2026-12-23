@@ -1,6 +1,7 @@
 import { createRoute, z } from '@hono/zod-openapi';
 import type { Env } from './env';
 import { importPrivateKey } from './lib/jwt';
+import { API_VERSION } from './version';
 
 const HealthSchema = z.object({
   status: z.enum(['healthy', 'degraded', 'unhealthy']),
@@ -12,6 +13,8 @@ const HealthSchema = z.object({
     oauthSigningKey: z.enum(['ok', 'missing', 'invalid']),
   }),
   ts: z.string().datetime(),
+  version: z.string(),
+  sha: z.string().optional(),
 });
 
 export const healthRoute = createRoute({
@@ -49,8 +52,9 @@ export async function checkHealth(env: Env) {
     googleMapsKey: (env.GOOGLE_MAPS_API_KEY ?? '').length > 10 ? ('ok' as const) : ('missing' as const),
     oauthSigningKey: await checkSigningKey(env),
   };
+  const meta = { ts: new Date().toISOString(), version: API_VERSION, ...(env.GIT_SHA ? { sha: env.GIT_SHA } : {}) };
   // D1 掛掉是關鍵故障 → 503；缺 key 或簽章金鑰無效只算 degraded。D1 先判：兩者都壞時必須是 unhealthy。
-  if (checks.d1 === 'fail') return { code: 503 as const, body: { status: 'unhealthy' as const, checks, ts: new Date().toISOString() } };
+  if (checks.d1 === 'fail') return { code: 503 as const, body: { status: 'unhealthy' as const, checks, ...meta } };
   const status = checks.googleMapsKey === 'missing' || checks.oauthSigningKey !== 'ok' ? ('degraded' as const) : ('healthy' as const);
-  return { code: 200 as const, body: { status, checks, ts: new Date().toISOString() } };
+  return { code: 200 as const, body: { status, checks, ...meta } };
 }

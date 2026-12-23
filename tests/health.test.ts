@@ -33,9 +33,9 @@ async function call(overrides: Partial<Env> = {}) {
 }
 
 describe('GET /api/health — 回應形狀', () => {
-  it('回應的 key 集合就是 status / checks / ts —— 沒有 version，沒有別的', async () => {
+  it('回應的 key 集合就是 status / checks / ts / version —— 沒有別的', async () => {
     const { body } = await call();
-    expect(Object.keys(body).sort()).toEqual(['checks', 'status', 'ts']);
+    expect(Object.keys(body).sort()).toEqual(['checks', 'status', 'ts', 'version']);
     expect(Object.keys(body.checks as object).sort()).toEqual(['d1', 'googleMapsKey', 'oauthSigningKey']);
   });
 
@@ -100,7 +100,7 @@ describe('GET /api/health — 回應形狀', () => {
 
   it('503 的回應形狀與 200 相同（key 集合一致）', async () => {
     const { body } = await call({ DB: throwingDb });
-    expect(Object.keys(body).sort()).toEqual(['checks', 'status', 'ts']);
+    expect(Object.keys(body).sort()).toEqual(['checks', 'status', 'ts', 'version']);
     expect(Object.keys(body.checks as object).sort()).toEqual(['d1', 'googleMapsKey', 'oauthSigningKey']);
   });
 

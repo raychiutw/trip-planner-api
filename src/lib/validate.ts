@@ -43,6 +43,7 @@ export function validateDayBody(body: DayBody): ValidationResult {
     return { ok: false, status: 400, error: 'date 格式必須為 YYYY-MM-DD' };
   }
 
+  // label length validation (≤ 8 characters)
   if (body.label!.length > MAX_DAY_LABEL_LEN) {
     return { ok: false, status: 400, error: `label 不得超過 ${MAX_DAY_LABEL_LEN} 字` };
   }

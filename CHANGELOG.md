@@ -7,20 +7,20 @@
 ### 新增
 
 - MCP 新增 `patchDay`、`addDay`、`shiftTripDates`、`updateTrip`、`patchTravel`、`patchEntryPoi`（需要 trips:write）、`deleteDay`（需要 trips:delete）與 `setTripPublished`（需要 trips:manage），Bot 可以修改行程的全部資料（trip-planner#1899）。
-- `PATCH /api/trips/:id/days/:num` 修改當日標題。
-- 交通段可以存說明（`description`，最多 200 字），重算交通時保留。
-- 行程、天、交通段與行程項目的 POI 都回報 `version`，寫入時可帶 `expectedVersion` 避免覆蓋別人的修改。
-- 行程項目的 POI 可以修改訂位連結。
+- `PATCH /api/trips/:id/days/:num` 修改當日標題（trip-planner#1899）。
+- 交通段可以存說明（`description`，最多 200 字），重算交通時保留（trip-planner#1899）。
+- 行程、天、交通段與行程項目的 POI 都回報 `version`，寫入時可帶 `expectedVersion` 避免覆蓋別人的修改（trip-planner#1899）。
+- 行程項目的 POI 可以修改訂位連結（trip-planner#1899）。
 
 ### 變更
 
-- MCP 的 `patchPoi` 只接受可查證的事實，不再能改所有行程共用的名稱、說明與備註。
-- 委派憑證（Bot）改行程公開狀態需要 trips:manage，刪除一天需要 trips:delete。
-- `saveHealthReport` 接受讀取時回傳的 `actionTarget`。
+- MCP 的 `patchPoi` 只接受可查證的事實，不再能改所有行程共用的名稱、說明與備註（trip-planner#1899）。
+- 委派憑證（Bot）改行程公開狀態需要 trips:manage，刪除一天需要 trips:delete（trip-planner#1899）。
+- `saveHealthReport` 接受讀取時回傳的 `actionTarget`（trip-planner#1899）。
 
 ### 移除
 
-- 每日住宿（`hotel`）與飯店停車場：讀取不再回傳，整天覆寫帶 `hotel` 會回 400。飯店是一般行程項目；匯入舊檔時自動轉成當天最後一個停留點。
+- 每日住宿（`hotel`）與飯店停車場：讀取不再回傳，整天覆寫帶 `hotel` 會回 400。飯店是一般行程項目；匯入舊檔時自動轉成當天最後一個停留點（trip-planner#1899）。
 
 ## [0.2.1] - 2026-12-23
 

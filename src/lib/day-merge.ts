@@ -32,14 +32,14 @@ type SegmentRow = {
 };
 
 /**
- * 從 trip_segments 取 trip-scope 的 segments，建 from_entry_id → segment 查找表。
+ * 從 trip_segments 取 trip-scope 的 segments，建 from_entry_id → segments 查找表。
  * 用於 assembleDay 將 travel response surface 到 timeline[i]。
  */
 export async function fetchTripSegmentsMap(
   db: D1Database,
   tripId: string,
-): Promise<Map<number, SegmentRow>> {
-  const map = new Map<number, SegmentRow>();
+): Promise<Map<number, SegmentRow[]>> {
+  const map = new Map<number, SegmentRow[]>();
   const { results } = await db
     .prepare(
       `SELECT id, from_entry_id, to_entry_id, mode, submode, min, distance_m, source, computed_at, updated_at, description, version, no_travel
@@ -48,7 +48,7 @@ export async function fetchTripSegmentsMap(
     .bind(tripId)
     .all<SegmentRow>();
   for (const r of results) {
-    map.set(r.from_entry_id, r);
+    map.set(r.from_entry_id, [...(map.get(r.from_entry_id) ?? []), r]);
   }
   return map;
 }
@@ -162,7 +162,7 @@ export async function fetchEntryPoisByEntries(
  * @param dayRow - trip_days row
  * @param entries - 該天的 trip_entries（已排序）
  * @param entryPoisMap - canonical v2 entry POIs
- * @param segmentsMap - from_entry_id → segment row (給 travel response)
+ * @param segmentsMap - from_entry_id → segment rows (給 travel response)
  */
 // v2.33.94 simplify: 6 個 positional 參數 → object param。每加一 lookup table
 // (v2.27 entryPois, v2.30 segments) callsites 都要記順序，object
@@ -171,12 +171,12 @@ export interface AssembleDayDeps {
   dayRow: Record<string, unknown>;
   entries: Record<string, unknown>[];
   entryPoisMap: Map<number, EntryPoiBucket>;
-  segmentsMap: Map<number, SegmentRow>;
+  segmentsMap: Map<number, SegmentRow[]>;
 }
 
 export function assembleDay(deps: AssembleDayDeps): Record<string, unknown> {
   const { dayRow, entries, entryPoisMap, segmentsMap } = deps;
-  const timeline = entries.map((e) => {
+  const timeline = entries.map((e, i) => {
     const eid = e.id as number;
 
     // v2.29.0 canonical model: master + alternates 全來自 trip_entry_pois
@@ -189,7 +189,9 @@ export function assembleDay(deps: AssembleDayDeps): Record<string, unknown> {
     // v2.29.0: travel object ← trip_segments (lookup by from_entry_id)
     // Pre-cutover: travel 從 entry.travel_* cols 取。Phase 2 完成後改 segments 為唯一 source。
     // Frontend 仍 expect { type, desc, min, distance_m, source } shape。
-    const segment = segmentsMap.get(eid);
+    const nextId = entries[i + 1]?.id;
+    const segments = segmentsMap.get(eid);
+    const segment = segments?.find((s) => s.to_entry_id === nextId) ?? segments?.at(-1);
     const isSamePlace = segment != null && segment.no_travel === 1;
     const travel = segment
       ? {
@@ -201,7 +203,7 @@ export function assembleDay(deps: AssembleDayDeps): Record<string, unknown> {
           submode: segment.mode === 'transit' ? segment.submode : null,
           // v2.55.46: 同一地點/免交通 → 讓唯讀/列印/分享面收合成「同一地點」而非顯示車程。
           sameplace: isSamePlace,
-          desc: segment.description,
+          desc: segment.to_entry_id === nextId ? segment.description : null,
           min: segment.min,
           distance_m: segment.distance_m,
           source: segment.source,

@@ -8,15 +8,35 @@ export function parseExpectedVersion(raw: unknown): number | null {
   return raw;
 }
 
-/** 行程資料與天的結構（增刪、平移）共用的版本；寫入前先取得下一版，不符就不寫。 */
-export async function claimTripVersion(db: D1Database, tripId: string, expected: number | null): Promise<number> {
-  const row = await db
-    .prepare(`UPDATE trips SET version = version + 1, updated_at = CURRENT_TIMESTAMP
-              WHERE id = ?${expected === null ? '' : ' AND version = ?'} RETURNING version`)
-    .bind(...(expected === null ? [tripId] : [tripId, expected]))
-    .first<{ version: number }>();
-  if (row) return row.version;
+/** 在同一個交易裡取得行程的下一版並執行寫入；版本不符時整批不寫。 */
+export async function batchWithTripVersion<T = unknown>(
+  db: D1Database, tripId: string, expected: number | null, stmts: D1PreparedStatement[],
+): Promise<{ version: number; results: D1Result<T>[] }> {
+  const next = expected === null ? 'version + 1' : 'CASE WHEN version = ? THEN version + 1 END';
+  const claim = db
+    .prepare(`UPDATE trips SET version = ${next}, updated_at = CURRENT_TIMESTAMP WHERE id = ? RETURNING version`)
+    .bind(...(expected === null ? [tripId] : [expected, tripId]));
+  try {
+    const [claimed, ...results] = await db.batch<unknown>([claim, ...stmts]);
+    const row = claimed?.results?.[0] as { version: number } | undefined;
+    if (!row) throw new AppError('DATA_NOT_FOUND', '找不到該行程');
+    return { version: row.version, results: results as D1Result<T>[] };
+  } catch (err) {
+    await assertTripVersion(db, tripId, expected);
+    throw err;
+  }
+}
+
+export async function assertTripVersion(db: D1Database, tripId: string, expected: number | null): Promise<number> {
   const current = await db.prepare('SELECT version FROM trips WHERE id = ?').bind(tripId).first<{ version: number }>();
   if (!current) throw new AppError('DATA_NOT_FOUND', '找不到該行程');
-  throw new AppError('STALE_ENTRY', `expected version ${expected}, current ${current.version}`);
+  if (expected !== null && current.version !== expected) {
+    throw new AppError('STALE_ENTRY', `expected version ${expected}, current ${current.version}`);
+  }
+  return current.version;
+}
+
+/** 天的編號變動時要換上的版本：大於行程內任何一天，先前讀到的版本就不會剛好對上別天。 */
+export function nextDayVersion(days: ReadonlyArray<{ version: number }>): number {
+  return Math.max(-1, ...days.map((d) => d.version)) + 1;
 }

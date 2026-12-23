@@ -9,6 +9,7 @@
  * - 請求 body：handler 沒有強制的欄位一律 `.optional()`（PATCH 都是部分更新）。
  */
 import { z } from '@hono/zod-openapi';
+import { MAX_DAY_LABEL_LEN } from '../lib/validate';
 
 // ───────────── 回應共用形狀 ─────────────
 
@@ -142,7 +143,7 @@ export const DayDeleteQuery = z.object({
 
 /** PATCH /days/:num：只改當日標題；其他欄位回 400。 */
 export const DayPatchBody = z.object({
-  label: z.string().max(8).openapi({ description: '空字串＝清除' }),
+  label: z.string().max(MAX_DAY_LABEL_LEN).openapi({ description: '空字串＝清除' }),
   expectedVersion: z.number().int().min(0).optional().openapi({ description: '這一天的 version；不符 → 409 STALE_ENTRY' }),
 });
 
@@ -190,7 +191,7 @@ const ReplaceDayEntry = z.object({
 export const DayReplaceBody = z.object({
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   dayOfWeek: z.string(),
-  label: z.string().min(1).max(8),
+  label: z.string().min(1).max(MAX_DAY_LABEL_LEN),
   timeline: z.array(ReplaceDayEntry).optional().openapi({ description: '整天覆寫：沒帶或空陣列＝清空這天的行程' }),
   expectedDayVersion: z.number().int().optional().openapi({ description: '帶了且與目前 version 不符 → 409 STALE_ENTRY；沒帶則略過檢查' }),
 });
@@ -301,7 +302,7 @@ export const DayShiftResponse = z.object({
   newStartDate: z.string(),
   newEndDate: z.string().nullable(),
   daysShifted: z.number().int(),
-  version: z.number().int().optional().openapi({ description: '行程的新 version；日期沒有變動時不帶' }),
+  version: z.number().int().openapi({ description: '行程目前的 version' }),
 }).openapi('DaysEntries_DayShiftResponse');
 export const DayReplaceResponse = z.object({ ok: z.literal(true), dayVersion: z.number().int() }).openapi('DaysEntries_DayReplaceResponse');
 export const DayDeleteResponse = z.object({ ok: z.literal(true), removedEntryCount: z.number().int(), version: z.number().int() }).openapi('DaysEntries_DayDeleteResponse');

@@ -10,6 +10,7 @@
  */
 import { z } from '@hono/zod-openapi';
 import { healthFindingsSchema } from '../lib/health-report';
+import { MAX_SEGMENT_DESCRIPTION_LEN } from '../lib/travelMode';
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -312,7 +313,7 @@ export const Trips_SegmentCreateBody = z.object({
   min: z.number().min(1).max(1440).optional(),
   submode: z.string().nullable().optional(),
   noTravel: z.boolean().optional(),
-  description: z.string().max(200).nullable().optional(),
+  description: z.string().max(MAX_SEGMENT_DESCRIPTION_LEN).nullable().optional(),
 }).openapi('Trips_SegmentCreateBody');
 
 /** PATCH /api/trips/:id/segments/:sid 的 body；`expectedVersion` 與目前版本不符回 409。 */
@@ -322,7 +323,7 @@ export const Trips_SegmentPatchBody = z.object({
   /** 省略＝保留現值（不是清除）。 */
   submode: z.string().nullable().optional(),
   noTravel: z.boolean().optional(),
-  description: z.string().max(200).nullable().optional().openapi({ description: '省略＝保留；只帶這個欄位時不重算車程' }),
+  description: z.string().max(MAX_SEGMENT_DESCRIPTION_LEN).nullable().optional().openapi({ description: '省略＝保留；只帶這個欄位時不重算車程' }),
   expectedVersion: z.number().int().optional(),
 }).openapi('Trips_SegmentPatchBody');
 

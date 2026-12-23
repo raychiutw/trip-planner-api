@@ -18,6 +18,7 @@
  * Auth: trip write permission.
  */
 
+import { parseExpectedVersion } from '../../../../../lib/occ';
 import { requireAuth, requireTripWrite } from '../../../../../lib/permissions';
 import { AppError } from '../../../../../errors';
 import { json, parseJsonBody, parseIntParam } from '../../../../../lib/utils';
@@ -60,13 +61,12 @@ export const onRequestPatch: PagesFunction<Env> = async (context) => {
 
   const body = await parseJsonBody<PatchBody>(context.request);
 
-  // v2.33.108: OCC token check（pre-SELECT — segments 多 UPDATE 分支不適合
-  // atomic CAS WHERE。frequency 低，TOCTOU race window 接受）。
-  if (typeof body.expectedVersion === 'number' && Number.isInteger(body.expectedVersion)) {
-    if (seg.version !== body.expectedVersion) {
-      throw new AppError('STALE_ENTRY', `expected version ${body.expectedVersion}, current ${seg.version}`);
-    }
-  }
+  const expected = parseExpectedVersion(body.expectedVersion);
+  const stale = () => new AppError('STALE_ENTRY', `expected version ${expected}`);
+  if (expected !== null && seg.version !== expected) throw stale();
+  const versionMatch = expected === null ? '' : ' AND version = ?';
+  const versionBind = expected === null ? [] : [expected];
+  const missing = () => (expected === null ? new AppError('DATA_NOT_FOUND', 'segment 已不存在') : stale());
 
   const description = parseSegmentDescription(body.description);
   const setDescription = description === undefined ? '' : 'description = ?, ';
@@ -75,10 +75,10 @@ export const onRequestPatch: PagesFunction<Env> = async (context) => {
   if (description !== undefined && body.mode === undefined && body.min === undefined
     && body.submode === undefined && body.noTravel === undefined) {
     const row = await db
-      .prepare(`UPDATE trip_segments SET description = ?, updated_at = ?, version = version + 1 WHERE id = ? RETURNING ${SEGMENT_RETURNING_COLS}`)
-      .bind(description, Date.now(), sid)
+      .prepare(`UPDATE trip_segments SET description = ?, updated_at = ?, version = version + 1 WHERE id = ?${versionMatch} RETURNING ${SEGMENT_RETURNING_COLS}`)
+      .bind(description, Date.now(), sid, ...versionBind)
       .first();
-    if (!row) throw new AppError('DATA_NOT_FOUND', 'segment 已不存在');
+    if (!row) throw missing();
     return json(row);
   }
 
@@ -94,11 +94,11 @@ export const onRequestPatch: PagesFunction<Env> = async (context) => {
         `UPDATE trip_segments
          SET ${setDescription}no_travel = 1, min = NULL, distance_m = NULL, source = NULL,
              computed_at = ?, updated_at = ?, version = version + 1
-         WHERE id = ? RETURNING ${SEGMENT_RETURNING_COLS}`,
+         WHERE id = ?${versionMatch} RETURNING ${SEGMENT_RETURNING_COLS}`,
       )
-      .bind(...descriptionBind, now, now, sid)
+      .bind(...descriptionBind, now, now, sid, ...versionBind)
       .first();
-    if (!marked) throw new AppError('DATA_NOT_FOUND', 'segment 已不存在');
+    if (!marked) throw missing();
     return json(marked);
   }
 
@@ -133,9 +133,9 @@ export const onRequestPatch: PagesFunction<Env> = async (context) => {
          SET ${setDescription}mode = ?, submode = ?, min = ?, distance_m = ?,
              source = ?, computed_at = ?, updated_at = ?, no_travel = NULL,
              version = version + 1
-         WHERE id = ? RETURNING ${SEGMENT_RETURNING_COLS}`,
+         WHERE id = ?${versionMatch} RETURNING ${SEGMENT_RETURNING_COLS}`,
       )
-      .bind(...descriptionBind, mode, travel.submode, travel.min, travel.distanceM, travel.source, travel.computedAt, now, sid)
+      .bind(...descriptionBind, mode, travel.submode, travel.min, travel.distanceM, travel.source, travel.computedAt, now, sid, ...versionBind)
       .first();
   } else {
     // 軟失敗（缺 coords / API key / Routes error）→ 改 mode + submode，保留舊
@@ -148,11 +148,11 @@ export const onRequestPatch: PagesFunction<Env> = async (context) => {
         `UPDATE trip_segments
          SET ${setDescription}mode = ?, submode = ?, source = NULL, computed_at = NULL, updated_at = ?, no_travel = NULL,
              version = version + 1
-         WHERE id = ? RETURNING ${SEGMENT_RETURNING_COLS}`,
+         WHERE id = ?${versionMatch} RETURNING ${SEGMENT_RETURNING_COLS}`,
       )
-      .bind(...descriptionBind, mode, submode, now, sid)
+      .bind(...descriptionBind, mode, submode, now, sid, ...versionBind)
       .first();
   }
-  if (!updated) throw new AppError('DATA_NOT_FOUND', 'segment 已不存在');
+  if (!updated) throw missing();
   return json(updated);
 };

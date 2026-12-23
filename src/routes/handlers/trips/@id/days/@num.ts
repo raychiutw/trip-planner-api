@@ -7,7 +7,7 @@ import { resolveEntryTimes } from '../../../../../lib/time';
 import { MAX_DAY_LABEL_LEN, validateDayBody, detectGarbledText } from '../../../../../lib/validate';
 import { json, parseJsonBody, parseIntParam, getAuth, publicIfAnonymous } from '../../../../../lib/utils';
 import { normalizeReservation } from '../../../../../lib/reservation';
-import { claimTripVersion, parseExpectedVersion } from '../../../../../lib/occ';
+import { batchWithTripVersion, nextDayVersion, parseExpectedVersion } from '../../../../../lib/occ';
 import type { Env } from '../../../../../env';
 import {
   assembleDay,
@@ -573,26 +573,28 @@ export const onRequestDelete: PagesFunction<Env> = async (context) => {
   //
   // SQLite UNIQUE(trip_id, day_num) 在 statement end 才檢查 OK，但 D1 row-by-row
   // 檢查需要逐 row UPDATE，每 row 自己的 statement → 自然安全。
-  const { results: subsequent } = await db
-    .prepare('SELECT id, day_num FROM trip_days WHERE trip_id = ? AND day_num > ? ORDER BY day_num ASC')
-    .bind(id, dayNum)
-    .all<{ id: number; day_num: number }>();
+  const { results: days } = await db
+    .prepare('SELECT id, day_num, version FROM trip_days WHERE trip_id = ? ORDER BY day_num ASC')
+    .bind(id)
+    .all<{ id: number; day_num: number; version: number }>();
+  const dayVersion = nextDayVersion(days);
 
   // Delete + cascade + renumber must commit together; a failed renumber keeps the old day.
   const stmts: D1PreparedStatement[] = [db.prepare('DELETE FROM trip_days WHERE id = ?').bind(target.id)];
-  for (const r of subsequent ?? []) {
-    stmts.push(db.prepare('UPDATE trip_days SET day_num = ? WHERE id = ?').bind(r.day_num - 1, r.id));
+  for (const r of days.filter((d) => d.day_num > dayNum)) {
+    stmts.push(db.prepare('UPDATE trip_days SET day_num = ?, version = ? WHERE id = ?').bind(r.day_num - 1, dayVersion, r.id));
   }
-  const [day, entries] = await Promise.all([
+  const [day, entries, entryPois, segments] = await Promise.all([
     db.prepare('SELECT * FROM trip_days WHERE id = ?').bind(target.id).first(),
     db.prepare('SELECT * FROM trip_entries WHERE day_id = ? ORDER BY sort_order ASC').bind(target.id).all(),
+    db.prepare('SELECT tep.* FROM trip_entry_pois tep JOIN trip_entries e ON e.id = tep.entry_id WHERE e.day_id = ? ORDER BY tep.entry_id, tep.sort_order').bind(target.id).all(),
+    db.prepare('SELECT s.* FROM trip_segments s JOIN trip_entries e ON e.id = s.from_entry_id WHERE e.day_id = ?').bind(target.id).all(),
   ]);
-  const version = await claimTripVersion(db, id, expected);
-  await db.batch(stmts);
+  const { version } = await batchWithTripVersion(db, id, expected, stmts);
 
   await logAudit(db, {
     tripId: id, tableName: 'trip_days', recordId: target.id, action: 'delete', changedBy: auditActor(auth),
-    snapshot: JSON.stringify({ day, entries: entries.results }),
+    snapshot: JSON.stringify({ day, entries: entries.results, entryPois: entryPois.results, segments: segments.results }),
   });
 
   return json({ ok: true, removedEntryCount, version });

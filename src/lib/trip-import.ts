@@ -241,7 +241,7 @@ function normHotel(raw: unknown): NImportPoi | null {
 
 const SAME_PLACE_DEG = 0.0005;
 function isSamePlace(a: NImportPoi, b: NImportPoi): boolean {
-  if (a.placeId !== null && a.placeId === b.placeId) return true;
+  if (a.placeId !== null && b.placeId !== null) return a.placeId === b.placeId;
   if (a.name === b.name) return true;
   return a.type === 'hotel' && a.lat !== null && a.lng !== null && b.lat !== null && b.lng !== null
     && Math.abs(a.lat - b.lat) < SAME_PLACE_DEG && Math.abs(a.lng - b.lng) < SAME_PLACE_DEG;

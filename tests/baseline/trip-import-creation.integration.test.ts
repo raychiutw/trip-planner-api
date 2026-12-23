@@ -191,3 +191,15 @@ it('舊檔的每日住宿：當天已有同一間就略過，沒有就成為最�
     { day_num: 2, name: '匯入住宿轉換飯店1', type: 'hotel' },
   ]);
 });
+
+it('舊檔的每日住宿與當天飯店相鄰但 placeId 不同，視為兩間，都保留', async () => {
+  const body = payload('匯入住宿轉換相鄰', 2);
+  const spot = { type: 'hotel', lat: 26.2, lng: 127.7 };
+  Object.assign(body.days[0]!.timeline[0]!.stopPois[0]!, spot, { placeId: 'place-a' });
+  Object.assign(body.days[0]!.hotel, spot, { lat: 26.2003, placeId: 'place-b' });
+  const response = await importTrip(body);
+  expect(response.status).toBe(201);
+  const { tripId } = await response.json() as { tripId: string };
+  const n = await db.prepare('SELECT COUNT(*) AS n FROM trip_entries e JOIN trip_days d ON d.id = e.day_id WHERE d.trip_id = ? AND d.day_num = 1').bind(tripId).first();
+  expect(n).toEqual({ n: 2 });
+});

@@ -16,7 +16,7 @@ import { requireAuth, requireTripWrite } from '../../../../../lib/permissions';
 import { logAudit, auditActor } from '../../../../../lib/audit';
 import { AppError } from '../../../../../errors';
 import { json } from '../../../../../lib/utils';
-import { claimTripVersion, parseExpectedVersion } from '../../../../../lib/occ';
+import { assertTripVersion, batchWithTripVersion, parseExpectedVersion } from '../../../../../lib/occ';
 import type { Env } from '../../../../../env';
 
 const WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六'];
@@ -69,7 +69,8 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   const deltaDays = Math.round((newStartMs - oldStartMs) / MS_PER_DAY);
 
   if (deltaDays === 0) {
-    return json({ ok: true, newStartDate, newEndDate: existing[existing.length - 1]!.date, daysShifted: 0 });
+    const version = await assertTripVersion(db, tripId, expected);
+    return json({ ok: true, newStartDate, newEndDate: existing[existing.length - 1]!.date, daysShifted: 0, version });
   }
 
   // Batch UPDATE 所有 days：date += delta, day_of_week 重算
@@ -87,8 +88,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     );
     newEndDate = newDate;
   }
-  const version = await claimTripVersion(db, tripId, expected);
-  await db.batch(stmts);
+  const { version } = await batchWithTripVersion(db, tripId, expected, stmts);
 
   // PR32: audit log for bulk shift（recordId=null + 摘要含 deltaDays + 影響天數）
   await logAudit(db, {

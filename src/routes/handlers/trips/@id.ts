@@ -2,7 +2,7 @@ import { logAudit, computeDiff, auditActor } from '../../../lib/audit';
 import { assertDelegatedScopeAllowed, hasWritePermission, requireAuth, requireTripReadAccess, requireTripRoleWrite } from '../../../lib/permissions';
 import { AppError } from '../../../errors';
 import { json, parseJsonBody, buildUpdateClause, getAuth, publicIfAnonymous } from '../../../lib/utils';
-import { claimTripVersion, parseExpectedVersion } from '../../../lib/occ';
+import { batchWithTripVersion, parseExpectedVersion } from '../../../lib/occ';
 import type { Env } from '../../../env';
 import { destinationCountry, parseTripCountries } from '../../../lib/trip-countries';
 
@@ -158,10 +158,11 @@ export const onRequestPut: PagesFunction<Env> = async (context) => {
 
   const db = context.env.DB;
   const body = await parseJsonBody<Record<string, unknown>>(context.request);
+  const delegatedPublish = auth.delegated && 'published' in body;
+  if (delegatedPublish) await requireTripRoleWrite(db, auth, id, 'trips:manage');
   const publishOnly = Object.keys(body).every((k) => k === 'published' || k === 'expectedVersion');
-  if (auth.delegated && 'published' in body) await requireTripRoleWrite(db, auth, id, 'trips:manage');
   const [hasPerm, existing] = await Promise.all([
-    auth.delegated && 'published' in body && publishOnly ? true : hasWritePermission(db, auth, id),
+    delegatedPublish && publishOnly ? true : hasWritePermission(db, auth, id),
     db.prepare('SELECT * FROM trips WHERE id = ?').bind(id).first() as Promise<Record<string, unknown> | null>,
   ]);
   if (!hasPerm) throw new AppError('PERM_DENIED');
@@ -217,8 +218,7 @@ export const onRequestPut: PagesFunction<Env> = async (context) => {
     });
   }
 
-  const version = await claimTripVersion(db, id, expected);
-  await db.batch(stmts);
+  const { version } = await batchWithTripVersion(db, id, expected, stmts);
 
   const newFields: Record<string, unknown> = update
     ? Object.fromEntries(update.fields.map(f => [f, body[f]]))

@@ -26,7 +26,6 @@ const ALLOWED_FIELDS = [
   'place_id', 'status', 'status_reason', 'status_checked_at', 'last_refreshed_at',
 ] as const;
 
-/** 委派憑證（Bot）只能改可查證的事實：主檔跨行程共用，行程專屬內容走 entries/:eid/pois/:poiId。 */
 const DELEGATED_FIELDS: ReadonlySet<string> = new Set([
   'address', 'phone', 'email', 'website', 'hours', 'rating', 'price', 'category', 'lat', 'lng', 'country', 'place_id',
 ]);

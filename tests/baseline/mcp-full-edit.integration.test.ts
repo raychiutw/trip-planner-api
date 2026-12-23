@@ -8,6 +8,7 @@ import { createTestDb, disposeMiniflare } from './setup';
 import { getDayId, mockEnv, seedEntry, seedPoi, seedTrip, userIdFor } from './helpers';
 import { sessionFor } from './account-session-helper';
 import { createApi, type Api } from './http';
+import { computeRoute } from '../../src/lib/maps/google-client';
 
 vi.mock('../../src/lib/maps/google-client', async (original) => ({
   ...(await original<typeof import('../../src/lib/maps/google-client')>()),
@@ -108,7 +109,7 @@ describe('存取範圍', () => {
     expect(await db.prepare('SELECT * FROM trips WHERE id = ?').bind(TRIP).first()).toEqual(before);
   });
 
-  it('trips:write 的存取權杖直接打 REST 也不能改公開狀態、刪天或改共用 POI 名稱', async () => {
+  it('存取權杖只能走 MCP，直接打 REST 一律 401', async () => {
     const { a } = await twoStops(TRIP, 3);
     const { token } = await createToken({ scopes: ['trips:write'] });
     const res = await Promise.all([
@@ -116,7 +117,7 @@ describe('存取範圍', () => {
       api.request('DELETE', `/api/trips/${TRIP}/days/2`, { bearer: token }),
       api.request('PATCH', `/api/pois/${a}`, { bearer: token, json: { tripId: TRIP, name: '改名' } }),
     ]);
-    for (const r of res) expect(r.status).toBeGreaterThanOrEqual(400);
+    for (const r of res) expect(r.status).toBe(401);
     expect(await db.prepare('SELECT published FROM trips WHERE id = ?').bind(TRIP).first()).toEqual({ published: 0 });
     expect(await db.prepare('SELECT name FROM pois WHERE id = ?').bind(a).first()).toEqual({ name: `${TRIP}-3-A` });
   });
@@ -154,6 +155,60 @@ describe('天', () => {
       ok(await call('deleteDay', { tripId: id, dayNum: 1, expectedVersion: version + 2 }));
       expect(ok(await call('listDays', { tripId: id })).items.map((d: any) => [d.dayNum, d.date])).toEqual([[1, '2031-05-02'], [2, '2031-05-03']]);
     });
+  });
+});
+
+describe('天的編號變動後，舊版本不會對上別天', () => {
+  it('前面加一天或刪一天後，用原本讀到的 dayNum 與 version 改標題 → STALE_ENTRY', async () => {
+    const id = 'mcp-fe-renumber';
+    await seedTrip(db, { id, owner: OWNER, days: 3, published: 0 });
+    await withClient(['trips:write', 'trips:delete'], async (call) => {
+      const labels = async () => ok(await call('listDays', { tripId: id })).items.map((d: any) => d.label ?? '');
+      const patch = (version: number) => call('patchDay', { tripId: id, dayNum: 2, label: '錯天', expectedVersion: version });
+      const versionOf = async () => ok(await call('getDay', { tripId: id, dayNum: 2 })).version;
+      const before = await labels();
+      let version = await versionOf();
+      ok(await call('addDay', { tripId: id, position: 'start' }));
+      fails(await patch(version), 'STALE_ENTRY');
+      version = await versionOf();
+      ok(await call('deleteDay', { tripId: id, dayNum: 1 }));
+      fails(await patch(version), 'STALE_ENTRY');
+      expect(await labels()).toEqual(before);
+    });
+  });
+
+  it('寫入失敗時行程版本不增加；日期沒變的平移也檢查版本', async () => {
+    const id = 'mcp-fe-atomic';
+    await seedTrip(db, { id, owner: OWNER, days: 2, published: 0 });
+    await withClient(['trips:write'], async (call) => {
+      const trip = ok(await call('getTrip', { tripId: id }));
+      const [first] = ok(await call('listDays', { tripId: id })).items;
+      fails(await call('shiftTripDates', { tripId: id, startDate: first.date, expectedVersion: trip.version + 7 }), 'STALE_ENTRY');
+      const failing = new Proxy(db, { get(target, key) {
+        if (key === 'prepare') return (sql: string) => target.prepare(/INSERT INTO trip_days/.test(sql) ? sql.replace('trip_days (', 'no_such_table (') : sql);
+        const value = Reflect.get(target, key);
+        return typeof value === 'function' ? value.bind(target) : value;
+      } });
+      const res = await createApi({ env: mockEnv(failing) }).request('POST', `/api/trips/${id}/days`, { as: OWNER, json: { position: 'end' } });
+      expect(res.status).toBe(500);
+      expect(ok(await call('getTrip', { tripId: id })).version).toBe(trip.version);
+    });
+  });
+
+  it('刪除一天的稽核保留當天的項目、POI 備註與交通段', async () => {
+    const id = 'mcp-fe-delete-audit';
+    await seedTrip(db, { id, owner: OWNER, days: 2, published: 0 });
+    const { a, from } = await twoStops(id);
+    await withClient(['trips:write', 'trips:delete'], async (call) => {
+      ok(await call('patchEntryPoi', { tripId: id, entryId: from, poiId: a, note: '靠窗' }));
+      ok(await call('patchTravel', { tripId: id, entryId: from, type: 'transit', min: 20, desc: '10:05 特急' }));
+      ok(await call('deleteDay', { tripId: id, dayNum: 1 }));
+    });
+    const row = await db.prepare("SELECT snapshot FROM audit_log WHERE trip_id = ? AND table_name = 'trip_days' AND action = 'delete'").bind(id).first<{ snapshot: string }>();
+    const snapshot = JSON.parse(row!.snapshot);
+    expect(snapshot.entries).toHaveLength(2);
+    expect(snapshot.entryPois).toEqual(expect.arrayContaining([expect.objectContaining({ entry_id: from, note: '靠窗' })]));
+    expect(snapshot.segments).toEqual([expect.objectContaining({ description: '10:05 特急', min: 20 })]);
   });
 });
 
@@ -210,6 +265,42 @@ describe('patchTravel', () => {
       ok(await patch({ samePlace: true, desc: null }));
       expect(await row()).toMatchObject({ description: null });
       expect(ok(await call('getDay', { tripId: id, dayNum: 1 })).timeline[0].travel).toMatchObject({ sameplace: true, desc: null });
+    });
+  });
+
+  it('等待路線計算時有人先改了分鐘 → 舊版本被拒，不覆蓋', async () => {
+    const id = 'mcp-fe-travel-race';
+    await seedTrip(db, { id, owner: OWNER, days: 1, published: 0 });
+    const { from } = await twoStops(id);
+    await withClient(['trips:write'], async (call) => {
+      ok(await call('patchTravel', { tripId: id, entryId: from, type: 'car', min: 20 }));
+      const { version } = ok(await call('getDay', { tripId: id, dayNum: 1 })).timeline[0].travel;
+      vi.mocked(computeRoute).mockImplementationOnce(async () => {
+        ok(await call('patchTravel', { tripId: id, entryId: from, min: 99, expectedVersion: version }));
+        return { polyline: 'mock', distance_meters: 5000, duration_seconds: 600 };
+      });
+      fails(await call('patchTravel', { tripId: id, entryId: from, auto: true, expectedVersion: version }), 'STALE_ENTRY');
+      expect(ok(await call('getDay', { tripId: id, dayNum: 1 })).timeline[0].travel).toMatchObject({ min: 99, source: 'manual' });
+    });
+  });
+
+  it('同一個項目留有多段時，讀到的是通往下一站的那段；不再相鄰的段不帶說明', async () => {
+    const id = 'mcp-fe-travel-order';
+    await seedTrip(db, { id, owner: OWNER, days: 1, published: 0 });
+    const { from, to } = await twoStops(id);
+    const third = await seedEntry(db, await getDayId(db, id, 1), { sortOrder: 3 });
+    const order = (ids: number[]) => db.batch(ids.map((e, i) => db.prepare('UPDATE trip_entries SET sort_order = ? WHERE id = ?').bind(i + 1, e)));
+    await withClient(['trips:write'], async (call) => {
+      const travel = async () => ok(await call('getDay', { tripId: id, dayNum: 1 })).timeline[0].travel;
+      ok(await call('patchTravel', { tripId: id, entryId: from, type: 'transit', min: 20, desc: '10:05 特急' }));
+      await order([from, third, to]);
+      expect(await travel()).toMatchObject({ toEntryId: to, desc: null });
+      ok(await call('patchTravel', { tripId: id, entryId: from, type: 'walk', min: 5 }));
+      expect(await travel()).toMatchObject({ toEntryId: third, min: 5 });
+      await order([from, to, third]);
+      expect(await travel()).toMatchObject({ toEntryId: to, desc: '10:05 特急' });
+      ok(await call('patchTravel', { tripId: id, entryId: from, desc: '11:05 特急' }));
+      expect(await travel()).toMatchObject({ toEntryId: to, min: 20, desc: '11:05 特急' });
     });
   });
 

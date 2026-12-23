@@ -2,7 +2,7 @@ import { requireAuth, requireTripReadAccess, requireTripWrite } from '../../../.
 import { logAudit, auditActor } from '../../../../lib/audit';
 import { AppError } from '../../../../errors';
 import { json, getAuth, publicIfAnonymous } from '../../../../lib/utils';
-import { claimTripVersion, parseExpectedVersion } from '../../../../lib/occ';
+import { batchWithTripVersion, nextDayVersion, parseExpectedVersion } from '../../../../lib/occ';
 import type { Env } from '../../../../env';
 import { buildAllDays } from '../../../../lib/day-merge';
 
@@ -17,7 +17,7 @@ const MS_PER_DAY = 86_400_000;
  * v2.55.49：每日 custom title（trip_days.title）移除 — 欄位停用，Phase 2 才 DROP COLUMN。
  *
  * v2.29.0: trip_pois 整表 drop。entry POIs ← trip_entry_pois，
- * travel ← trip_segments。Parking ← poi_relations(relation_type='parking')。
+ * travel ← trip_segments。
  */
 export const onRequestGet: PagesFunction<Env> = async (context) => {
   const { id } = context.params as { id: string };
@@ -90,10 +90,11 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
 
   // 取目前所有 days 算 min/max
   const { results } = await db
-    .prepare('SELECT day_num, date FROM trip_days WHERE trip_id = ? ORDER BY day_num ASC')
+    .prepare('SELECT day_num, date, version FROM trip_days WHERE trip_id = ? ORDER BY day_num ASC')
     .bind(tripId)
-    .all<{ day_num: number; date: string | null }>();
+    .all<{ day_num: number; date: string | null; version: number }>();
   const existing = results || [];
+  const dayVersion = nextDayVersion(existing);
 
   const stmts: D1PreparedStatement[] = [];
   let newDayNum: number;
@@ -126,8 +127,8 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       const r = toShift[i]!;
       stmts.push(
         db
-          .prepare('UPDATE trip_days SET day_num = ? WHERE trip_id = ? AND day_num = ?')
-          .bind(r.day_num + 1, tripId, r.day_num),
+          .prepare('UPDATE trip_days SET day_num = ?, version = ? WHERE trip_id = ? AND day_num = ?')
+          .bind(r.day_num + 1, dayVersion, tripId, r.day_num),
       );
     }
   } else {
@@ -143,21 +144,20 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       const r = existing[i]!;
       stmts.push(
         db
-          .prepare('UPDATE trip_days SET day_num = ? WHERE trip_id = ? AND day_num = ?')
-          .bind(r.day_num + 1, tripId, r.day_num),
+          .prepare('UPDATE trip_days SET day_num = ?, version = ? WHERE trip_id = ? AND day_num = ?')
+          .bind(r.day_num + 1, dayVersion, tripId, r.day_num),
       );
     }
   }
 
   const dayOfWeek = newDate ? WEEKDAYS[new Date(newDate + 'T00:00:00Z').getUTCDay()] : null;
 
-  const version = await claimTripVersion(db, tripId, expected);
   stmts.push(
-    db.prepare('INSERT INTO trip_days (trip_id, day_num, date, day_of_week, label) VALUES (?, ?, ?, ?, ?) RETURNING id')
-      .bind(tripId, newDayNum, newDate, dayOfWeek, ''),
+    db.prepare('INSERT INTO trip_days (trip_id, day_num, date, day_of_week, label, version) VALUES (?, ?, ?, ?, ?, ?) RETURNING id')
+      .bind(tripId, newDayNum, newDate, dayOfWeek, '', dayVersion),
   );
-  const batchResults = await db.batch<{ id: number }>(stmts);
-  const newDayId = batchResults[batchResults.length - 1]?.results?.[0]?.id ?? null;
+  const { version, results: written } = await batchWithTripVersion<{ id: number }>(db, tripId, expected, stmts);
+  const newDayId = written[written.length - 1]?.results?.[0]?.id ?? null;
 
   // PR32: audit log for day INSERT
   if (newDayId) {
@@ -178,7 +178,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       date: newDate,
       day_of_week: dayOfWeek,
       label: '',
-      version: 0,
+      version: dayVersion,
     },
     version,
   });

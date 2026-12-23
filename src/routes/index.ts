@@ -16,6 +16,7 @@ import { registerDaysEntriesRoutes } from './groups/days-entries';
 import { registerExpenseRoutes } from './groups/expense';
 import { registerNotesRoutes } from './groups/notes';
 import { registerOauthMiscRoutes } from './groups/oauth-misc';
+import { registerOgRoutes } from './groups/og';
 import { registerPoisPlacesRoutes } from './groups/pois-places';
 import { registerRequestsOpsRoutes } from './groups/requests-ops';
 import { registerSignupRoutes } from './groups/signup';
@@ -27,6 +28,7 @@ export function registerLegacyRoutes(app: OpenAPIHono<AppEnv>): void {
   registerExpenseRoutes(app);
   registerNotesRoutes(app);
   registerOauthMiscRoutes(app);
+  registerOgRoutes(app);
   registerPoisPlacesRoutes(app);
   registerRequestsOpsRoutes(app);
   registerSignupRoutes(app);

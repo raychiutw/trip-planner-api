@@ -2,6 +2,12 @@
 
 格式依 [Keep a Changelog](https://keepachangelog.com/zh-TW/1.1.0/)。每一版寫對 api 使用者（Web、App、Bot）的影響，版號規則見 [docs/versioning.md](docs/versioning.md)。
 
+## [Unreleased]
+
+### 新增
+
+- 連結預覽專用的公開端點 `GET /api/og/share/:token` 與 `GET /api/og/trips/:id`，只回行程名稱、國家、前三個目的地與日期起訖，不計瀏覽次數、不限流（trip-planner#1627）。
+
 ## [0.5.0] - 2026-12-24
 
 ### 變更

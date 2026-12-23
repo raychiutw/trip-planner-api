@@ -188,7 +188,7 @@ export interface DayReplacementEntry extends BatchEntrySpec {
 }
 
 /**
- * 整日替換是一個完整 domain 寫入：刪除、day、entries、junction、飯店與停車關聯
+ * 整日替換是一個完整 domain 寫入：刪除、day、entries、junction
  * 同一個 D1 transaction；任何必要 statement 失敗都回滾，不使用事後刪新資料的補償。
  * day_id + sort_order 在此批次中唯一，讓 junction 於 SQL 內取得新 id，無須先提交。
  * 不套用新增行程的 50-statement chunk；D1 的 query/batch 限額失敗也保留舊 day。
@@ -199,7 +199,6 @@ export async function replaceDayEntries(db: D1Database, spec: {
   dayOfWeek: string;
   label: string;
   entries: DayReplacementEntry[];
-  hotel?: { poiId: number; parkingPoiIds: number[] };
 }): Promise<void> {
   const stmts = [
     db.prepare('DELETE FROM trip_entries WHERE day_id = ?').bind(spec.dayId),
@@ -221,13 +220,6 @@ export async function replaceDayEntries(db: D1Database, spec: {
       if (seen.has(p.poiId)) continue;
       seen.add(p.poiId);
       stmts.push(entryPoiInsertStmt(db, entryRef, p.poiId, p.sortOrder, p, now));
-    }
-  }
-  if (spec.hotel) {
-    stmts.push(db.prepare('UPDATE trip_days SET hotel_poi_id = ? WHERE id = ?').bind(spec.hotel.poiId, spec.dayId));
-    for (const parkingId of spec.hotel.parkingPoiIds) {
-      stmts.push(db.prepare("INSERT OR IGNORE INTO poi_relations (poi_id, related_poi_id, relation_type) VALUES (?, ?, 'parking')")
-        .bind(spec.hotel.poiId, parkingId));
     }
   }
   await db.batch(stmts);

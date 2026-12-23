@@ -73,7 +73,6 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     notes: noteStatements(db, tripId, data.notes),
     days: data.days.map((d, i) => ({
       dayNum: d.dayNum || i + 1, date: d.date, dayOfWeek: d.dayOfWeek, label: d.label,
-      hotel: d.hotel ? poiData(d.hotel) : null,
       entries: d.entries.map((e) => ({
         key: e.entryPosition, sortOrder: e.sortOrder, startTime: e.startTime, endTime: e.endTime,
         description: e.description, source: e.source,
@@ -83,7 +82,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       })),
     })),
     segments: data.segments.map((s) => ({ fromKey: s.fromEntryIdx, toKey: s.toEntryIdx,
-      mode: s.mode, submode: s.submode, min: s.min, distanceM: s.distanceM, source: s.source, noTravel: s.noTravel })),
+      mode: s.mode, submode: s.submode, min: s.min, distanceM: s.distanceM, source: s.source, noTravel: s.noTravel, description: s.description })),
     audit: { changedBy: auditActor(auth) || auth.userId, diff: { via: 'import' } },
     failureDetail: '匯入失敗，請稍後重試',
   };

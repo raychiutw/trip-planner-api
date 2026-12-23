@@ -356,8 +356,7 @@ export async function verifyEntryBelongsToTrip(
 }
 
 /**
- * Verifies that a POI is attached to a trip, either as a canonical entry POI
- * (`trip_entry_pois`) or as the day-level hotel (`trip_days.hotel_poi_id`).
+ * Verifies that a POI is attached to a trip as a canonical entry POI (`trip_entry_pois`).
  *
  * v2.29.0: trip_pois 整表 DROPPED. verifyTripPoiBelongsToTrip removed (no
  * trip_pois.id 可查); all callers go through this function instead.
@@ -374,13 +373,9 @@ export async function verifyPoiBelongsToTrip(
        JOIN trip_entries e ON e.id = tep.entry_id
        JOIN trip_days d ON d.id = e.day_id
        WHERE tep.poi_id = ? AND d.trip_id = ?
-       UNION ALL
-       SELECT 1
-       FROM trip_days td
-       WHERE td.hotel_poi_id = ? AND td.trip_id = ?
        LIMIT 1`,
     )
-    .bind(poiId, tripId, poiId, tripId)
+    .bind(poiId, tripId)
     .first();
   return !!row;
 }

@@ -9,6 +9,7 @@
  * - 請求 body：handler 沒有強制的欄位一律 `.optional()`（PATCH 都是部分更新）。
  */
 import { z } from '@hono/zod-openapi';
+import { MAX_DAY_LABEL_LEN } from '../lib/validate';
 
 // ───────────── 回應共用形狀 ─────────────
 
@@ -19,6 +20,7 @@ export const DaySummary = z.object({
   date: z.string().nullable().openapi({ example: '2026-04-01', description: 'YYYY-MM-DD；空行程新增第一天時可為 null' }),
   dayOfWeek: z.string().nullable().openapi({ example: '三' }),
   label: z.string().nullable(),
+  version: z.number().int().openapi({ description: '這一天的 OCC 版本（PATCH／PUT /days/:num 用）' }),
 }).openapi('DaysEntries_DaySummary');
 
 /** trip_entries 資料列（`SELECT *` / `RETURNING *` 原樣回傳；entry 層級的 note 已於 migration 0078 移除，改放各 POI 上）。 */
@@ -53,6 +55,7 @@ export const EntryPoi = z.object({
   reservationUrl: z.string().nullable(),
   description: z.string().nullable(),
   note: z.string().nullable(),
+  version: z.number().int().openapi({ description: 'PATCH /entries/:eid/pois/:poiId 的 expectedVersion' }),
 }).openapi('DaysEntries_EntryPoi');
 
 /** 與前一景點之間的車程（來自 trip_segments）。 */
@@ -60,10 +63,13 @@ export const Travel = z.object({
   type: z.string().nullable().openapi({ description: "'car' / 'walk' / transit 等；同一地點（sameplace）時為 null" }),
   submode: z.string().nullable(),
   sameplace: z.boolean(),
-  desc: z.null(),
+  desc: z.string().nullable().openapi({ description: '交通說明（例如班次），隨行程公開' }),
   min: z.number().nullable(),
   distanceM: z.number().nullable(),
   source: z.string().nullable(),
+  segmentId: z.number().int(),
+  toEntryId: z.number().int(),
+  version: z.number().int().openapi({ description: 'PATCH /segments/:sid 的 expectedVersion' }),
 }).openapi('DaysEntries_Travel');
 
 const EntryPois = {
@@ -85,42 +91,6 @@ export const TimelineEntry = EntryRow.omit({ entryPoisVersion: true }).extend({
   ...EntryPois,
 }).openapi('DaysEntries_TimelineEntry');
 
-/** pois 資料列（`SELECT *`）。飯店與停車場都用這個形狀。 */
-export const PoiRow = z.object({
-  id: z.number().int(),
-  type: z.string(),
-  name: z.string(),
-  description: z.string().nullable(),
-  note: z.string().nullable(),
-  address: z.string().nullable(),
-  phone: z.string().nullable(),
-  email: z.string().nullable(),
-  website: z.string().nullable(),
-  hours: z.string().nullable(),
-  rating: z.number().nullable(),
-  category: z.string().nullable(),
-  lat: z.number().nullable(),
-  lng: z.number().nullable(),
-  country: z.string().nullable(),
-  source: z.string().nullable(),
-  createdAt: z.string(),
-  updatedAt: z.string(),
-  osmId: z.number().nullable(),
-  osmType: z.string().nullable(),
-  wikidataId: z.string().nullable(),
-  cuisine: z.string().nullable(),
-  dataSource: z.string().nullable(),
-  dataFetchedAt: z.number().nullable(),
-  placeId: z.string().nullable(),
-  status: z.string(),
-  statusReason: z.string().nullable(),
-  statusCheckedAt: z.string().nullable(),
-  lastRefreshedAt: z.string().nullable(),
-  price: z.string().nullable(),
-}).openapi('DaysEntries_PoiRow');
-
-export const DayHotel = PoiRow.extend({ parking: z.array(PoiRow) }).openapi('DaysEntries_DayHotel');
-
 /** 完整的一天（GET /days?all=1 與 GET /days/:num）。 */
 export const DayFull = z.object({
   id: z.number().int(),
@@ -129,7 +99,6 @@ export const DayFull = z.object({
   dayOfWeek: z.string().nullable(),
   label: z.string().nullable(),
   version: z.number().int().openapi({ description: 'Day 層級 OCC token（PUT /days/:num 的 expectedDayVersion）' }),
-  hotel: DayHotel.nullable(),
   timeline: z.array(TimelineEntry),
 }).openapi('DaysEntries_DayFull');
 
@@ -145,6 +114,7 @@ export const EntryPoiRow = z.object({
   note: z.string().nullable(),
   reservation: z.string().nullable(),
   reservationUrl: z.string().nullable(),
+  version: z.number().int(),
 }).openapi('DaysEntries_EntryPoiRow');
 
 export const Ok = z.object({ ok: z.literal(true) }).openapi('DaysEntries_Ok');
@@ -152,7 +122,7 @@ export const Ok = z.object({ ok: z.literal(true) }).openapi('DaysEntries_Ok');
 // ───────────── query ─────────────
 
 export const DaysListQuery = z.object({
-  all: z.string().optional().openapi({ description: "傳 '1' 回完整 days（含飯店、timeline、POI）；其他值回摘要" }),
+  all: z.string().optional().openapi({ description: "傳 '1' 回完整 days（含 timeline、POI）；其他值回摘要" }),
 });
 
 export const AlternateDeleteQuery = z.object({
@@ -162,15 +132,27 @@ export const AlternateDeleteQuery = z.object({
 // ───────────── request body ─────────────
 
 export const DaysCreateBody = z.object({
+  expectedVersion: z.number().int().min(0).optional().openapi({ description: '行程的 version；不符 → 409 STALE_ENTRY' }),
   position: z.enum(['start', 'end', 'insert']),
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().openapi({ description: "position='insert' 時必填（YYYY-MM-DD），且不可與既有日期重複" }),
 });
 
+export const DayDeleteQuery = z.object({
+  expectedVersion: z.string().optional().openapi({ description: '行程的 version；不符 → 409 STALE_ENTRY' }),
+});
+
+/** PATCH /days/:num：只改當日標題；其他欄位回 400。 */
+export const DayPatchBody = z.object({
+  label: z.string().max(MAX_DAY_LABEL_LEN).openapi({ description: '空字串＝清除' }),
+  expectedVersion: z.number().int().min(0).optional().openapi({ description: '這一天的 version；不符 → 409 STALE_ENTRY' }),
+});
+
 export const DaysShiftBody = z.object({
+  expectedVersion: z.number().int().min(0).optional().openapi({ description: '行程的 version；不符 → 409 STALE_ENTRY' }),
   startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).openapi({ description: '新的 Day 1 日期；其餘天保留相對間隔一起平移' }),
 });
 
-/** PUT /days/:num 的 POI 項目（master / alternates / stopPois / hotel / shopping 共用）；欄位多數選填，也接受 snake_case 別名。 */
+/** PUT /days/:num 的 POI 項目（master / alternates / stopPois / shopping 共用）；欄位多數選填，也接受 snake_case 別名。 */
 const ReplaceDayPoi = z.object({
   name: z.string().optional(),
   poiId: z.number().int().positive().optional().openapi({ description: '直接指定既有 POI（也接受 poi_id）；指定後忽略 name' }),
@@ -209,8 +191,7 @@ const ReplaceDayEntry = z.object({
 export const DayReplaceBody = z.object({
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   dayOfWeek: z.string(),
-  label: z.string().min(1).max(8),
-  hotel: ReplaceDayPoi.extend({ parking: z.array(ReplaceDayPoi).optional() }).nullable().optional(),
+  label: z.string().min(1).max(MAX_DAY_LABEL_LEN),
   timeline: z.array(ReplaceDayEntry).optional().openapi({ description: '整天覆寫：沒帶或空陣列＝清空這天的行程' }),
   expectedDayVersion: z.number().int().optional().openapi({ description: '帶了且與目前 version 不符 → 409 STALE_ENTRY；沒帶則略過檢查' }),
 });
@@ -303,24 +284,28 @@ export const EntryTripPoiBody = z.object({
   reservation_url: z.string().optional(),
 });
 
-/** PATCH /entries/:eid/pois/:poiId：note／poi_type／reservation 至少要帶一個。 */
+/** PATCH /entries/:eid/pois/:poiId：note／poi_type／reservation／reservation_url 至少要帶一個。 */
 export const EntryPoiPatchBody = z.object({
   note: z.string().max(1000).nullable().optional().openapi({ description: 'trim 後空字串＝清除（存成 null）' }),
   poi_type: z.enum(['hotel', 'restaurant', 'shopping', 'parking', 'attraction', 'transport', 'activity', 'other']).optional().openapi({ description: '改分類＝把這一列改指向「同名＋新分類」的 POI，回應的 poiId 可能因此改變' }),
   reservation: z.string().max(500).nullable().optional(),
+  reservation_url: z.string().max(500).nullable().optional().openapi({ description: 'http／https 網址；null 或空字串＝清除' }),
+  expectedVersion: z.number().int().min(0).optional().openapi({ description: '這個 POI 的 version；不符 → 409 STALE_ENTRY' }),
 });
 
 // ───────────── 其他回應 ─────────────
 
-export const DayCreateResponse = z.object({ day: DaySummary }).openapi('DaysEntries_DayCreateResponse');
+export const DayPatchResponse = z.object({ day: DaySummary }).openapi('DaysEntries_DayPatchResponse');
+export const DayCreateResponse = z.object({ day: DaySummary, version: z.number().int().openapi({ description: '行程的新 version' }) }).openapi('DaysEntries_DayCreateResponse');
 export const DayShiftResponse = z.object({
   ok: z.literal(true),
   newStartDate: z.string(),
   newEndDate: z.string().nullable(),
   daysShifted: z.number().int(),
+  version: z.number().int().openapi({ description: '行程目前的 version' }),
 }).openapi('DaysEntries_DayShiftResponse');
 export const DayReplaceResponse = z.object({ ok: z.literal(true), dayVersion: z.number().int() }).openapi('DaysEntries_DayReplaceResponse');
-export const DayDeleteResponse = z.object({ ok: z.literal(true), removedEntryCount: z.number().int() }).openapi('DaysEntries_DayDeleteResponse');
+export const DayDeleteResponse = z.object({ ok: z.literal(true), removedEntryCount: z.number().int(), version: z.number().int() }).openapi('DaysEntries_DayDeleteResponse');
 export const EntriesBatchResponse = z.object({ ok: z.literal(true), updated: z.number().int() }).openapi('DaysEntries_EntriesBatchResponse');
 export const AlternateAddResponse = z.object({
   entryId: z.number().int(),
@@ -351,6 +336,8 @@ export const EntryPoiPatchResponse = z.object({
   type: z.string(),
   note: z.string().nullable(),
   reservation: z.string().nullable(),
+  reservationUrl: z.string().nullable(),
+  version: z.number().int(),
 }).openapi('DaysEntries_EntryPoiPatchResponse');
 
 /** GET /days：不帶 all 回摘要陣列，all=1 回完整陣列（兩種形狀擇一）。 */

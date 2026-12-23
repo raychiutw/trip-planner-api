@@ -193,12 +193,17 @@ describe('寫入工具', () => {
     const foreign = await seedPoi(db, { name: '別人的 POI' });
     await seedEntry(db, await getDayId(db, TRIP_FOREIGN, 1), { poiId: foreign });
     const client = await connect(token);
-    const ok = await client.callTool({ name: 'patchPoi', arguments: { tripId: TRIP, poiId: mine, fields: { description: 'ok' } } });
+    const ok = await client.callTool({ name: 'patchPoi', arguments: { tripId: TRIP, poiId: mine, fields: { phone: '098-000-0000' } } });
     expect(ok.isError, text(ok)).toBeFalsy();
     const audit = await db.prepare("SELECT changed_by FROM audit_log WHERE record_id = ? AND table_name = 'pois' ORDER BY id DESC LIMIT 1").bind(mine).first<{ changed_by: string }>();
     expect(audit!.changed_by).toBe(`pat:${id}`);
-    const denied = await client.callTool({ name: 'patchPoi', arguments: { tripId: TRIP, poiId: foreign, fields: { description: 'x' } } });
+    const denied = await client.callTool({ name: 'patchPoi', arguments: { tripId: TRIP, poiId: foreign, fields: { phone: 'x' } } });
     expect(denied.isError).toBe(true);
+    for (const field of ['name', 'description', 'note']) {
+      const shared = await client.callTool({ name: 'patchPoi', arguments: { tripId: TRIP, poiId: mine, fields: { [field]: 'x' } } });
+      expect(shared.isError, field).toBe(true);
+    }
+    expect(await db.prepare('SELECT name, description, note FROM pois WHERE id = ?').bind(mine).first()).toEqual({ name: '我的 POI', description: null, note: null });
     await client.close();
   });
 

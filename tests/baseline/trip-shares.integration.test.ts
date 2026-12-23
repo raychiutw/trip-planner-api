@@ -15,7 +15,7 @@
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { createTestDb, disposeMiniflare } from './setup';
-import { mockEnv, seedTrip, seedUser, getDayId, seedEntry, seedPoi, seedEntryAlternate, seedHotelForDay, userIdFor } from './helpers';
+import { mockEnv, seedTrip, seedUser, getDayId, seedEntry, seedPoi, seedEntryAlternate, userIdFor } from './helpers';
 import { createApi, type Api } from './http';
 import { cleanupS15 } from './cleanup-shares';
 import type { Env } from '../../src/env';
@@ -236,19 +236,17 @@ describe('clone (PR3)', () => {
   });
 });
 
-describe('clone — remap fidelity (PR3, multi-day + segment + hotel + alternates)', () => {
-  it('remaps days/entries/segments to NEW ids, copies hotel + entry POIs with contiguous sort_order', async () => {
+describe('clone — remap fidelity (PR3, multi-day + segment + alternates)', () => {
+  it('remaps days/entries/segments to NEW ids, copies entry POIs with contiguous sort_order', async () => {
     const { id } = await seedTrip(db, { id: 's15-clone-rich', owner, days: 2 });
     const d1 = await getDayId(db, id, 1);
     const d2 = await getDayId(db, id, 2);
     const poiA = await seedPoi(db, { name: 's15-景點A', type: 'attraction' });
     const poiB = await seedPoi(db, { name: 's15-景點B-備選', type: 'attraction' });
     const poiC = await seedPoi(db, { name: 's15-景點C', type: 'restaurant' });
-    const hotelPoi = await seedPoi(db, { name: 's15-飯店', type: 'hotel' });
     const e1 = await seedEntry(db, d1, { sortOrder: 1, poiId: poiA });
     await seedEntryAlternate(db, { entryId: e1, poiId: poiB, sortOrder: 2 }); // e1 has master + 1 alternate
     const e2 = await seedEntry(db, d2, { sortOrder: 1, poiId: poiC });
-    await seedHotelForDay(db, d2, hotelPoi);
     await db.prepare("INSERT INTO trip_segments (trip_id, from_entry_id, to_entry_id, mode, min, distance_m, source, version) VALUES (?, ?, ?, 'driving', 15, 5000, 'google', 0)").bind(id, e1, e2).run();
 
     const created = (await (await createShareFor(id)).json()) as { token: string };
@@ -268,9 +266,6 @@ describe('clone — remap fidelity (PR3, multi-day + segment + hotel + alternate
     expect(newEntryIds).toContain(segs[0]!.f);
     expect(newEntryIds).toContain(segs[0]!.t);
     expect(segs[0]!.f).not.toBe(e1); // remapped, not the old id
-    // hotel copied onto one day
-    const hotelDays = await db.prepare('SELECT COUNT(*) AS c FROM trip_days WHERE trip_id = ? AND hotel_poi_id IS NOT NULL').bind(newId).first<{ c: number }>();
-    expect(hotelDays?.c).toBe(1);
     // the 2-POI entry: sort_order contiguous 1,2 + entry_pois_version = 1
     const grp = (await db.prepare('SELECT tep.entry_id AS eid, COUNT(*) AS c, GROUP_CONCAT(tep.sort_order) AS so FROM trip_entry_pois tep JOIN trip_entries e ON e.id = tep.entry_id JOIN trip_days d ON d.id = e.day_id WHERE d.trip_id = ? GROUP BY tep.entry_id').bind(newId).all()).results as { eid: number; c: number; so: string }[];
     const twoPoi = grp.find((g) => g.c === 2);

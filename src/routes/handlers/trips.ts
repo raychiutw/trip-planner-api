@@ -1,5 +1,5 @@
 import { logAudit, auditActor } from '../../lib/audit';
-import { requireAuth, hasOpsScope, assertCanCreateTrip } from '../../lib/permissions';
+import { requireAuth, hasOpsScope, hasTripScope, assertCanCreateTrip } from '../../lib/permissions';
 import { AppError } from '../../errors';
 import { assertTripCap, generateUniqueTripId } from '../../lib/trip-write';
 import { consumeIpAndUserBuckets, RATE_LIMITS } from '../../lib/rate-limit';
@@ -109,6 +109,9 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   }
 
   if (!auth.userId) throw new AppError('AUTH_REQUIRED', '需 V2 OAuth 登入才能建立行程');
+  if (auth.delegated && body.published && !hasTripScope(auth, 'trips:manage')) {
+    throw new AppError('PERM_DENIED', '公開行程需要 trips:manage');
+  }
   const db = context.env.DB;
 
   // #119：比照 clone — per-IP 預檢＋per-user 限流，再檢查行程數上限（與匯入、clone 同一個 assertTripCap）。

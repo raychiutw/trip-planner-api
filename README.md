@@ -63,6 +63,6 @@ migration 歸本 repo 管理，`migrations/` 的 0001～0096 是從舊入口（t
 - **fail closed**：目錄或基準線檔讀不到、沒有任何 migration，結束碼是 2（沒檢查），不是通過。
 - **部署順序**：stage 與 production 都是 閘門 → 測試 → `wrangler d1 migrations apply DB --remote` → `wrangler deploy`，
   migration 一定先於程式碼；migration 失敗不自動重試。細節見「發版與部署」。
-- 新增 migration：下一個編號（目前是 0122）、`NNNN_name.sql`、純加法。舊入口那邊尚未合併的 0097（#1458，只是資料更新）
+- 新增 migration：下一個編號（目前是 0123）、`NNNN_name.sql`、純加法。舊入口那邊尚未合併的 0097（#1458，只是資料更新）
   合併後，需要把它同步成本 repo 的 0097。
 - 重新產生基準線（人工審查後才提交）：`node scripts/migration-gate.ts --write-baseline`。

@@ -50,7 +50,6 @@ async function checkSigningKey(env: Env): Promise<'ok' | 'missing' | 'invalid'> 
 const MAPS_PROBE_TTL_MS = 5 * 60_000;
 const MAPS_INCONCLUSIVE_TTL_MS = 30_000;
 let mapsProbeCache: { apiKey: string; verdict: ApiKeyVerdict; expiresAt: number } | null = null;
-let mapsProbeInFlight: { apiKey: string; verdict: Promise<ApiKeyVerdict> } | null = null;
 
 async function refreshMapsVerdict(apiKey: string, previous: ApiKeyVerdict): Promise<ApiKeyVerdict> {
   const probed = await probeApiKey(apiKey);
@@ -63,12 +62,7 @@ async function refreshMapsVerdict(apiKey: string, previous: ApiKeyVerdict): Prom
 function mapsVerdict(apiKey: string): Promise<ApiKeyVerdict> | ApiKeyVerdict {
   const cached = mapsProbeCache?.apiKey === apiKey ? mapsProbeCache : null;
   if (cached && Date.now() < cached.expiresAt) return cached.verdict;
-  if (mapsProbeInFlight?.apiKey === apiKey) return mapsProbeInFlight.verdict;
-  const verdict = refreshMapsVerdict(apiKey, cached?.verdict ?? 'unknown').finally(() => {
-    mapsProbeInFlight = null;
-  });
-  mapsProbeInFlight = { apiKey, verdict };
-  return verdict;
+  return refreshMapsVerdict(apiKey, cached?.verdict ?? 'unknown');
 }
 
 async function checkMapsKey(env: Env): Promise<'ok' | 'missing' | 'rejected'> {

@@ -112,12 +112,12 @@ describe('GET /api/health — 不是金鑰字樣的拒絕', () => {
 });
 
 describe('GET /api/health — 同時進來的請求', () => {
-  it('共用同一個進行中的探測', async () => {
+  it('各自探測，不等待其他請求發起的探測', async () => {
     google.respond(invalidKey);
     const apiKey = freshKey();
     const results = await Promise.all([health(apiKey), health(apiKey), health(apiKey)]);
     expect(results.map((r) => r.key)).toEqual(['rejected', 'rejected', 'rejected']);
-    expect(google.calls).toHaveLength(2);
+    expect(google.calls).toHaveLength(6);
   });
 
   it('D1 還沒回應時就已經在探測 Google', async () => {

@@ -272,7 +272,7 @@ describe('POST /api/oauth/send-verification', () => {
     const body = JSON.parse(init.body as string) as Record<string, unknown>;
     expect(body.to).toBe(u.email);
     expect(body.subject).toContain('驗證');
-    // v2.33.59 round 13 H2: email link 改指 SPA landing /auth/verify-email；連結裡的 token 雜湊後就是剛寫入 D1 的那一列（#114：不存明文）
+    // v2.33.59 round 13 H2: email link 改指 SPA landing /auth/verify-email，帶的是剛寫入 D1 的 token
     const [stored] = await tokensFor(u.id);
     const linked = /\/auth\/verify-email\?token=([^"&\s<]+)/.exec(body.html as string)?.[1];
     expect(linked).toBeTruthy();

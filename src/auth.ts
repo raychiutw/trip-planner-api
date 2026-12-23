@@ -47,7 +47,6 @@ async function resolveToken(
   token: string,
   dpop?: { jkt: string; jti: string; expiresAt: number },
 ): Promise<{ auth: AuthData; boundJkt: string | null; jtiFresh: boolean } | 'mcp_audience' | null> {
-  // #114：表裡只有 h1: 雜湊；送進來的值本身若是儲存值形狀（h1:…），直接當無效 token。
   const tokenId = await hashedTokenId(token);
   if (tokenId === null) return null;
   const select = db

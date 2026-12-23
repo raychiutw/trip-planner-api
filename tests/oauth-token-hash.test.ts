@@ -1,16 +1,11 @@
-/**
- * #114：秘密型 oauth_models（AccessToken／RefreshToken／AuthorizationCode／PasswordReset／EmailVerification）
- * 的 id 只存 `h1:` ＋ SHA-256（base64url），明文不落地；送進來的值若本身就是 `h1:` 開頭一律視為無效，
- * 避免拿到資料庫內容的人把雜湊值直接當 token 用。
- */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { createApp } from '../src/app';
 import type { Env } from '../src/env';
 import { resolveMcpOAuthToken } from '../src/lib/mcp-oauth-token';
 import { D1Adapter } from '../src/lib/oauth-d1-adapter';
+import { HASHED_ID_MODELS } from '../src/lib/oauth-token-id';
 import { createD1 } from './support/d1';
 
-// 'abc' 的 SHA-256 base64url（FIPS 180-2 測試向量 ba7816bf…15ad 轉 base64url），獨立於實作的已知值。
 const ABC_ID = 'h1:ungWv48Bz-pBQUDeXa4iI7ADYaOWF3qctBD_YfIAFa0';
 const SECRET_MODELS = ['AccessToken', 'RefreshToken', 'AuthorizationCode', 'PasswordReset', 'EmailVerification'];
 
@@ -22,6 +17,10 @@ const ids = (name: string) =>
   (d1.raw.prepare('SELECT id FROM oauth_models WHERE name = ?').all(name) as Array<{ id: string }>).map((r) => r.id);
 
 describe('D1Adapter：秘密型 model 只存雜湊', () => {
+  it('雜湊清單就是這五種秘密型 model', () => {
+    expect([...HASHED_ID_MODELS].sort()).toEqual([...SECRET_MODELS].sort());
+  });
+
   it.each(SECRET_MODELS)('%s：upsert 存 h1: 雜湊，用明文 find 得到', async (name) => {
     const a = new D1Adapter(d1.db, name);
     await a.upsert('abc', { grantId: 'g' }, 60);

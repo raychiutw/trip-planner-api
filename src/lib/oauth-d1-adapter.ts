@@ -11,9 +11,6 @@
  *   - destroy(id): DELETE
  *   - 過期 row cleanup 由 cron job 跑 `DELETE WHERE expires_at < now()`（V2-P6）
  *
- * #114：秘密型 model（見 HASHED_ID_MODELS）的 id 一律存 `h1:` ＋ SHA-256，呼叫端照舊傳明文；
- * 傳進來的值若是 `h<數字>:` 開頭（儲存值的形狀）視為查無，upsert 則直接 throw（呼叫端錯誤）。
- *
  * 不做（留 next sprint）：
  *   - findByUserCode：device flow（V2-P5 排程）
  *   - 加密 payload at rest（敏感 token 已 short-lived，明文 acceptable）
@@ -40,7 +37,6 @@ export class D1Adapter {
     // name = 'Session' | 'AuthorizationCode' | 'AccessToken' | 'RefreshToken' | ...
   }
 
-  /** 呼叫端給的 id → 實際存在 oauth_models.id 的值；null = 不可能存在（秘密型 model 收到儲存值形狀）。 */
   private storageId(id: string): Promise<string | null> {
     return HASHED_ID_MODELS.has(this.name) ? hashedTokenId(id) : Promise.resolve(id);
   }

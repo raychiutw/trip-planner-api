@@ -133,7 +133,6 @@ export async function registerDpopJti(db: Env['DB'], v: { jkt: string; jti: stri
  * 資源端點專用：與「查 access token」同一個 D1 batch 送出的 jti 登記語句，
  * 只有在該 token 存在、未過期且綁定的金鑰就是這把（jkt）時才寫入，所以 token 無效或金鑰不符的請求不會留下 jti。
  * changes=1 才是首次使用；0 = 重放（呼叫端要先確認 token 有效，才能把 0 解讀為重放）。
- * accessTokenId 是 access token 的儲存 id（hashedTokenId 的結果，`h1:` 開頭），不是明文（#114）。
  */
 export function dpopJtiInsertForToken(db: Env['DB'], v: { jkt: string; jti: string; expiresAt: number }, accessTokenId: string, now = Date.now()) {
   return db

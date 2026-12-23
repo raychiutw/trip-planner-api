@@ -121,7 +121,6 @@ describe('forgot-password：帳號列舉面', () => {
     addUser('u1', 'known@example.com');
     await post('/api/oauth/forgot-password', { email: 'known@example.com' }, '9.9.7.1');
     const sent = JSON.stringify(mailCalls()[0]![1]);
-    // D1 只存雜湊（#114）：信裡連結的 token 雜湊後要等於存的 id，且信裡不含雜湊值本身
     const stored = models('PasswordReset')[0]!.id;
     const linked = /\/auth\/password\/reset\?token=([A-Za-z0-9_%-]+)/.exec(sent)?.[1];
     expect(linked).toBeTruthy();

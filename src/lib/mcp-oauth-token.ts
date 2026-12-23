@@ -48,7 +48,6 @@ interface Row { payload: string; expires_at: number; u_email: string | null; u_s
  * 查無、過期、audience 不是 `resource`、綁 DPoP（/mcp 只收 Bearer）、使用者不存在或停權 → null。
  */
 export async function resolveMcpOAuthToken(db: D1Database, token: string, resource: string, now = Date.now()): Promise<AuthData | null> {
-  // #114：表裡只有 h1: 雜湊；儲存值形狀（h1:…）的輸入直接當無效。
   const tokenId = await hashedTokenId(token);
   if (tokenId === null) return null;
   const row = await db

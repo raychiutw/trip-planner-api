@@ -15,6 +15,7 @@ let d1: ReturnType<typeof createD1>;
 let tr: ReturnType<typeof traceD1>;
 let slowBuckets = false;
 let slowRevoke = false;
+let slowIssue = false;
 let env: Env;
 let key: DpopKey;
 let SIGN_KEY: string;
@@ -32,8 +33,10 @@ beforeEach(() => {
   d1 = createD1();
   slowBuckets = false;
   slowRevoke = false;
+  slowIssue = false;
   tr = traceD1(d1.db, 25, (sql) =>
-    (slowBuckets && /rate_limit_buckets/.test(sql)) || (slowRevoke && /DELETE FROM oauth_models\s+WHERE name IN/.test(sql)) ? 300 : 0);
+    (slowBuckets && /rate_limit_buckets/.test(sql)) || (slowRevoke && /DELETE FROM oauth_models\s+WHERE name IN/.test(sql)) ||
+    (slowIssue && /INSERT INTO oauth_models[^;]+SELECT \?, \?, \?, \? FROM oauth_models/.test(sql)) ? 300 : 0);
   env = { DB: tr.db, ALLOWED_ORIGINS: '', PUBLIC_ORIGIN: ORIGIN, OAUTH_SIGNING_PRIVATE_KEY: SIGN_KEY } as Env;
   d1.raw.prepare("INSERT INTO users (id, email, display_name) VALUES ('u1', 'a@example.com', 'A')").run();
   d1.raw.prepare(`INSERT INTO client_apps (client_id, client_type, app_name, redirect_uris, allowed_scopes, status, first_party) VALUES ('web', 'public', 'web', '["https://app.example/cb"]', '["openid","profile"]', 'active', 1)`).run();
@@ -61,28 +64,40 @@ async function authedGet(path: string, ctx: ExecutionContext) {
   return createApp().request(url, { headers: { Authorization: `DPoP ${ACCESS}`, DPoP: p, 'CF-Connecting-IP': '1.1.1.1' } }, env, ctx);
 }
 
+async function sendRefresh() {
+  const { ctx, flush } = fakeCtx();
+  const p = await proof(key, { htm: 'POST', htu: `${ORIGIN}/api/oauth/token` });
+  const res = await createApp().request(`${ORIGIN}/api/oauth/token`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded', DPoP: p, 'CF-Connecting-IP': '1.1.1.1' },
+    body: new URLSearchParams({ grant_type: 'refresh_token', client_id: 'web', refresh_token: REFRESH }).toString(),
+  }, env, ctx);
+  await flush();
+  return res;
+}
+
 describe('安全語意不因併發／合批而改變', () => {
   it('同一個 refresh token 並發使用：只有一個成功，另一個 invalid_grant 並撤銷整個 family', async () => {
-    // 固定順序：輸家的 family 撤銷排在贏家的發行 batch 之後。兩邊同步前進時誰先到由 crypto.subtle 的耗時決定
-    // （撤銷先到的話贏家也拿 invalid_grant，一樣 fail closed），不固定就會時紅時綠。
     slowRevoke = true;
-    const send = async () => {
-      const { ctx, flush } = fakeCtx();
-      const p = await proof(key, { htm: 'POST', htu: `${ORIGIN}/api/oauth/token` });
-      const res = await createApp().request(`${ORIGIN}/api/oauth/token`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/x-www-form-urlencoded', DPoP: p, 'CF-Connecting-IP': '1.1.1.1' },
-        body: new URLSearchParams({ grant_type: 'refresh_token', client_id: 'web', refresh_token: REFRESH }).toString(),
-      }, env, ctx);
-      await flush();
-      return res;
-    };
-    const [a, b] = await Promise.all([send(), send()]);
+    const [a, b] = await Promise.all([sendRefresh(), sendRefresh()]);
     expect([a.status, b.status].sort()).toEqual([200, 400]);
     const loser = a.status === 400 ? a : b;
     expect(((await loser.json()) as { error: string }).error).toBe('invalid_grant');
     // family 全撤銷：AccessToken 一個不剩（含種子與剛發的）
     expect((d1.raw.prepare("SELECT count(*) AS n FROM oauth_models WHERE name='AccessToken'").get() as { n: number }).n).toBe(0);
+  });
+
+  it('同一個 refresh token 並發使用、撤銷早於發行：兩邊都 invalid_grant，沒有任何 token 可用', async () => {
+    slowIssue = true;
+    const responses = await Promise.all([sendRefresh(), sendRefresh()]);
+    expect(responses.map((r) => r.status)).toEqual([400, 400]);
+    for (const r of responses) {
+      const body = (await r.json()) as Record<string, unknown>;
+      expect(body.error).toBe('invalid_grant');
+      expect(body).not.toHaveProperty('access_token');
+      expect(body).not.toHaveProperty('refresh_token');
+    }
+    expect((d1.raw.prepare("SELECT count(*) AS n FROM oauth_models WHERE name IN ('AccessToken','RefreshToken')").get() as { n: number }).n).toBe(0);
   });
 
   it('資源端 DPoP：token 不存在（或金鑰不符）時，jti 不會被登記；有效請求才登記一次，重放被拒', async () => {

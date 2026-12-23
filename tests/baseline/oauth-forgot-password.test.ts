@@ -206,7 +206,6 @@ describe('POST /api/oauth/forgot-password', () => {
     const body = JSON.parse(init.body as string) as Record<string, unknown>;
     expect(body.to).toBe(u.email);
     expect(body.subject).toContain('重設');
-    // 信裡的連結帶的 token，雜湊後就是剛寫入 D1 的那一列；D1 只存雜湊，不存明文（#114）
     const [stored] = await resetTokensFor(u.id);
     const linked = /https:\/\/x\.com\/auth\/password\/reset\?token=([^"&\s<]+)/.exec(body.html as string)?.[1];
     expect(linked).toBeTruthy();

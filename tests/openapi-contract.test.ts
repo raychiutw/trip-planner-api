@@ -9,7 +9,6 @@ import type { Env } from '../src/env';
 import { hashPassword } from '../src/lib/password';
 import { LoginRequest, LoginResponse, NestedError, OAuthError, TokenRequest, TokenResponse } from '../src/schemas/oauth';
 import { createD1 } from './support/d1';
-import { tokenId } from './support/oauth-token';
 
 let d1: ReturnType<typeof createD1>;
 let env: Env;

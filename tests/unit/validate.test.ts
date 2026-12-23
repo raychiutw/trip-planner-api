@@ -1,13 +1,12 @@
 /**
  * 純函式測試 — _validate.ts
- * validateDayBody, validateEntryBody, validateRestaurantBody, detectGarbledText, sanitizeReply
+ * validateDayBody, validateEntryBody, validateRestaurantBody, detectGarbledText
  */
 import { describe, it, expect } from 'vitest';
 import {
   validateDayBody,
   validateEntryBody,
   detectGarbledText,
-  sanitizeReply,
 } from '../../src/lib/validate';
 
 describe('validateDayBody', () => {
@@ -98,61 +97,5 @@ describe('detectGarbledText', () => {
 
   it('日文平假名 → false', () => {
     expect(detectGarbledText('こんにちは')).toBe(false);
-  });
-});
-
-describe('sanitizeReply', () => {
-  const FALLBACK = '已處理您的請求。如有問題請直接聯繫行程主人。';
-
-  it('正常回覆不被過濾', () => {
-    expect(sanitizeReply('已新增餐廳推薦：すし三昧')).toBe('已新增餐廳推薦：すし三昧');
-  });
-
-  it('超長 reply → 截斷（containment：防旅伴 agent 用 reply 大量外洩單一 trip 資料）', () => {
-    const long = 'あ'.repeat(3000);
-    const out = sanitizeReply(long);
-    expect(out.length).toBeLessThanOrEqual(2001); // 2000 + 省略號
-    expect(out.endsWith('…')).toBe(true);
-  });
-
-  it('含 API 路徑 → 過濾', () => {
-    expect(sanitizeReply('請用 /api/trips 端點')).toBe(FALLBACK);
-  });
-
-  it('含 DB table 名 → 過濾', () => {
-    expect(sanitizeReply('已寫入 trip_entries 表')).toBe(FALLBACK);
-  });
-
-  it('含 SQL → 過濾', () => {
-    expect(sanitizeReply('SELECT id FROM trips')).toBe(FALLBACK);
-    expect(sanitizeReply('INSERT INTO pois VALUES')).toBe(FALLBACK);
-  });
-
-  it('含 CF-Access → 過濾', () => {
-    expect(sanitizeReply('使用 CF-Access 認證')).toBe(FALLBACK);
-  });
-
-  it('含 Service Token → 過濾', () => {
-    expect(sanitizeReply('Service Token 認證')).toBe(FALLBACK);
-  });
-
-  it('含 functions/api → 過濾', () => {
-    expect(sanitizeReply('程式碼在 functions/api/_middleware.ts')).toBe(FALLBACK);
-  });
-
-  it('含 .bind( → 過濾', () => {
-    expect(sanitizeReply('db.prepare().bind()')).toBe(FALLBACK);
-  });
-
-  it('含 onRequestPost → 過濾', () => {
-    expect(sanitizeReply('handler 是 onRequestPost')).toBe(FALLBACK);
-  });
-
-  it('audit_log 名稱 → 過濾', () => {
-    expect(sanitizeReply('寫入 audit_log')).toBe(FALLBACK);
-  });
-
-  it('poi_relations 名稱 → 過濾', () => {
-    expect(sanitizeReply('查詢 poi_relations')).toBe(FALLBACK);
   });
 });

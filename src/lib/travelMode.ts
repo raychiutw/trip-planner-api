@@ -14,6 +14,8 @@ export type TravelMode = 'driving' | 'walking' | 'transit';
 /** 手填分鐘上限（對齊 backend segments/_shared.ts MAX_SEGMENT_MIN=1440）。 */
 export const MAX_SEGMENT_MIN_CLIENT = 1440;
 
+export const MAX_SEGMENT_DESCRIPTION_LEN = 200;
+
 export const TRAVEL_MODE_LABEL: Record<TravelMode, string> = {
   driving: '開車',
   walking: '步行',

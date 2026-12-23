@@ -14,7 +14,7 @@ import { requireAuth, requireTripReadAccess, requireTripWrite } from '../../../.
 import { AppError } from '../../../../../errors';
 import { json, getAuth, parseJsonBody, publicIfAnonymous } from '../../../../../lib/utils';
 import type { Env } from '../../../../../env';
-import { isSegmentMode, isValidMin, resolveSegmentTravel, sanitizeSubmode, SEGMENT_RETURNING_COLS } from './_shared';
+import { consumeSegmentTravelBucket, isSegmentMode, isValidMin, needsRouteComputation, parseSegmentDescription, resolveSegmentTravel, sanitizeSubmode, SEGMENT_RETURNING_COLS } from './_shared';
 
 interface SegmentRow {
   id: number;
@@ -31,6 +31,7 @@ interface SegmentRow {
   version: number;
   /** v2.55.46: 1 = 同一地點/免交通（收合此段）；NULL = 正常交通段。 */
   no_travel: number | null;
+  description: string | null;
 }
 
 export const onRequestGet: PagesFunction<Env> = async (context) => {
@@ -48,7 +49,7 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
     .prepare(
       `SELECT s.id, s.trip_id, s.from_entry_id, s.to_entry_id,
               s.mode, s.submode, s.min, s.distance_m, s.source,
-              s.computed_at, s.updated_at, s.version, s.no_travel
+              s.computed_at, s.updated_at, s.version, s.no_travel, s.description
        FROM trip_segments s
        JOIN trip_entries fe ON fe.id = s.from_entry_id
        JOIN trip_days fd ON fd.id = fe.day_id
@@ -70,6 +71,7 @@ interface CreateSegmentBody {
   submode?: string | null;
   /** v2.55.46: true = 建立「同一地點/免交通」段（繞過 mode/min）。 */
   noTravel?: boolean;
+  description?: unknown;
 }
 
 /**
@@ -109,6 +111,8 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   }
 
   const isNoTravel = body.noTravel === true;
+  const description = parseSegmentDescription(body.description);
+  const keepDescription = description === undefined ? 1 : 0;
 
   // 防 IDOR：兩個 entry 都必須屬於該 trip
   const owned = await db
@@ -133,15 +137,16 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     const created = await db
       .prepare(
         `INSERT INTO trip_segments
-           (trip_id, from_entry_id, to_entry_id, mode, submode, min, distance_m, source, computed_at, updated_at, no_travel)
-         VALUES (?, ?, ?, 'walking', NULL, NULL, NULL, NULL, ?, ?, 1)
+           (trip_id, from_entry_id, to_entry_id, mode, submode, min, distance_m, source, computed_at, updated_at, no_travel, description)
+         VALUES (?, ?, ?, 'walking', NULL, NULL, NULL, NULL, ?, ?, 1, ?)
          ON CONFLICT (from_entry_id, to_entry_id) DO UPDATE SET
+           description = CASE WHEN ? THEN trip_segments.description ELSE excluded.description END,
            no_travel = 1, min = NULL, distance_m = NULL, source = NULL,
            computed_at = excluded.computed_at, updated_at = excluded.updated_at,
            version = trip_segments.version + 1
          RETURNING ${SEGMENT_RETURNING_COLS}`,
       )
-      .bind(tripId, fromEntryId, toEntryId, now, now)
+      .bind(tripId, fromEntryId, toEntryId, now, now, description ?? null, keepDescription)
       .first();
     if (!created) throw new AppError('DATA_SAVE_FAILED', '建立 segment 失敗');
     return json(created, 201);
@@ -159,6 +164,10 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     throw new AppError('DATA_VALIDATION', 'min 須為 1–1440 分鐘');
   }
 
+  if (needsRouteComputation(mode, submode, body.min)) {
+    const limited = await consumeSegmentTravelBucket(db, auth);
+    if (limited) return limited;
+  }
   const travel = await resolveSegmentTravel(context.env, db, fromEntryId, toEntryId, mode, submode, body.min, now);
 
   const min = travel.ok ? travel.min : null;
@@ -175,8 +184,8 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   const created = await db
     .prepare(
       `INSERT INTO trip_segments
-         (trip_id, from_entry_id, to_entry_id, mode, submode, min, distance_m, source, computed_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         (trip_id, from_entry_id, to_entry_id, mode, submode, min, distance_m, source, computed_at, updated_at, description)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (from_entry_id, to_entry_id) DO UPDATE SET
          mode = excluded.mode,
          submode = excluded.submode,
@@ -186,10 +195,11 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
          computed_at = excluded.computed_at,
          updated_at = excluded.updated_at,
          no_travel = NULL,
+         description = CASE WHEN ? THEN trip_segments.description ELSE excluded.description END,
          version = trip_segments.version + 1
        RETURNING ${SEGMENT_RETURNING_COLS}`,
     )
-    .bind(tripId, fromEntryId, toEntryId, mode, subToStore, min, distanceM, source, computedAt, now)
+    .bind(tripId, fromEntryId, toEntryId, mode, subToStore, min, distanceM, source, computedAt, now, description ?? null, keepDescription)
     .first();
   if (!created) throw new AppError('DATA_SAVE_FAILED', '建立 segment 失敗');
   return json(created, 201);

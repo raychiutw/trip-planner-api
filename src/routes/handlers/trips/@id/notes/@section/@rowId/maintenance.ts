@@ -1,5 +1,5 @@
 import { requireAuth, requireTripWrite } from '../../../../../../../lib/permissions';
-import { computeDiff, logAudit } from '../../../../../../../lib/audit';
+import { computeDiff, logAudit, auditActor } from '../../../../../../../lib/audit';
 import { AppError } from '../../../../../../../errors';
 import { json, parseIntParam, parseJsonBody } from '../../../../../../../lib/utils';
 import type { Env } from '../../../../../../../env';
@@ -67,7 +67,7 @@ export const onRequestPatch: PagesFunction<Env> = async (context) => {
     tableName: table,
     recordId: rowId,
     action: 'update',
-    changedBy: auth.email,
+    changedBy: auditActor(auth),
     diffJson: computeDiff(oldRow, { managed_by: body.managedBy }),
   });
   return json(row);

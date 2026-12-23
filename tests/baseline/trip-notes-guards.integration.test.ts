@@ -2,7 +2,7 @@
  * 補強測試：行程筆記的守衛分支（由 mutation 測試發現原測試未涵蓋）
  *
  *   - reorder：重複 id、非正整數 id、負的 sortOrder 都要 400 且資料不變
- *   - maintenance／exclusion 刪除：以另一個「自己也有寫入權限」的行程路徑操作
+ *   - maintenance：以另一個「自己也有寫入權限」的行程路徑操作
  *     他行程的列，必須 404 且資料不變（rowId 歸屬檢查，非僅靠寫入權限）
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
@@ -81,16 +81,5 @@ describe('跨行程 rowId 歸屬（呼叫者對兩個行程都有寫入權限）
     expect(res.status).toBe(404);
     const after = await db.prepare('SELECT managed_by, version FROM trip_pretrip_notes WHERE id = ?').bind(row.id).first<{ managed_by: string; version: number }>();
     expect(after).toEqual(before);
-  });
-
-  it('exclusion 刪除：用 tripB 路徑刪 tripA 的排除項 → 404 且資料仍在', async () => {
-    const ex = await db.prepare(
-      `INSERT INTO trip_note_ai_exclusions (trip_id, doc_type, semantic_key, label)
-       VALUES (?, 'emergency', 'guard-key', '守衛測試') RETURNING id`,
-    ).bind(tripA).first<{ id: number }>();
-    const res = await req('DELETE', `/api/trips/${tripB}/notes/emergency/exclusions/${ex!.id}`);
-    expect(res.status).toBe(404);
-    const still = await db.prepare('SELECT COUNT(*) AS n FROM trip_note_ai_exclusions WHERE id = ?').bind(ex!.id).first<{ n: number }>();
-    expect(still!.n).toBe(1);
   });
 });

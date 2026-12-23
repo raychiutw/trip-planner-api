@@ -14,14 +14,15 @@
  * Email 寄送 best-effort（失敗不 rollback）。
  */
 
-import { logAudit, recordEmailEvent } from '../../lib/audit';
-import { requireAuth, assertNotTripRestricted } from '../../lib/permissions';
+import { logAudit, recordEmailEvent, auditActor } from '../../lib/audit';
+import { requireAuth, assertDelegatedScopeAllowed } from '../../lib/permissions';
 import { alertAdminTelegram } from '../../lib/alert';
 import { maskEmail } from '../../lib/pii';
 import { AppError } from '../../errors';
 import type { AuthData } from '../../types';
 import { json, parseJsonBody, getPublicOrigin } from '../../lib/utils';
 import { sendEmail, EmailError } from '../../lib/email';
+import { consumeUserBucket, RATE_LIMITS } from '../../lib/rate-limit';
 import { tripInvitation } from '../../lib/email-templates';
 import { normalizeEmail } from '../../lib/email-utils';
 import {
@@ -36,9 +37,8 @@ export async function ensureCanManageTripPerms(
   auth: AuthData,
   tripId: string,
 ): Promise<void> {
-  // v2.55.56: 受限 token（tp-request downscope）一律不可管理共編 — 邀請成員是持久性
-  // 提權，就算對自己那個 trip 也不該讓被注入的自動化 agent 碰。
-  assertNotTripRestricted(auth);
+  // 委派憑證（ADR-0014）要 trips:manage 且行程在範圍內；仍須是擁有者（下方 owner 檢查）。
+  assertDelegatedScopeAllowed(auth, 'trips:manage', tripId);
   // V2 cutover phase 2: 純 owner_user_id check (owner email column dropped)
   if (!auth.userId) throw new AppError('PERM_ADMIN_ONLY', '需 V2 OAuth 登入');
   const owner = await context.env.DB
@@ -172,6 +172,9 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     throw new AppError('DATA_VALIDATION', 'email 格式不正確');
   }
 
+  const limited = await consumeUserBucket(context.env.DB, `invitation:user:${auth.userId}`, RATE_LIMITS.INVITATION_PER_USER);
+  if (limited) return limited;
+
   // v2.33.59 round 13: Unicode-correct (NFKC + casefold)
   const lowerEmail = normalizeEmail(email);
 
@@ -228,7 +231,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       tableName: 'trip_permissions',
       recordId: permRow.id,
       action: 'insert',
-      changedBy: auth.email,
+      changedBy: auditActor(auth),
       diffJson: JSON.stringify({ email: lowerEmail, role, source: 'direct_add' }),
     });
 
@@ -303,7 +306,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     tableName: 'trip_invitations',
     recordId: null,
     action: 'insert',
-    changedBy: auth.email,
+    changedBy: auditActor(auth),
     diffJson: JSON.stringify({ invited_email: lowerEmail, role, expires_at: expiresAt }),
   });
 

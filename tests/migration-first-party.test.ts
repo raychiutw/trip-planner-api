@@ -28,7 +28,7 @@ describe('0099 client_apps.first_party', () => {
   it('tripline-web 與三個行動端 client 是第一方、public、啟用', () => {
     d1 = createD1();
     const byId = new Map(clients().map((c) => [c.client_id, c]));
-    for (const id of ['tripline-web', 'tripline-mobile', 'tripline-mobile-uat', 'tripline-mobile-dev']) {
+    for (const id of ['tripline-web', 'tripline-mobile', 'tripline-mobile-beta', 'tripline-mobile-dev']) {
       const c = byId.get(id);
       expect(c, id).toBeDefined();
       expect(c).toMatchObject({ client_type: 'public', status: 'active', first_party: 1 });
@@ -39,7 +39,7 @@ describe('0099 client_apps.first_party', () => {
   it('除了這四個之外沒有任何 client 被標成第一方（不會誤放行）', () => {
     d1 = createD1();
     const firstParty = clients().filter((c) => c.first_party === 1).map((c) => c.client_id).sort();
-    expect(firstParty).toEqual(['tripline-mobile', 'tripline-mobile-dev', 'tripline-mobile-uat', 'tripline-web']);
+    expect(firstParty).toEqual(['tripline-mobile', 'tripline-mobile-beta', 'tripline-mobile-dev', 'tripline-web']);
   });
 
   it('套用當下已存在的第三方 client 不會被標成第一方（升級既有資料庫的情境）', () => {

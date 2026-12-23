@@ -19,6 +19,9 @@ const EMAIL1 = 'ca-user-1@example.com';
 const EMAIL2 = 'ca-user-2@example.com';
 const APP = 'ca_tp_abc';
 const OTHER_APP = 'ca_tp_other';
+const SUSPENDED_APP = 'ca_tp_suspended';
+const PENDING_APP = 'ca_tp_pending';
+const FIRST_PARTY_APP = 'ca_tp_first_party';
 
 let db: D1Database;
 let api: Api;
@@ -54,6 +57,16 @@ beforeAll(async () => {
        VALUES (?, 'public', ?, 'Trip companion app', 'https://tripbuddy.example.com', '[]', '[]', 'active')`,
     ).bind(id, name).run();
   }
+  await db.prepare(
+    `INSERT OR REPLACE INTO client_apps (client_id, client_type, app_name, redirect_uris, allowed_scopes, status, first_party)
+     VALUES (?, 'public', 'Tripline Mobile', '[]', '[]', 'active', 1)`,
+  ).bind(FIRST_PARTY_APP).run();
+  for (const [id, status] of [[SUSPENDED_APP, 'suspended'], [PENDING_APP, 'pending_review']]) {
+    await db.prepare(
+      `INSERT OR REPLACE INTO client_apps (client_id, client_type, app_name, redirect_uris, allowed_scopes, status)
+       VALUES (?, 'public', ?, '[]', '[]', ?)`,
+    ).bind(id, id, status).run();
+  }
 }, 30000);
 
 // 每個測試前清掉該使用者的 oauth_models（含登入用的 token），再重新發一組。
@@ -65,7 +78,7 @@ beforeEach(async () => {
 
 afterAll(async () => {
   await cleanOauthRows();
-  await db.prepare('DELETE FROM client_apps WHERE client_id IN (?, ?)').bind(APP, OTHER_APP).run();
+  await db.prepare('DELETE FROM client_apps WHERE client_id IN (?, ?, ?, ?, ?)').bind(APP, OTHER_APP, SUSPENDED_APP, PENDING_APP, FIRST_PARTY_APP).run();
   await db.prepare('DELETE FROM session_devices WHERE user_id IN (?, ?)').bind(U1, U2).run();
   await db.prepare('DELETE FROM users WHERE id IN (?, ?)').bind(U1, U2).run();
   await disposeMiniflare();
@@ -113,6 +126,32 @@ describe('GET /api/account/connected-apps', () => {
     await seedConsent(U1, APP);
     await seedConsent(U2, OTHER_APP);
     const res = await api.get(`/api/account/connected-apps?user_id=${U2}`, { bearer: cookie1 });
+    const json = await res.json() as { apps: Array<{ client_id: string }> };
+    expect(json.apps.map(a => a.client_id)).toEqual([APP]);
+  });
+
+  it('只列出 active 的應用；已停用或待審核的 client 不出現', async () => {
+    await seedConsent(U1, APP, ['openid'], 1000);
+    await seedConsent(U1, SUSPENDED_APP, ['openid'], 2000);
+    await seedConsent(U1, PENDING_APP, ['openid'], 3000);
+    const res = await api.get('/api/account/connected-apps', { bearer: cookie1 });
+    const json = await res.json() as { apps: Array<{ client_id: string }> };
+    expect(json.apps.map(a => a.client_id)).toEqual([APP]);
+  });
+
+  it('自家 first_party client 的授權不列出，第三方照常列出', async () => {
+    await seedConsent(U1, APP, ['openid'], 1000);
+    await seedConsent(U1, FIRST_PARTY_APP, ['openid'], 2000);
+    const res = await api.get('/api/account/connected-apps', { bearer: cookie1 });
+    const json = await res.json() as { apps: Array<{ client_id: string }> };
+    expect(json.apps.map(a => a.client_id)).toEqual([APP]);
+  });
+
+  it('migration 標記的自家 client（web、Mobile、UAT、Development）都不列出', async () => {
+    const firstParty = ['tripline-web', 'tripline-mobile', 'tripline-mobile-beta', 'tripline-mobile-dev'];
+    for (const id of firstParty) await seedConsent(U1, id);
+    await seedConsent(U1, APP);
+    const res = await api.get('/api/account/connected-apps', { bearer: cookie1 });
     const json = await res.json() as { apps: Array<{ client_id: string }> };
     expect(json.apps.map(a => a.client_id)).toEqual([APP]);
   });
@@ -170,6 +209,29 @@ describe('DELETE /api/account/connected-apps/:client_id', () => {
     expect(await countModels('AccessToken', 'ca-at-other-app')).toBe(1);
     expect(await countModels('Consent', `${U2}:${APP}`)).toBe(1);
     expect(await countModels('AccessToken', 'ca-at-other-user')).toBe(1);
+  });
+
+  it('已停用 client 的既有授權仍可撤銷', async () => {
+    await seedConsent(U1, SUSPENDED_APP);
+    await seedToken('AccessToken', 'ca-at-suspended', U1, SUSPENDED_APP);
+
+    const res = await api.request('DELETE', `/api/account/connected-apps/${SUSPENDED_APP}`, { bearer: cookie1 });
+    expect(res.status).toBe(200);
+    expect(await countModels('Consent', `${U1}:${SUSPENDED_APP}`)).toBe(0);
+    expect(await countModels('AccessToken', 'ca-at-suspended')).toBe(0);
+  });
+
+  it('first_party client 的授權不能撤銷，回 404 CONSENT_NOT_FOUND 且資料不動', async () => {
+    await seedConsent(U1, FIRST_PARTY_APP);
+    await seedToken('AccessToken', 'ca-at-first-party', U1, FIRST_PARTY_APP);
+
+    const res = await api.request('DELETE', `/api/account/connected-apps/${FIRST_PARTY_APP}`, { bearer: cookie1 });
+    expect(res.status).toBe(404);
+    const json = await res.json() as { error: { code: string } };
+    expect(json.error.code).toBe('CONSENT_NOT_FOUND');
+
+    expect(await countModels('Consent', `${U1}:${FIRST_PARTY_APP}`)).toBe(1);
+    expect(await countModels('AccessToken', 'ca-at-first-party')).toBe(1);
   });
 
   it('Cannot revoke another user\'s consent (cross-user attack)', async () => {

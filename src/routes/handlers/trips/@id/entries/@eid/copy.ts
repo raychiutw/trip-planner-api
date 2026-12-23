@@ -21,6 +21,7 @@
  *   7. Return new entry row
  */
 
+import { auditActor } from '../../../../../../lib/audit';
 import { createEntriesBatch } from '../../../../../../lib/entry-write';
 import { hasWritePermission, verifyEntryBelongsToTrip, requireAuth} from '../../../../../../lib/permissions';
 import { AppError } from '../../../../../../errors';
@@ -50,7 +51,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   const eid = parseIntParam(eidStr);
   if (!eid) throw new AppError('DATA_VALIDATION', 'ID 格式錯誤');
   const db = context.env.DB;
-  const changedBy = auth.email;
+  const changedBy = auditActor(auth);
 
   const [hasPerm, belongsToTrip] = await Promise.all([
     hasWritePermission(db, auth, id),

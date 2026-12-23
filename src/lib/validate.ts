@@ -16,6 +16,8 @@ export interface ValidationResult {
   error?: string;
 }
 
+export const MAX_DAY_LABEL_LEN = 8;
+
 /**
  * 驗證 PUT /days/:num 的 request body。
  * 回傳 { ok: true } 表示驗證通過；否則回傳 { ok: false, status, error }。
@@ -42,8 +44,8 @@ export function validateDayBody(body: DayBody): ValidationResult {
   }
 
   // label length validation (≤ 8 characters)
-  if (body.label!.length > 8) {
-    return { ok: false, status: 400, error: 'label 不得超過 8 字' };
+  if (body.label!.length > MAX_DAY_LABEL_LEN) {
+    return { ok: false, status: 400, error: `label 不得超過 ${MAX_DAY_LABEL_LEN} 字` };
   }
 
   return { ok: true, status: 200 };
@@ -144,28 +146,4 @@ export function detectGarbledText(text: string): boolean {
   if (/[\x80-\x9F]/.test(text)) return true;
 
   return false;
-}
-
-const SENSITIVE_REPLY_PATTERNS = [
-  /\/api\/\w/i,
-  /trip_(days|entries|pois|permissions|requests|docs)|audit_log|poi_relations/,
-  /\bSELECT\s+\w+\s+FROM\b/i,
-  /\bINSERT\s+INTO\b/i,
-  /CF-Access|Service.Token|middleware/i,
-  /functions\/api/,
-  /\.bind\(|\.prepare\(/,
-  /onRequest(Get|Post|Put|Patch|Delete)/,
-];
-
-const SANITIZED_FALLBACK = '已處理您的請求。如有問題請直接聯繫行程主人。';
-
-// tp-request containment：bound reply length so a prompt-injected companion agent
-// can't use the reply as a bulk exfil channel for the (single) trip's data.
-const MAX_REPLY_LEN = 2000;
-
-export function sanitizeReply(reply: string): string {
-  for (const pattern of SENSITIVE_REPLY_PATTERNS) {
-    if (pattern.test(reply)) return SANITIZED_FALLBACK;
-  }
-  return reply.length > MAX_REPLY_LEN ? reply.slice(0, MAX_REPLY_LEN) + '…' : reply;
 }

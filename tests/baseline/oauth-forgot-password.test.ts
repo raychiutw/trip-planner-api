@@ -2,7 +2,7 @@
  * POST /api/oauth/forgot-password — V2-P3
  * 走 HTTP 邊界（tests/api/http.ts）；原本檢查 mock DB 呼叫形狀的斷言，改讀真實 D1 的資料變化
  * （oauth_models 的 PasswordReset token、rate_limit_buckets、audit_log、auth_audit_log）。
- * 寄信走 mac mini mailer 的 fetch，是外部邊界，用 vi.stubGlobal 攔截並斷言寄出內容與收件者。
+ * 寄信走 Apps Script 寄信 的 fetch，是外部邊界，用 vi.stubGlobal 攔截並斷言寄出內容與收件者。
  */
 import { describe, it, expect, vi, beforeAll, afterAll, afterEach } from 'vitest';
 import { createTestDb, disposeMiniflare } from './setup';
@@ -13,7 +13,7 @@ import { tokenId } from '../support/oauth-token';
 
 const PREFIX = 'oauth-forgot-test';
 const emailOf = (name: string) => `${PREFIX}-${name}@x.com`;
-const MAILER = { TRIPLINE_API_URL: 'https://mac-mini.tail.ts.net:8443', TRIPLINE_API_SECRET: 'test-bearer' };
+const MAILER = { MAIL_APPS_SCRIPT_URL: 'https://script.google.com/macros/s/AKfycbxTEST/exec', MAIL_APPS_SCRIPT_SECRET: 'test-gas-secret' };
 
 let db: D1Database;
 let seq = 0;
@@ -85,7 +85,7 @@ const mailerStub = (response: Response) => {
 };
 const okMail = () => new Response(JSON.stringify({ ok: true, messageId: 'msg-test', elapsed: 200 }), { status: 200 });
 const mailerCalls = (fetchMock: ReturnType<typeof vi.fn>) =>
-  fetchMock.mock.calls.filter((c) => typeof c[0] === 'string' && (c[0] as string).includes('/internal/mail/send'));
+  fetchMock.mock.calls.filter((c) => typeof c[0] === 'string' && c[0] === MAILER.MAIL_APPS_SCRIPT_URL);
 
 describe('POST /api/oauth/forgot-password', () => {
   it('200 generic response when email empty (no enum leak)', async () => {
@@ -191,7 +191,7 @@ describe('POST /api/oauth/forgot-password', () => {
     expect(emailBucket!.count).toBe(1);
   });
 
-  it('sends reset email via mac mini tunnel (post-2026-05-02 cutover)', async () => {
+  it('sends reset email via Apps Script', async () => {
     const fetchMock = mailerStub(okMail());
     const u = await seedUser('mailer', { displayName: 'Ray' });
     const ip = freshIp();
@@ -200,9 +200,9 @@ describe('POST /api/oauth/forgot-password', () => {
 
     const calls = mailerCalls(fetchMock);
     expect(calls).toHaveLength(1);
-    expect(calls[0]![0]).toBe('https://mac-mini.tail.ts.net:8443/internal/mail/send');
+    expect(calls[0]![0]).toBe(MAILER.MAIL_APPS_SCRIPT_URL);
     const init = calls[0]![1] as RequestInit;
-    expect((init.headers as Record<string, string>).Authorization).toBe('Bearer test-bearer');
+    expect(JSON.parse(init.body as string).secret).toBe('test-gas-secret');
     const body = JSON.parse(init.body as string) as Record<string, unknown>;
     expect(body.to).toBe(u.email);
     expect(body.subject).toContain('重設');
@@ -226,7 +226,7 @@ describe('POST /api/oauth/forgot-password', () => {
     expect(authAudit!.metadata).not.toContain(u.email);
   });
 
-  it('200 generic + audit when TRIPLINE_API_URL unset (v2.33.59 round 13: background send anti-enum)', async () => {
+  it('200 generic + audit when MAIL_APPS_SCRIPT 未設定 (v2.33.59 round 13: background send anti-enum)', async () => {
     const fetchMock = mailerStub(okMail());
     const u = await seedUser('nourl');
     const res = await forgot({ email: u.email });

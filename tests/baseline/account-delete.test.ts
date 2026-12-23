@@ -134,12 +134,8 @@ describe('DELETE /api/account', () => {
     expect((await api.get('/api/account', { bearer: theirs.bearer })).status).toBe(200);
   });
 
-  it('受限 token（trip-scoped）與第三方 client 的 token 不能刪帳號', async () => {
+  it('第三方 client 的 token 不能刪帳號', async () => {
     const u = await seedUser();
-    const restricted = await sessionFor(db, u.email, u.id, { restrictTrip: 'some-trip' });
-    const r1 = await api.request('DELETE', '/api/account', { bearer: restricted.bearer, json: { confirm: 'DELETE' } });
-    expect(r1.status).toBe(403);
-
     await db.prepare(`INSERT INTO client_apps (client_id, client_secret_hash, client_type, app_name, redirect_uris, allowed_scopes, status, first_party)
       VALUES ('del-third-party', NULL, 'public', 'Third', '[]', '["openid"]', 'active', 0)`).run();
     const third = await sessionFor(db, u.email, u.id, { clientId: 'del-third-party' });

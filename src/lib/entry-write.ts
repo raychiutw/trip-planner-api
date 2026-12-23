@@ -40,7 +40,7 @@ export interface CreateEntrySpec {
    * 稽核：每一條建立路徑都必須留 audit_log（rollback 讀它）。
    * defer：給了就把 audit INSERT 交給它（例如 context.waitUntil）不阻塞回應；沒給就 await。
    */
-  audit: { tripId: string; changedBy: string; requestId?: number | null; diff?: Record<string, unknown>; defer?: (p: Promise<unknown>) => void };
+  audit: { tripId: string; changedBy: string; diff?: Record<string, unknown>; defer?: (p: Promise<unknown>) => void };
 }
 
 export interface CreateEntryResult {
@@ -87,10 +87,10 @@ function entryPoiInsertStmt(
   ).bind(...entryValues, poiId, sortOrder, now, now, f.description ?? null, f.note ?? null, f.reservation ?? null, f.reservationUrl ?? null);
 }
 
-function auditInsertStmt(db: D1Database, a: { tripId: string; changedBy: string; requestId?: number | null }, entryId: number, diff: Record<string, unknown>): D1PreparedStatement {
+function auditInsertStmt(db: D1Database, a: { tripId: string; changedBy: string }, entryId: number, diff: Record<string, unknown>): D1PreparedStatement {
   return db.prepare(
-    'INSERT INTO audit_log (trip_id, table_name, record_id, action, changed_by, request_id, diff_json) VALUES (?, ?, ?, ?, ?, ?, ?)',
-  ).bind(a.tripId, 'trip_entries', entryId, 'insert', a.changedBy, a.requestId ?? null, JSON.stringify(diff));
+    'INSERT INTO audit_log (trip_id, table_name, record_id, action, changed_by, diff_json) VALUES (?, ?, ?, ?, ?, ?)',
+  ).bind(a.tripId, 'trip_entries', entryId, 'insert', a.changedBy, JSON.stringify(diff));
 }
 
 async function resolvePoiRef(db: D1Database, poi: PoiRef): Promise<number> {
@@ -158,7 +158,6 @@ export async function createEntry(db: D1Database, spec: CreateEntrySpec): Promis
     recordId: entryId,
     action: 'insert',
     changedBy: spec.audit.changedBy,
-    requestId: spec.audit.requestId,
     diffJson: JSON.stringify({ poiId, sort_order: sortOrder, ...(spec.audit.diff ?? {}) }),
   });
   if (spec.audit.defer) spec.audit.defer(audit); else await audit;
@@ -189,7 +188,7 @@ export interface DayReplacementEntry extends BatchEntrySpec {
 }
 
 /**
- * 整日替換是一個完整 domain 寫入：刪除、day、entries、junction、飯店與停車關聯
+ * 整日替換是一個完整 domain 寫入：刪除、day、entries、junction
  * 同一個 D1 transaction；任何必要 statement 失敗都回滾，不使用事後刪新資料的補償。
  * day_id + sort_order 在此批次中唯一，讓 junction 於 SQL 內取得新 id，無須先提交。
  * 不套用新增行程的 50-statement chunk；D1 的 query/batch 限額失敗也保留舊 day。
@@ -200,7 +199,6 @@ export async function replaceDayEntries(db: D1Database, spec: {
   dayOfWeek: string;
   label: string;
   entries: DayReplacementEntry[];
-  hotel?: { poiId: number; parkingPoiIds: number[] };
 }): Promise<void> {
   const stmts = [
     db.prepare('DELETE FROM trip_entries WHERE day_id = ?').bind(spec.dayId),
@@ -224,19 +222,12 @@ export async function replaceDayEntries(db: D1Database, spec: {
       stmts.push(entryPoiInsertStmt(db, entryRef, p.poiId, p.sortOrder, p, now));
     }
   }
-  if (spec.hotel) {
-    stmts.push(db.prepare('UPDATE trip_days SET hotel_poi_id = ? WHERE id = ?').bind(spec.hotel.poiId, spec.dayId));
-    for (const parkingId of spec.hotel.parkingPoiIds) {
-      stmts.push(db.prepare("INSERT OR IGNORE INTO poi_relations (poi_id, related_poi_id, relation_type) VALUES (?, ?, 'parking')")
-        .bind(spec.hotel.poiId, parkingId));
-    }
-  }
   await db.batch(stmts);
 }
 
 export interface CreateEntriesBatchOptions {
   /** 給了就每筆 entry 一列 audit_log（rollback 讀它）。匯入／clone 用 trip 級 diff 即可。 */
-  audit?: { tripId: string; changedBy: string; requestId?: number | null; diff?: Record<string, unknown> };
+  audit?: { tripId: string; changedBy: string; diff?: Record<string, unknown> };
   /** 每拿到一個 entry 就回呼（匯入／clone 逐步累積 createdEntryIds 供 rollback；複製拿完整 row 回應）。 */
   onEntryId?: (entryId: number, idx: number, row: Record<string, unknown>) => void;
 }

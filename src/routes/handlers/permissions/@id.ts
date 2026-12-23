@@ -14,7 +14,7 @@
 
 import { ensureCanManageTripPerms } from '../permissions';
 import { requireAuth } from '../../../lib/permissions';
-import { logAudit } from '../../../lib/audit';
+import { logAudit, auditActor } from '../../../lib/audit';
 import { AppError } from '../../../errors';
 import { json } from '../../../lib/utils';
 import type { Env, AuthData } from '../../../env';
@@ -39,7 +39,7 @@ async function loadManageableRecord(
   try {
     await ensureCanManageTripPerms(context, auth, record.trip_id);
   } catch (e) {
-    if (e instanceof AppError) throw notFound(); // 無管理權（含受限 token、行程不存在）一律當作找不到
+    if (e instanceof AppError) throw notFound(); // 無管理權（含行程不存在）一律當作找不到
     throw e;
   }
   return record;
@@ -66,7 +66,7 @@ export const onRequestDelete: PagesFunction<Env> = async (context) => {
     tableName: 'trip_permissions',
     recordId: record.id,
     action: 'delete',
-    changedBy: auth.email,
+    changedBy: auditActor(auth),
     snapshot: JSON.stringify(record),
     diffJson: JSON.stringify({ role: record.role }),
   });
@@ -107,7 +107,7 @@ export const onRequestPatch: PagesFunction<Env> = async (context) => {
     tableName: 'trip_permissions',
     recordId: record.id,
     action: 'update',
-    changedBy: auth.email,
+    changedBy: auditActor(auth),
     snapshot: JSON.stringify({ ...record, role: newRole }),
     diffJson: JSON.stringify({ role: { from: record.role, to: newRole } }),
   });

@@ -1,11 +1,10 @@
-import { z } from '@hono/zod-openapi';
 import type { OpenAPIHono } from '@hono/zod-openapi';
 import type { AppEnv } from '../../env';
 import { legacyRoute } from '../../legacy';
 import { ApiError } from '../../schemas/common';
 import * as S from '../../schemas/account';
-import { onRequestGet as accountAiAuthorizationGet, onRequestPost as accountAiAuthorizationPost } from '../handlers/account/ai-authorization';
-import { onRequestGet as accountAiDataConsentGet, onRequestPost as accountAiDataConsentPost, onRequestDelete as accountAiDataConsentDelete } from '../handlers/account/ai-data-consent';
+import { onRequestGet as accountAccessTokensGet, onRequestPost as accountAccessTokensPost } from '../handlers/account/access-tokens';
+import { onRequestDelete as accountAccessTokensIdDelete } from '../handlers/account/access-tokens/@id';
 import { onRequestGet as accountConnectedAppsGet } from '../handlers/account/connected-apps';
 import { onRequestDelete as accountConnectedAppsClientIdDelete } from '../handlers/account/connected-apps/@client_id';
 import { onRequestGet as accountIndexGet, onRequestDelete as accountIndexDelete } from '../handlers/account/index';
@@ -30,10 +29,10 @@ import { onRequestPost as invitationsRevokePost } from '../handlers/invitations/
  */
 const err = (description: string) => ({ description, schema: ApiError });
 const E401 = err('未登入、token 無效或已過期（code: AUTH_REQUIRED）');
-/** requireAccountUser 的 403：第三方（非第一方）client 的 token，或 trip 範圍的受限 token。 */
-const E403_ACCOUNT = err('token 屬於非第一方的 client，或是 trip 範圍的受限 token（code: PERM_DENIED）');
+/** requireAccountUser 的 403：第三方（非第一方）client 的 token。 */
+const E403_ACCOUNT = err('token 屬於非第一方的 client（code: PERM_DENIED）');
 /** ensureCanManageTripPerms 的 403／404（permissions／invitations 共用）。 */
-const E403_OWNER = err('不是該行程的擁有者（PERM_ADMIN_ONLY；service token 也是此碼；訊息文字提到「管理者」但全域 admin 已移除），或是受限 token（PERM_DENIED）');
+const E403_OWNER = err('不是該行程的擁有者（PERM_ADMIN_ONLY；service token 也是此碼；訊息文字提到「管理者」但全域 admin 已移除）');
 const E404_TRIP = err('找不到該行程（DATA_NOT_FOUND）');
 const E400 = (what: string) => err(`${what}（code: DATA_VALIDATION）`);
 
@@ -43,43 +42,41 @@ const E400 = (what: string) => err(`${what}（code: DATA_VALIDATION）`);
  * （InvitePage 給未登入者預覽），`?tripId=` 分支由 handler 內 requireAuth 把關，所以用 optional。
  *
  * 帳號類端點（account／dev apps／invitations accept）用 requireAccountUser：只收第一方 client 簽發的
- * user-bound、非受限 token，所以都可能回 403 PERM_DENIED。
+ * user-bound token，所以都可能回 403 PERM_DENIED。
  */
 export function registerAccountRoutes(app: OpenAPIHono<AppEnv>): void {
+  // 存取權杖（ADR-0014）：只收第一方 session；存取權杖本身打 /api/* 一律 401，所以不能管理存取權杖
   legacyRoute(app, {
-    method: 'get', path: '/api/account/ai-authorization', auth: 'required', handler: accountAiAuthorizationGet, summary: 'AI 授權狀態',
-    docs: { responses: { 200: { description: '是否已授權', schema: S.Account_AiAuthorizationStatus }, 401: E401, 403: E403_ACCOUNT } },
+    method: 'get', path: '/api/account/access-tokens', auth: 'required', handler: accountAccessTokensGet, summary: '存取權杖列表',
+    docs: { responses: { 200: { description: '有效（未撤銷、未過期）的存取權杖，新到舊；不含明文與雜湊', schema: S.Account_AccessTokenList }, 401: E401, 403: E403_ACCOUNT } },
   });
   legacyRoute(app, {
-    method: 'post', path: '/api/account/ai-authorization', auth: 'required', handler: accountAiAuthorizationPost, summary: '授權 Tripline AI',
-    docs: { responses: { 200: { description: '建立（或更新）授權；idempotent，永遠回 authorized: true', schema: S.Account_AiAuthorizationStatus }, 401: E401, 403: E403_ACCOUNT } },
-  });
-  const E409_CONSENT = { description: 'body 的 version 未知或不是目前版本（AI_CONSENT_VERSION_MISMATCH）；或目前版本的說明文字尚未填妥（AI_CONSENT_NOT_READY，GET／DELETE 不受影響）。兩者 error 內都帶 currentVersion，且不寫入', schema: z.union([S.AiConsentVersionMismatchError, S.AiConsentNotReadyError]) };
-  legacyRoute(app, {
-    method: 'get', path: '/api/account/ai-data-consent', auth: 'required', handler: accountAiDataConsentGet, summary: 'AI 資料同意：狀態與說明文字',
-    docs: { responses: { 200: { description: '同意狀態（none／valid／stale／withdrawn）、目前版本、已接受版本與時間、目前版本的說明文字、enforced', schema: S.Account_AiDataConsentState }, 401: E401, 403: E403_ACCOUNT } },
-  });
-  legacyRoute(app, {
-    method: 'post', path: '/api/account/ai-data-consent', auth: 'required', handler: accountAiDataConsentPost, summary: 'AI 資料同意：同意目前版本',
-    docs: { body: S.Account_AiDataConsentBody, responses: {
-      200: { description: '已同意（重複同意同一版冪等，不新增事件），回新狀態', schema: S.Account_AiDataConsentState },
-      400: E400('沒帶 version 或 body 不是合法 JSON'), 401: E401, 403: E403_ACCOUNT, 409: E409_CONSENT,
+    method: 'post', path: '/api/account/access-tokens', auth: 'required', handler: accountAccessTokensPost, summary: '建立存取權杖',
+    docs: { body: S.Account_AccessTokenCreateBody, responses: {
+      201: { description: '已建立；明文 token 只在這裡出現一次', schema: S.Account_AccessTokenCreated },
+      400: E400('name 長度、scopes、tripRange（指定行程必須是自己目前所屬的行程）或 expiresInDays 沒帶或不符規則（1–90），或 body 不是合法 JSON'),
+      401: E401, 403: E403_ACCOUNT,
+      409: err('有效的存取權杖已達上限 10 張（code: ACCESS_TOKEN_LIMIT_REACHED）'),
     } },
   });
   legacyRoute(app, {
-    method: 'delete', path: '/api/account/ai-data-consent', auth: 'required', handler: accountAiDataConsentDelete, summary: 'AI 資料同意：撤回',
-    docs: { responses: { 200: { description: '已撤回（冪等；從未同意者回 none、不寫事件）。排隊中尚未開始的請求被終結；已開始的工作不保證能停，已送出的資料收不回來', schema: S.Account_AiDataConsentState }, 401: E401, 403: E403_ACCOUNT } },
+    method: 'delete', path: '/api/account/access-tokens/:id', auth: 'required', handler: accountAccessTokensIdDelete, summary: '撤銷存取權杖',
+    docs: { responses: {
+      200: { description: '已撤銷，立即生效', schema: S.Account_AccessTokenRevoked },
+      401: E401, 403: E403_ACCOUNT,
+      404: err('不存在、不是自己的或已撤銷，一律同一個回應（code: ACCESS_TOKEN_NOT_FOUND）'),
+    } },
   });
   legacyRoute(app, {
     method: 'get', path: '/api/account/connected-apps', auth: 'required', handler: accountConnectedAppsGet, summary: '已連線的應用程式',
-    docs: { responses: { 200: { description: '使用者授權過的應用程式（snake_case）', schema: S.Account_ConnectedAppsList }, 401: E401, 403: E403_ACCOUNT } },
+    docs: { responses: { 200: { description: '使用者授權過、且目前為 active 的應用程式（snake_case）；已停用（suspended）或待審核的 client 不列出，其既有授權仍可用 DELETE 撤銷；Tripline 自家 client（first_party）一律不列出', schema: S.Account_ConnectedAppsList }, 401: E401, 403: E403_ACCOUNT } },
   });
   legacyRoute(app, {
     method: 'delete', path: '/api/account/connected-apps/:client_id', auth: 'required', handler: accountConnectedAppsClientIdDelete, summary: '撤銷應用程式授權',
     docs: { responses: {
       200: { description: '授權與該 client 的 access／refresh token 已一併刪除', schema: S.Account_ConnectedAppRevoked },
       401: E401, 403: E403_ACCOUNT,
-      404: err('使用者沒有授權過此 client（code: CONSENT_NOT_FOUND）'),
+      404: err('使用者沒有授權過此 client，或此 client 是 Tripline 自家 client（first_party）（code: CONSENT_NOT_FOUND）'),
     } },
   });
   legacyRoute(app, {
@@ -94,7 +91,7 @@ export function registerAccountRoutes(app: OpenAPIHono<AppEnv>): void {
         200: { description: '帳號與所擁有的行程（含共編者的）已抹除；所有 token／授權一併清除', schema: S.Account_DeleteResult },
         400: err('有密碼的帳號沒給 password（code: ACCOUNT_DELETE_CONFIRM_REQUIRED）'),
         401: err('未登入（AUTH_REQUIRED），或密碼錯誤且資料未動（ACCOUNT_DELETE_PASSWORD_INVALID）'),
-        403: err('token 屬於非第一方 client 或受限 token（PERM_DENIED）；或帳號沒有密碼、沒有可用的重新驗證方式（ACCOUNT_DELETE_REAUTH_REQUIRED，fail-closed，資料未動）'),
+        403: err('token 屬於非第一方 client（PERM_DENIED）；或帳號沒有密碼、沒有可用的重新驗證方式（ACCOUNT_DELETE_REAUTH_REQUIRED，fail-closed，資料未動）'),
       },
     },
   });
@@ -116,7 +113,6 @@ export function registerAccountRoutes(app: OpenAPIHono<AppEnv>): void {
       200: { description: '更新後的使用者資料（與 userinfo 同形狀）', schema: S.Account_Profile },
       400: E400('displayName 型別錯誤、超過 50 字，或沒有可更新的欄位'),
       401: E401,
-      403: err('trip 範圍的受限 token 不可改帳號資料（code: PERM_DENIED）'),
     } },
   });
   legacyRoute(app, {
@@ -124,10 +120,10 @@ export function registerAccountRoutes(app: OpenAPIHono<AppEnv>): void {
     docs: {
       body: S.Account_ChangePasswordBody,
       responses: {
-        200: { description: '密碼已更新；其他裝置的登入已全部失效，目前這個登入保留；已寄通知信（寄信失敗不影響結果）', schema: S.Account_Ok },
-        400: err('新密碼少於 8 字元（CHANGE_PASSWORD_TOO_SHORT），或與目前密碼相同（CHANGE_PASSWORD_SAME）'),
+        200: { description: '密碼已更新；其他裝置的登入已全部失效，目前這個登入保留；revoke_access_tokens 為 true 時所有存取權杖也已撤銷；已寄通知信（寄信失敗不影響結果）', schema: S.Account_Ok },
+        400: err('新密碼少於 8 字元（CHANGE_PASSWORD_TOO_SHORT），或與目前密碼相同（CHANGE_PASSWORD_SAME），或 revoke_access_tokens 不是布林值（DATA_VALIDATION）'),
         401: E401,
-        403: err('目前密碼不正確或沒帶（CHANGE_PASSWORD_CURRENT_INVALID，刻意不用 401，避免 client 當成登入過期）；或非第一方 client／受限 token（PERM_DENIED）'),
+        403: err('目前密碼不正確或沒帶（CHANGE_PASSWORD_CURRENT_INVALID，刻意不用 401，避免 client 當成登入過期）；或非第一方 client（PERM_DENIED）'),
         409: err('此帳號沒有 local 密碼（沒有設定密碼）（CHANGE_PASSWORD_NO_PASSWORD）'),
         429: err('目前密碼輸錯過多被暫時鎖定，Retry-After 為等待秒數（CHANGE_PASSWORD_RATE_LIMITED）'),
       },
@@ -197,6 +193,7 @@ export function registerAccountRoutes(app: OpenAPIHono<AppEnv>): void {
       400: E400('缺 email／tripId、role 不是 member／viewer，或 email 格式不正確'),
       401: E401, 403: E403_OWNER, 404: E404_TRIP,
       409: err('此 email 已有此行程的權限，或已有 pending 邀請（code: DATA_CONFLICT）'),
+      429: err('單一帳號寄邀請超過頻率上限（code: SYS_RATE_LIMIT，帶 Retry-After）'),
       500: err('伺服器沒有設定 SESSION_SECRET，無法簽發邀請 token（code: SYS_INTERNAL；5xx 不帶 detail）'),
     } },
   });
@@ -206,7 +203,7 @@ export function registerAccountRoutes(app: OpenAPIHono<AppEnv>): void {
       200: { description: '已移除', schema: S.Account_Ok },
       401: E401,
       403: err('呼叫者是該行程擁有者，但目標是擁有者列（PERM_DENIED，不可移除擁有者）'),
-      404: err('找不到該權限記錄，**或呼叫者沒有該行程的管理權**（非成員、一般成員、別的行程的擁有者、受限 token），一律同一個 404（DATA_NOT_FOUND），刻意不洩漏 id 是否存在、是不是擁有者列'),
+      404: err('找不到該權限記錄，**或呼叫者沒有該行程的管理權**（非成員、一般成員、別的行程的擁有者），一律同一個 404（DATA_NOT_FOUND），刻意不洩漏 id 是否存在、是不是擁有者列'),
     } },
   });
   legacyRoute(app, {
@@ -216,7 +213,7 @@ export function registerAccountRoutes(app: OpenAPIHono<AppEnv>): void {
       400: E400('role 不是 member／viewer'),
       401: E401,
       403: err('呼叫者是該行程擁有者，但目標是擁有者列（PERM_DENIED，不可改擁有者的角色）'),
-      404: err('找不到該權限記錄，**或呼叫者沒有該行程的管理權**（非成員、一般成員、別的行程的擁有者、受限 token），一律同一個 404（DATA_NOT_FOUND），刻意不洩漏 id 是否存在、是不是擁有者列'),
+      404: err('找不到該權限記錄，**或呼叫者沒有該行程的管理權**（非成員、一般成員、別的行程的擁有者），一律同一個 404（DATA_NOT_FOUND），刻意不洩漏 id 是否存在、是不是擁有者列'),
     } },
   });
   legacyRoute(app, {
@@ -225,7 +222,7 @@ export function registerAccountRoutes(app: OpenAPIHono<AppEnv>): void {
       200: { description: '?tripId= → { items }（pending 邀請列表）；?token= → 邀請預覽。兩者都帶時以 tripId 為準', schema: S.Account_InvitationsGetResponse },
       400: err('兩個參數都沒帶（code: INVITATION_TOKEN_MISSING）'),
       401: E401,
-      403: err('?tripId= 分支：不是該行程擁有者（PERM_ADMIN_ONLY）或是受限 token（PERM_DENIED）'),
+      403: err('?tripId= 分支：不是該行程擁有者（PERM_ADMIN_ONLY）'),
       404: err('?tripId= 分支：找不到該行程（code: DATA_NOT_FOUND）'),
       410: err('?token= 分支：token 無效（INVITATION_INVALID）、已過期（INVITATION_EXPIRED）或已被接受（INVITATION_ACCEPTED）；用 410 而不是 404，因為「已失效」是邀請的正常結局'),
       500: err('?token= 分支：伺服器沒有設定 SESSION_SECRET（code: SERVER_MISCONFIG）'),
@@ -237,7 +234,7 @@ export function registerAccountRoutes(app: OpenAPIHono<AppEnv>): void {
       200: { description: '已加入行程', schema: S.Account_InvitationAccepted },
       400: err('缺少 token（code: INVITATION_TOKEN_MISSING）'),
       401: E401,
-      403: err('邀請不屬於目前登入的 email（INVITATION_EMAIL_MISMATCH），或 token 屬於非第一方 client／受限 token（PERM_DENIED）'),
+      403: err('邀請不屬於目前登入的 email（INVITATION_EMAIL_MISMATCH），或 token 屬於非第一方 client（PERM_DENIED）'),
       410: err('邀請無效（INVITATION_INVALID）、已過期（INVITATION_EXPIRED）或已被接受（INVITATION_ACCEPTED）'),
       500: err('伺服器沒有設定 SESSION_SECRET（code: SERVER_MISCONFIG）'),
     } },

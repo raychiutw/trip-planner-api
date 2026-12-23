@@ -11,7 +11,7 @@
  * UNIQUE (entry_id, poi_id) 違反 → 409 DUPLICATE_POI。
  * Entry 無 master → 400 MISSING_MASTER（先設 master 再加 alternate）。
  */
-import { logAudit } from '../../../../../../lib/audit';
+import { logAudit, auditActor } from '../../../../../../lib/audit';
 import { hasWritePermission, verifyEntryBelongsToTrip, requireAuth} from '../../../../../../lib/permissions';
 import { AppError } from '../../../../../../errors';
 import { addAlternate } from '../../../../../../lib/entry-pois';
@@ -77,7 +77,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     tableName: 'trip_entry_pois',
     recordId: eid,
     action: 'insert',
-    changedBy: auth.email,
+    changedBy: auditActor(auth),
     diffJson: JSON.stringify({ alt_added: poiIdToAdd, sort_order: result.sortOrder }),
   });
 

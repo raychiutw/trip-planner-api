@@ -11,7 +11,7 @@ import { AppError } from '../../errors';
 import { buildRateLimitResponse } from '../../errors';
 import { json, parseJsonBody } from '../../lib/utils';
 import { bumpRateLimit, RATE_LIMITS } from '../../lib/rate-limit';
-import { assertNotTripRestricted } from '../../lib/permissions';
+import { assertFavoritesScope, isTripInDelegatedRange } from '../../lib/permissions';
 import {
   pickFavoriteBucketForActor,
   preGateFavoriteThrottle,
@@ -26,10 +26,8 @@ interface PoiFavoritePostBody {
 
 export const onRequestGet: PagesFunction<Env> = async (context) => {
   const auth = (context.data as { auth?: AuthData }).auth ?? null;
-  // restrict_trip token 不可碰跨 trip 的 user 收藏（favorites 是 user-scoped，非單 trip）
-  // — security-auditor HIGH：v2.55.56 downscoped token 的 user_id=owner，此 user-path
-  //   會列舉 owner 全跨 trip 收藏。containment。
-  if (auth) assertNotTripRestricted(auth);
+  // 委派憑證要 favorites:read；其他有使用者的 bearer token 要 trips:read（#1868，見 assertFavoritesScope）。
+  if (auth) assertFavoritesScope(auth, 'favorites:read');
 
   // anonymous / service-token without userId → []
   let effectiveUserId: string;
@@ -68,19 +66,6 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
                         WHERE perm.trip_id = t.id AND perm.user_id = ?1
                       )
                     )
-                  UNION
-                  -- v2.29.0: trip_pois DROPPED. Hotel usage 從 trip_days.hotel_poi_id 取。
-                  SELECT t.id AS trip_id, t.name AS trip_name, td.day_num, td.date AS day_date, NULL AS entry_id
-                  FROM trip_days td
-                  JOIN trips t ON t.id = td.trip_id
-                  WHERE td.hotel_poi_id = pf.poi_id
-                    AND (
-                      t.owner_user_id = ?1
-                      OR EXISTS (
-                        SELECT 1 FROM trip_permissions perm
-                        WHERE perm.trip_id = t.id AND perm.user_id = ?1
-                      )
-                    )
                 ) usage
               ),
               '[]'
@@ -93,16 +78,18 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
 
   const enriched = (results ?? []).map((r) => {
     const { usages_json, ...rest } = r as Record<string, unknown> & { usages_json?: string };
-    return { ...rest, usages: usages_json ? JSON.parse(usages_json) : [] };
+    const usages = (usages_json ? JSON.parse(usages_json) : []) as Array<{ tripId: string }>;
+    // 委派憑證只限部分行程時，usages 不透露範圍外的行程（名稱、天數）
+    return { ...rest, usages: auth ? usages.filter((u) => isTripInDelegatedRange(auth, u.tripId)) : usages };
   });
 
   return json(enriched);
 };
 
 export const onRequestPost: PagesFunction<Env> = async (context) => {
-  // restrict_trip token 不可寫跨 trip 的 user 收藏（favorites user-scoped）— containment。
+  // 委派憑證要 favorites:write；其他有使用者的 bearer token 要 trips:read（#1868，見 assertFavoritesScope）。
   const auth = (context.data as { auth?: AuthData }).auth ?? null;
-  if (auth) assertNotTripRestricted(auth);
+  if (auth) assertFavoritesScope(auth, 'favorites:write');
 
   // v2.33.105 SEC-2: pre-gate per-IP throttle 在 actor resolve 之前。寬鬆
   // 200/5min/IP，正常 user 不會打中；攻擊者 hammer 才會觸 lock。

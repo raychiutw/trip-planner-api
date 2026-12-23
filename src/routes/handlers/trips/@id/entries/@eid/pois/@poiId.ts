@@ -1,7 +1,7 @@
 /**
  * PATCH /api/trips/:id/entries/:eid/pois/:poiId — 編輯該 entry 下某個 POI。
  *
- * Body（note / poi_type / reservation 至少一個）:
+ * Body（note / poi_type / reservation / reservation_url 至少一個）:
  *   - note: string | null — per-POI 備註（migration 0078）。trim 後空字串 → NULL（清除）。
  *       長度上限 1000；亂碼 → 400 DATA_ENCODING；非 string|null → 400 DATA_VALIDATION。
  *   - poi_type: string — 改該 POI 的分類（whitelist：hotel/restaurant/shopping/parking/
@@ -24,13 +24,14 @@
  * 並發：LWW。**刻意不** bump entry_pois_version（結構 OCC counter 專用，見 _entry_pois.ts）。
  * 回傳：{ entryId, poiId（re-point 後的 effective id）, type, note }。
  */
-import { logAudit, computeDiff } from '../../../../../../../lib/audit';
+import { logAudit, computeDiff, auditActor } from '../../../../../../../lib/audit';
 import { hasWritePermission, verifyEntryBelongsToTrip, requireAuth } from '../../../../../../../lib/permissions';
 import { AppError } from '../../../../../../../errors';
 import { detectGarbledText } from '../../../../../../../lib/validate';
 import { json, parseJsonBody, parseIntParam } from '../../../../../../../lib/utils';
 import { findOrCreatePoi } from '../../../../../../../lib/poi';
 import { normalizeReservation } from '../../../../../../../lib/reservation';
+import { parseExpectedVersion } from '../../../../../../../lib/occ';
 import type { Env } from '../../../../../../../env';
 
 /** per-POI 備註長度上限（trim 後計），對齊既有文字欄位慣例。 */
@@ -45,6 +46,8 @@ const ALLOWED_POI_TYPES = new Set([
 interface MasterRow {
   curNote: string | null;
   curReservation: string | null;
+  curReservationUrl: string | null;
+  curVersion: number;
   name: string;
   curType: string;
   description: string | null;
@@ -68,6 +71,18 @@ interface MasterRow {
   status_checked_at: string | null;
 }
 
+function parseReservationUrl(raw: unknown): string | null {
+  if (raw === null) return null;
+  if (typeof raw !== 'string') throw new AppError('DATA_VALIDATION', 'reservation_url 必須是字串或 null');
+  const text = raw.trim();
+  if (text === '') return null;
+  if (text.length > RESERVATION_MAX_LEN) throw new AppError('DATA_VALIDATION', `reservation_url 不得超過 ${RESERVATION_MAX_LEN} 字`);
+  if (!/^https?:\/\//i.test(text) || !URL.canParse(text)) {
+    throw new AppError('DATA_VALIDATION', 'reservation_url 必須是 http 或 https 網址');
+  }
+  return text;
+}
+
 export const onRequestPatch: PagesFunction<Env> = async (context) => {
   const auth = requireAuth(context);
 
@@ -89,12 +104,14 @@ export const onRequestPatch: PagesFunction<Env> = async (context) => {
   if (!canWrite) throw new AppError('PERM_DENIED');
   if (!belongsToTrip) throw new AppError('DATA_NOT_FOUND');
 
-  const body = await parseJsonBody<{ note?: unknown; poi_type?: unknown; reservation?: unknown }>(context.request);
+  const body = await parseJsonBody<{ note?: unknown; poi_type?: unknown; reservation?: unknown; reservation_url?: unknown; expectedVersion?: unknown }>(context.request);
+  const expected = parseExpectedVersion(body.expectedVersion);
   const hasNote = 'note' in body;
   const hasType = 'poi_type' in body;
   const hasReservation = 'reservation' in body;
-  if (!hasNote && !hasType && !hasReservation) {
-    throw new AppError('DATA_VALIDATION', '缺少 note / poi_type / reservation 欄位');
+  const hasReservationUrl = 'reservation_url' in body;
+  if (!hasNote && !hasType && !hasReservation && !hasReservationUrl) {
+    throw new AppError('DATA_VALIDATION', '缺少 note / poi_type / reservation / reservation_url 欄位');
   }
 
   // ── validate poi_type ──
@@ -144,10 +161,12 @@ export const onRequestPatch: PagesFunction<Env> = async (context) => {
     }
   }
 
+  const reservationUrl = hasReservationUrl ? parseReservationUrl(body.reservation_url) : null;
+
   // ── 取現有 (entry, poi) junction + master 欄位（複製到新分類 row 用） ──
   const existing = await db
     .prepare(
-      `SELECT tep.note AS curNote, tep.reservation AS curReservation, p.name, p.type AS curType, p.description, p.hours, p.rating,
+      `SELECT tep.note AS curNote, tep.reservation AS curReservation, tep.reservation_url AS curReservationUrl, tep.version AS curVersion, p.name, p.type AS curType, p.description, p.hours, p.rating,
               p.category, p.lat, p.lng, p.source, p.address, p.phone, p.email, p.website,
               p.country, p.price, p.place_id, p.status, p.status_reason, p.status_checked_at
          FROM trip_entry_pois tep JOIN pois p ON p.id = tep.poi_id
@@ -156,6 +175,8 @@ export const onRequestPatch: PagesFunction<Env> = async (context) => {
     .bind(eid, poiId)
     .first<MasterRow>();
   if (!existing) throw new AppError('DATA_NOT_FOUND', `POI ${poiId} 不在 entry ${eid}`);
+  const stale = () => new AppError('STALE_ENTRY', `expected version ${expected}, current ${existing.curVersion}`);
+  if (expected !== null && expected !== existing.curVersion) throw stale();
 
   const now = new Date().toISOString();
   let effectivePoiId = poiId;
@@ -192,33 +213,27 @@ export const onRequestPatch: PagesFunction<Env> = async (context) => {
         .bind(eid, newPoiId)
         .first();
       if (dup) throw new AppError('DATA_VALIDATION', '此停留點已有相同名稱的該分類景點');
-      await db
-        .prepare('UPDATE trip_entry_pois SET poi_id = ?, updated_at = ? WHERE entry_id = ? AND poi_id = ?')
-        .bind(newPoiId, now, eid, poiId)
-        .run();
       effectivePoiId = newPoiId;
     }
     finalType = newType;
   }
 
-  // ── note 變更（套在 re-point 後的 effective row 上） ──
-  let finalNote = existing.curNote;
-  if (hasNote) {
-    await db
-      .prepare('UPDATE trip_entry_pois SET note = ?, updated_at = ? WHERE entry_id = ? AND poi_id = ?')
-      .bind(note, now, eid, effectivePoiId)
-      .run();
-    finalNote = note;
-  }
+  const finalNote = hasNote ? note : existing.curNote;
+  const finalReservation = hasReservation ? reservation : existing.curReservation;
+  const finalReservationUrl = hasReservationUrl ? reservationUrl : existing.curReservationUrl;
 
-  // ── reservation 變更（同 effective row）──
-  let finalReservation = existing.curReservation;
-  if (hasReservation) {
-    await db
-      .prepare('UPDATE trip_entry_pois SET reservation = ?, updated_at = ? WHERE entry_id = ? AND poi_id = ?')
-      .bind(reservation, now, eid, effectivePoiId)
-      .run();
-    finalReservation = reservation;
+  const sets: Array<[string, unknown]> = [['poi_id', effectivePoiId], ['updated_at', now]];
+  if (hasNote) sets.push(['note', note]);
+  if (hasReservation) sets.push(['reservation', reservation]);
+  if (hasReservationUrl) sets.push(['reservation_url', reservationUrl]);
+  const updated = await db
+    .prepare(`UPDATE trip_entry_pois SET ${sets.map(([c]) => `${c} = ?`).join(', ')}, version = version + 1
+              WHERE entry_id = ? AND poi_id = ?${expected === null ? '' : ' AND version = ?'} RETURNING version`)
+    .bind(...sets.map(([, v]) => v), eid, poiId, ...(expected === null ? [] : [expected]))
+    .first<{ version: number }>();
+  if (!updated) {
+    if (expected !== null) throw stale();
+    throw new AppError('DATA_NOT_FOUND', `POI ${poiId} 不在 entry ${eid}`);
   }
 
   await logAudit(db, {
@@ -226,12 +241,12 @@ export const onRequestPatch: PagesFunction<Env> = async (context) => {
     tableName: 'trip_entry_pois',
     recordId: eid,
     action: 'update',
-    changedBy: auth.email,
+    changedBy: auditActor(auth),
     diffJson: computeDiff(
-      { poiId, type: existing.curType, note: existing.curNote, reservation: existing.curReservation },
-      { poiId: effectivePoiId, type: finalType, note: finalNote, reservation: finalReservation },
+      { poiId, type: existing.curType, note: existing.curNote, reservation: existing.curReservation, reservation_url: existing.curReservationUrl },
+      { poiId: effectivePoiId, type: finalType, note: finalNote, reservation: finalReservation, reservation_url: finalReservationUrl },
     ),
   });
 
-  return json({ entryId: eid, poiId: effectivePoiId, type: finalType, note: finalNote, reservation: finalReservation });
+  return json({ entryId: eid, poiId: effectivePoiId, type: finalType, note: finalNote, reservation: finalReservation, reservation_url: finalReservationUrl, version: updated.version });
 };

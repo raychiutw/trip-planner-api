@@ -1,8 +1,7 @@
 /**
- * agent issue #5 第 3、4、5 項：agent 的假設必須對得上 api 實際的行為。
+ * agent issue #5 第 3、4 項：agent 的假設必須對得上 api 實際的行為。
  *   3. daily-check 的 api_logs 排除字串 ↔ api 真的寫進 api_logs.error 的組字（AppError → `${code}: ${detail}`）
  *   4. maps-settings 與 app_settings 不再出現三個幽靈預算 key
- *   5. agent worker 最長執行時間（快照 limits）< REQUEST_STALE_MINUTES
  * 第 3、4 項的「web 側」（舊入口）不在本 repo，無法在此守；此處守的是 api 這一側。
  */
 import { readFileSync } from 'node:fs';
@@ -13,7 +12,6 @@ import { mockEnv } from '../baseline/helpers';
 import { createApi } from '../baseline/http';
 import { serviceToken } from '../baseline/service-token';
 import { _resetGcpTokenCacheForTest } from '../../src/lib/gcp-monitoring';
-import { REQUEST_STALE_MINUTES } from '../../src/lib/request-termination';
 import { contract, sqlOf } from './helpers';
 
 let db: D1Database;
@@ -63,13 +61,5 @@ describe('第 4 項：幽靈預算 key 不得回來', () => {
   it('agent 的 daily-check SQL 不查幽靈 key', () => {
     const all = contract.dailyCheckSql.flatMap((s) => s.sql).join('\n');
     for (const p of PHANTOM) expect(all).not.toContain(p);
-  });
-});
-
-describe('第 5 項：worker 逾時 < REQUEST_STALE_MINUTES', () => {
-  it('快照 limits.requestWorkerMaxMinutes 小於 api 判定逾時的門檻', () => {
-    const w = contract.limits?.requestWorkerMaxMinutes;
-    expect(typeof w, '快照缺 limits.requestWorkerMaxMinutes：請在 agent 重跑 export:contract').toBe('number');
-    expect(w!, `worker ${w} 分鐘必須 < api 的 REQUEST_STALE_MINUTES ${REQUEST_STALE_MINUTES}`).toBeLessThan(REQUEST_STALE_MINUTES);
   });
 });

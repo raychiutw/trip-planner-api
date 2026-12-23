@@ -14,7 +14,7 @@ import { AppError, errorResponse } from './errors';
 import type { AppEnv } from './env';
 import { checkDpopProof, dpopJtiInsertForToken, type DpopChecked } from './lib/dpop';
 import { classifyDpopFailure, recordSecurityEvent, type SecurityEvent } from './lib/security-events';
-import { isFirstPartyClientId } from './lib/first-party';
+import { looksLikeAccessToken } from './lib/access-token-format';
 import type { AdapterPayload } from './lib/oauth-d1-adapter';
 import { hashedTokenId } from './lib/oauth-token-id';
 import type { AuthData } from './types';
@@ -36,7 +36,7 @@ function parseAuthorization(header: string): { scheme: 'Bearer' | 'DPoP'; token:
   return { scheme: m[1]!.toLowerCase() === 'dpop' ? 'DPoP' : 'Bearer', token };
 }
 
-interface TokenRow { payload: string; expires_at: number; u_email: string | null; u_status: string | null; ca_first_party: number | null }
+interface TokenRow { payload: string; expires_at: number; u_email: string | null; u_status: string | null; ca_first_party: number | null; ca_status: string | null }
 
 /**
  * 一次 D1 往返解出 token → 使用者 → client（原本是 token、users 兩次循序查詢，requireAccountUser 還要再查一次 client_apps）。
@@ -45,15 +45,14 @@ interface TokenRow { payload: string; expires_at: number; u_email: string | null
 async function resolveToken(
   db: D1Database,
   token: string,
-  firstPartyOverride?: string,
   dpop?: { jkt: string; jti: string; expiresAt: number },
-): Promise<{ auth: AuthData; boundJkt: string | null; jtiFresh: boolean } | null> {
+): Promise<{ auth: AuthData; boundJkt: string | null; jtiFresh: boolean } | 'mcp_audience' | null> {
   // #114：表裡只有 h1: 雜湊；送進來的值本身若是儲存值形狀（h1:…），直接當無效 token。
   const tokenId = await hashedTokenId(token);
   if (tokenId === null) return null;
   const select = db
     .prepare(
-      `SELECT m.payload, m.expires_at, u.email AS u_email, u.status AS u_status, ca.first_party AS ca_first_party
+      `SELECT m.payload, m.expires_at, u.email AS u_email, u.status AS u_status, ca.first_party AS ca_first_party, ca.status AS ca_status
          FROM oauth_models m
          LEFT JOIN users u ON u.id = json_extract(m.payload, '$.user_id')
          LEFT JOIN client_apps ca ON ca.client_id = json_extract(m.payload, '$.client_id')
@@ -71,13 +70,14 @@ async function resolveToken(
   }
   const found = rows[0];
   if (!found || found.expires_at < Date.now()) return null; // 過期視為不存在（同 D1Adapter.find）
+  if ((found.ca_status ?? 'active') !== 'active') return null;
   const row = JSON.parse(found.payload) as AdapterPayload;
   if (!row || typeof row !== 'object' || typeof row.client_id !== 'string' || !('user_id' in row)) return null;
+  // MCP OAuth token（payload 帶 aud，#113）只能用在 /mcp，不能打 REST（ADR-0014、RFC 8707）
+  if ('aud' in row) return 'mcp_audience';
 
   const clientId = row.client_id;
   const scopes = Array.isArray(row.scopes) ? row.scopes.filter((s): s is string => typeof s === 'string') : [];
-  const restrictTrip = typeof row.restrict_trip === 'string' ? row.restrict_trip : undefined;
-  const isFirstPartyClient = isFirstPartyClientId(clientId, firstPartyOverride);
   const grantId = typeof row.grantId === 'string' ? row.grantId : undefined;
   const cnf = row.cnf as { jkt?: unknown } | undefined;
   const boundJkt = typeof cnf?.jkt === 'string' ? cnf.jkt : null;
@@ -85,13 +85,13 @@ async function resolveToken(
 
   if (row.user_id === null) {
     // service token：不繼承任何 email；維運權限靠 ops scope
-    return { auth: { email: `service:${clientId}`, userId: null, isServiceToken: true, scopes, clientId, isFirstPartyClient, restrictTrip, clientFirstParty }, boundJkt, jtiFresh };
+    return { auth: { email: `service:${clientId}`, userId: null, isServiceToken: true, scopes, clientId, clientFirstParty }, boundJkt, jtiFresh };
   }
   if (typeof row.user_id !== 'string') return null;
 
   // 使用者不存在或被停權 → 拒絕（舊入口是 best-effort 放行；新入口 fail-closed）
   if (found.u_email === null || found.u_status !== 'active') return null;
-  return { auth: { email: found.u_email.trim().toLowerCase(), userId: row.user_id, isServiceToken: false, scopes, clientId, grantId, isFirstPartyClient, restrictTrip, clientFirstParty }, boundJkt, jtiFresh };
+  return { auth: { email: found.u_email.trim().toLowerCase(), userId: row.user_id, isServiceToken: false, scopes, clientId, grantId, clientFirstParty }, boundJkt, jtiFresh };
 }
 
 export const bearerAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
@@ -108,12 +108,17 @@ export const bearerAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
   const parsed = parseAuthorization(header);
   if (!parsed) return fail({ kind: 'auth_failure', reason: 'malformed_authorization' });
   const { scheme, token } = parsed;
-  let resolved: Awaited<ReturnType<typeof resolveToken>> = null;
+  // 存取權杖只能用在公開 MCP（/mcp），不能打 REST（ADR-0014：token 只給發給它的服務用）。
+  // 它本來就不在 oauth_models 查得到，這裡明確擋下並記下原因，也省一次 D1 查詢。
+  if (looksLikeAccessToken(token)) return fail({ kind: 'auth_failure', reason: 'access_token_not_allowed' }, scheme);
+  let resolved: Exclude<Awaited<ReturnType<typeof resolveToken>>, 'mcp_audience'> = null;
   try {
     // proof 的純運算驗證（簽章、ath、時間窗）先做；要不要「採信」它的結果等 token 解出來再決定，
     // 所以無效 token 搭配壞 proof 仍然只記 invalid_token（不會變成會告警的 signature_error）。
     const checked: DpopChecked | undefined = scheme === 'DPoP' ? await checkDpopProof(c.req.raw, { accessToken: token }) : undefined;
-    resolved = await resolveToken(c.env.DB, token, (c.env as { TP_REQUEST_CLIENT_ID?: string }).TP_REQUEST_CLIENT_ID, checked?.ok ? checked : undefined);
+    const r = await resolveToken(c.env.DB, token, checked?.ok ? checked : undefined);
+    if (r === 'mcp_audience') return fail({ kind: 'auth_failure', reason: 'mcp_token_not_allowed' }, scheme);
+    resolved = r;
     if (resolved) {
       const who = { userId: resolved.auth.userId, clientId: resolved.auth.clientId };
       if (scheme === 'Bearer') {

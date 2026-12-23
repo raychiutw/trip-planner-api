@@ -15,9 +15,9 @@ let env: Env;
 let HASH: string;
 let fetchStub: ReturnType<typeof vi.fn>;
 
-const MAIL_ENV = { TRIPLINE_API_URL: 'https://mac-mini.tail.ts.net:8443', TRIPLINE_API_SECRET: 'stub-secret', SESSION_SECRET: 'session-secret-test-32-chars-long' };
+const MAIL_ENV = { MAIL_APPS_SCRIPT_URL: 'https://script.google.com/macros/s/AKfycbxTEST/exec', MAIL_APPS_SCRIPT_SECRET: 'test-gas-secret', SESSION_SECRET: 'session-secret-test-32-chars-long' };
 const ok = () => new Response(JSON.stringify({ ok: true, messageId: 'm', elapsed: 1 }), { status: 200 });
-const mailCalls = () => fetchStub.mock.calls.filter((c) => String(c[0]).includes('/internal/mail/send'));
+const mailCalls = () => fetchStub.mock.calls.filter((c) => c[0] === MAIL_ENV.MAIL_APPS_SCRIPT_URL);
 
 beforeEach(async () => {
   d1 = createD1();

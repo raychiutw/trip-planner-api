@@ -6,7 +6,7 @@
  */
 import { beforeAll, afterAll, expect, it, vi } from 'vitest';
 import { createTestDb, disposeMiniflare } from './setup';
-import { getDayId, mockEnv, seedEntry, seedEntryAlternate, seedHotelForDay, seedPoi, seedTrip, seedUser, userIdFor } from './helpers';
+import { getDayId, mockEnv, seedEntry, seedEntryAlternate, seedPoi, seedTrip, seedUser, userIdFor } from './helpers';
 import { createApi } from './http';
 import { serviceToken } from './service-token';
 import { cleanupS15 } from './cleanup-shares';
@@ -36,9 +36,7 @@ beforeAll(async () => {
   await seedEntryAlternate(db, { entryId: first, poiId: alternate });
   await db.prepare("UPDATE trip_entry_pois SET description = '正選說明', note = '正選備註', reservation = '已預訂', reservation_url = 'https://example.com/booking' WHERE entry_id = ? AND sort_order = 1").bind(first).run();
   await db.prepare("UPDATE trip_entry_pois SET description = '備選說明', note = '備選備註', reservation = '候補' WHERE entry_id = ? AND sort_order = 2").bind(first).run();
-  const hotel = await seedPoi(db, { name: 's15-clone-creation-hotel', type: 'hotel' });
-  await seedHotelForDay(db, dayId, hotel);
-  await db.prepare("INSERT INTO trip_segments (trip_id, from_entry_id, to_entry_id, mode, version) VALUES (?, ?, ?, 'walking', 0)")
+  await db.prepare("INSERT INTO trip_segments (trip_id, from_entry_id, to_entry_id, mode, version, description) VALUES (?, ?, ?, 'walking', 0, '沿海步道')")
     .bind(sourceId, first, second).run();
   await db.prepare("INSERT INTO trip_flights (trip_id, airline, flight_no) VALUES (?, 'BR', '112')").bind(sourceId).run();
   await db.prepare("INSERT INTO trip_lodgings (trip_id, name, booking_no) VALUES (?, '住宿', 'BOOK-1')").bind(sourceId).run();
@@ -90,7 +88,7 @@ it('建立及補償都失敗時，回應可辨識清理未完成', async () => {
   logged.mockRestore();
 });
 
-it('複製可見內容並保留來源；新行程的 owner、POI 欄位、住宿與 segment 正確', async () => {
+it('複製可見內容並保留來源；新行程的 owner、POI 欄位與 segment 正確', async () => {
   const email = 's15-clone-complete@test.com';
   const response = await clone(email);
   expect(response.status).toBe(201);
@@ -107,8 +105,7 @@ it('複製可見內容並保留來源；新行程的 owner、POI 欄位、住宿
     { entry_pois_version: 1, sort_order: 1, description: '正選說明', note: '正選備註', reservation: '已預訂', reservation_url: 'https://example.com/booking' },
     { entry_pois_version: 1, sort_order: 2, description: '備選說明', note: '備選備註', reservation: '候補', reservation_url: null },
   ]);
-  const hotel = await db.prepare('SELECT COUNT(*) AS n FROM trip_days WHERE trip_id = ? AND hotel_poi_id IS NOT NULL').bind(tripId).first<{ n: number }>();
-  expect(hotel?.n).toBe(1);
+  expect(await db.prepare('SELECT description FROM trip_segments WHERE trip_id = ?').bind(tripId).first()).toEqual({ description: '沿海步道' });
   const segment = await db.prepare(`SELECT COUNT(*) AS n FROM trip_segments s
     JOIN trip_entries e ON e.id = s.from_entry_id JOIN trip_days d ON d.id = e.day_id
     JOIN trip_entries e2 ON e2.id = s.to_entry_id JOIN trip_days d2 ON d2.id = e2.day_id
@@ -126,14 +123,14 @@ it('複製可見內容並保留來源；新行程的 owner、POI 欄位、住宿
     .toEqual({ name: '住宿', booking_no: 'BOOK-1' });
   expect(await db.prepare('SELECT kind, title FROM trip_reservations WHERE trip_id = ?').bind(tripId).first())
     .toEqual({ kind: 'restaurant', title: '晚餐' });
-  const audit = await db.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE trip_id = ? AND action = 'insert'").bind(tripId).first<{ n: number }>();
+  const audit = await db.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE trip_id = ? AND table_name = 'trip_entries' AND action = 'insert'").bind(tripId).first<{ n: number }>();
   expect(audit?.n).toBe(2);
   expect(await db.prepare('SELECT id FROM trips WHERE id = ?').bind(sourceId).first()).not.toBeNull();
 });
 
 it.each([
   ['day', /INSERT INTO trip_days/], ['entry', /INSERT INTO trip_entries/],
-  ['junction', /INSERT INTO trip_entry_pois/], ['hotel', /UPDATE trip_days SET hotel_poi_id/],
+  ['junction', /INSERT INTO trip_entry_pois/],
   ['segment', /INSERT INTO trip_segments/],
 ] as const)('%s 寫入失敗時不留下複製行程，來源行程仍可用', async (phase, sql) => {
   const email = `s15-clone-${phase}-fail@test.com`;
@@ -183,7 +180,7 @@ it('60 筆 entry 已分批提交後 segment 失敗會清理，重新複製仍完
     (SELECT COUNT(*) FROM trip_days WHERE trip_id = ?) AS days,
     (SELECT COUNT(*) FROM trip_entries e JOIN trip_days d ON d.id = e.day_id WHERE d.trip_id = ?) AS entries,
     (SELECT COUNT(*) FROM trip_segments WHERE trip_id = ?) AS segments,
-    (SELECT COUNT(*) FROM audit_log WHERE trip_id = ?) AS audits`)
+    (SELECT COUNT(*) FROM audit_log WHERE trip_id = ? AND table_name = 'trip_entries') AS audits`)
     .bind(tripId, tripId, tripId, tripId).first();
   expect(totals).toEqual({ days: 2, entries: 60, segments: 1, audits: 60 });
 });
@@ -200,10 +197,9 @@ it('未知、撤銷、過期分享維持 404；未登入及受限身分不能複
     expect((await post(share.token)).status).toBe(404);
   }
   const cloneUrl = `/api/share/${token}/clone`;
-  // 未登入（有 Origin 的瀏覽器請求）、service token（無使用者）→ 401；單一行程受限 token → 403
+  // 未登入（有 Origin 的瀏覽器請求）、service token（無使用者）→ 401
   expect((await api().request('POST', cloneUrl, { headers: ipHeaders })).status).toBe(401);
   expect((await api().request('POST', cloneUrl, { bearer: await serviceToken(db, ['companion']), headers: ipHeaders })).status).toBe(401);
-  expect((await api().request('POST', cloneUrl, { as: email, restrictTrip: sourceId, headers: ipHeaders })).status).toBe(403);
 });
 
 it('同一 IP 的 clone 次數達上限 → 429，且不建立行程（per-IP 預檢）', async () => {

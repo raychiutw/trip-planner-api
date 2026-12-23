@@ -21,67 +21,6 @@
       "sql": [
         "SELECT te.id, td.trip_id, td.day_num, te.description AS title, tep.note AS note FROM trip_entries te JOIN trip_days td ON te.day_id = td.id LEFT JOIN trip_entry_pois tep ON tep.entry_id = te.id AND tep.sort_order = 1 WHERE te.description LIKE '%TEST_AUTO_UPDATE_PROBE%' OR tep.note LIKE '%TEST_AUTO_UPDATE_PROBE%' OR te.description LIKE '%_PROBE%' OR tep.note LIKE '%_PROBE%' OR te.description LIKE '%AUTO_TEST_FIXTURE%' OR tep.note LIKE '%AUTO_TEST_FIXTURE%' OR te.description LIKE '%__TEST_ONLY__%' OR tep.note LIKE '%__TEST_ONLY__%' LIMIT 50"
       ]
-    },
-    {
-      "source": "requestErrors",
-      "sql": [
-        "SELECT id, trip_id, status, substr(message, 1, 80) as message, substr(reply, 1, 80) as reply, created_at FROM trip_requests WHERE status != 'completed'   AND NOT (status = 'failed' AND IFNULL(terminal_reason, '') = 'cancelled'     AND COALESCE(updated_at, created_at) < datetime(created_at, '+15 minutes'))   AND created_at >= datetime('now', '-1 day') ORDER BY created_at DESC"
-      ]
     }
-  ],
-  "companionTools": [
-    {
-      "name": "addAlternate",
-      "method": "POST",
-      "path": "/api/trips/{tripId}/entries/{eid}/alternates"
-    },
-    {
-      "name": "addEntry",
-      "method": "POST",
-      "path": "/api/trips/{tripId}/days/{dayNum}/entries"
-    },
-    {
-      "name": "deleteAlternate",
-      "method": "DELETE",
-      "path": "/api/trips/{tripId}/entries/{eid}/alternates/{poiId}"
-    },
-    {
-      "name": "enrichPoi",
-      "method": "POST",
-      "path": "/api/pois/{id}/enrich"
-    },
-    {
-      "name": "patchEntry",
-      "method": "PATCH",
-      "path": "/api/trips/{tripId}/entries/{eid}"
-    },
-    {
-      "name": "patchPoi",
-      "method": "PATCH",
-      "path": "/api/pois/{id}"
-    },
-    {
-      "name": "recomputeTravel",
-      "method": "POST",
-      "path": "/api/trips/{tripId}/recompute-travel"
-    },
-    {
-      "name": "reorderAlternates",
-      "method": "PATCH",
-      "path": "/api/trips/{tripId}/entries/{eid}/alternates/reorder"
-    },
-    {
-      "name": "setEntryPoi",
-      "method": "PUT",
-      "path": "/api/trips/{tripId}/entries/{eid}/poi-id"
-    },
-    {
-      "name": "swapMaster",
-      "method": "PATCH",
-      "path": "/api/trips/{tripId}/entries/{eid}/master"
-    }
-  ],
-  "limits": {
-    "requestWorkerMaxMinutes": 90
-  }
+  ]
 }

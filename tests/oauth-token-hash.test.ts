@@ -6,6 +6,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { createApp } from '../src/app';
 import type { Env } from '../src/env';
+import { resolveMcpOAuthToken } from '../src/lib/mcp-oauth-token';
 import { D1Adapter } from '../src/lib/oauth-d1-adapter';
 import { createD1 } from './support/d1';
 
@@ -89,5 +90,27 @@ describe('資源端點認證：Bearer／DPoP', () => {
     d1.raw.prepare("INSERT INTO oauth_models (name, id, payload, expires_at) VALUES ('AccessToken', 'legacy', ?, ?)")
       .run(JSON.stringify({ client_id: 'web', user_id: 'u1', scopes: ['openid'], grantId: 'g2' }), Date.now() + 3600_000);
     expect((await me('legacy')).status).toBe(401);
+  });
+});
+
+describe('/mcp 的 OAuth token 解析', () => {
+  const RESOURCE = 'https://api.example.com/mcp';
+  beforeEach(async () => {
+    d1.raw.prepare("INSERT INTO users (id, email) VALUES ('u1', 'a@example.com')").run();
+    await new D1Adapter(d1.db, 'AccessToken').upsert('abc', { client_id: 'web', user_id: 'u1', scopes: ['trips:read'], grantId: 'g', aud: RESOURCE }, 3600);
+  });
+
+  it('用明文 token 找得到雜湊列', async () => {
+    expect(await resolveMcpOAuthToken(d1.db, 'abc', RESOURCE)).toMatchObject({ userId: 'u1', grantId: 'g' });
+  });
+
+  it('把資料庫裡的雜湊值當 token → null', async () => {
+    expect(await resolveMcpOAuthToken(d1.db, ABC_ID, RESOURCE)).toBeNull();
+  });
+
+  it('資料庫裡殘留的明文列不再有效', async () => {
+    d1.raw.prepare("INSERT INTO oauth_models (name, id, payload, expires_at) VALUES ('AccessToken', 'legacy', ?, ?)")
+      .run(JSON.stringify({ client_id: 'web', user_id: 'u1', scopes: ['trips:read'], grantId: 'g2', aud: RESOURCE }), Date.now() + 3600_000);
+    expect(await resolveMcpOAuthToken(d1.db, 'legacy', RESOURCE)).toBeNull();
   });
 });

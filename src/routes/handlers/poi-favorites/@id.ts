@@ -4,16 +4,16 @@
  * 僅允許 owner（auth.userId 相符）刪除；他人 → 403；不存在 → 404。（Phase 3：無 admin bypass）
  */
 import { AppError } from '../../../errors';
-import { logAudit } from '../../../lib/audit';
+import { logAudit, auditActor } from '../../../lib/audit';
 import { parseIntParam } from '../../../lib/utils';
-import { assertNotTripRestricted } from '../../../lib/permissions';
+import { assertFavoritesScope } from '../../../lib/permissions';
 import { assertFavoriteOwnership, preGateFavoriteThrottle, requireFavoriteActor } from '../../../lib/favorite-actor';
 import type { Env, AuthData } from '../../../env';
 
 export const onRequestDelete: PagesFunction<Env, 'id'> = async (context) => {
   const auth = (context.data as { auth?: AuthData }).auth ?? null;
-  // restrict_trip token 不可刪跨 trip 的 user 收藏（favorites user-scoped）— containment。
-  if (auth) assertNotTripRestricted(auth);
+  // 委派憑證要 favorites:write；其他有使用者的 bearer token 要 trips:read（#1868，見 assertFavoritesScope）。
+  if (auth) assertFavoritesScope(auth, 'favorites:write');
   const id = parseIntParam(context.params.id as string);
   if (!id) throw new AppError('DATA_VALIDATION', 'id 須為正整數');
 
@@ -52,7 +52,7 @@ export const onRequestDelete: PagesFunction<Env, 'id'> = async (context) => {
       tableName: 'poi_favorites',
       recordId: id,
       action: 'delete',
-      changedBy: auth?.email ?? 'unknown',
+      changedBy: auth ? auditActor(auth) : 'unknown',
     }),
   );
 

@@ -12,8 +12,8 @@
  *
  * ## Failure mode (autoplan C2 — no fallback per P11)
  *
- * 任何 upstream failure (timeout / 5xx / parse error / Google quota deny) 一律 throw
- * MAPS_UPSTREAM_FAILED (502)。**NO** OSM / Mapbox / ORS / Haversine fallback。Frontend
+ * 任何 upstream failure (timeout / 5xx / parse error) 一律 throw MAPS_UPSTREAM_FAILED (502)；
+ * Google 額度錯誤（429／RESOURCE_EXHAUSTED／403 配額）throw MAPS_QUOTA_EXHAUSTED (503)。**NO** OSM / Mapbox / ORS / Haversine fallback。Frontend
  * 顯示 PageErrorState 「服務暫停」+ 重試按鈕。
  *
  * ## Auth
@@ -29,6 +29,8 @@
  */
 import { AppError } from '../../errors';
 import { normalizePoiAddress } from './normalize-address';
+import { mapsQuotaExhausted } from './quota-error';
+import { MapsUpstreamError } from './upstream-error';
 
 const PLACES_BASE = 'https://places.googleapis.com';
 const DIRECTIONS_BASE = 'https://routes.googleapis.com';
@@ -36,16 +38,62 @@ const DIRECTIONS_BASE = 'https://routes.googleapis.com';
 const TIMEOUT_MS = 8_000;
 
 /** Throw MAPS_UPSTREAM_FAILED with a one-line detail. */
-function fail(detail: string): never {
-  throw new AppError('MAPS_UPSTREAM_FAILED', detail);
+function fail(summary: string, detail?: string): never {
+  throw new MapsUpstreamError(summary, detail);
+}
+
+const DEFAULT_QUOTA_RETRY_MS = 60_000;
+const QUOTA_REASON = /quota|ratelimit|limitexceeded/i;
+
+interface GoogleErrorBody {
+  error?: {
+    status?: string;
+    message?: string;
+    details?: Array<{ reason?: string; retryDelay?: string }>;
+    errors?: Array<{ reason?: string }>;
+  };
+}
+
+function quotaRetryMs(res: Response, details: Array<{ retryDelay?: string }> | undefined): number {
+  const header = Number(res.headers.get('Retry-After'));
+  if (Number.isFinite(header) && header > 0) return header * 1000;
+  const delay = details?.map((d) => parseFloat(d.retryDelay ?? '')).find((n) => Number.isFinite(n) && n > 0);
+  return delay ? delay * 1000 : DEFAULT_QUOTA_RETRY_MS;
+}
+
+const MAX_DETAIL_LENGTH = 300;
+
+function redactKey(text: string, apiKey: string): string {
+  return text.split(apiKey).join('[key]').replace(/AIza[0-9A-Za-z_-]+/g, '[key]');
+}
+
+function errorReasons(body: GoogleErrorBody | null): string[] {
+  return [...(body?.error?.details ?? []), ...(body?.error?.errors ?? [])].flatMap((d) => d.reason ?? []);
+}
+
+function isQuotaError(status: number, body: GoogleErrorBody | null): boolean {
+  return status === 429
+    || body?.error?.status === 'RESOURCE_EXHAUSTED'
+    || (status === 403 && errorReasons(body).some((r) => QUOTA_REASON.test(r.replace(/_/g, ''))));
+}
+
+async function failFromResponse(res: Response, label: string, apiKey: string): Promise<never> {
+  const body = (await res.json().catch(() => null)) as GoogleErrorBody | null;
+  const error = body?.error;
+  const isQuota = isQuotaError(res.status, body);
+  const reason = [[error?.status, ...errorReasons(body)].filter(Boolean).join(' '), error?.message].filter(Boolean).join(': ');
+  const summary = `${label} ${res.status}`;
+  const detail = redactKey(reason ? `${summary} — ${reason}` : summary, apiKey).slice(0, MAX_DETAIL_LENGTH);
+  if (!isQuota) fail(summary, detail);
+  throw mapsQuotaExhausted('upstream_rate_limit', new Date(Date.now() + quotaRetryMs(res, error?.details)), detail);
 }
 
 /** Google Places business_status enum (3 values per Places API spec). */
 export type GoogleBusinessStatus = 'OPERATIONAL' | 'CLOSED_TEMPORARILY' | 'CLOSED_PERMANENTLY';
 
-async function fetchWithTimeout(url: string, init: RequestInit): Promise<Response> {
+async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs = TIMEOUT_MS): Promise<Response> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     return await fetch(url, { ...init, signal: controller.signal });
   } catch (err) {
@@ -66,6 +114,36 @@ function requireApiKey(apiKey: string): void {
   }
 }
 
+export type ApiKeyVerdict = 'ok' | 'rejected' | 'unknown';
+
+const PROBE_TIMEOUT_MS = 3_000;
+const GOOGLEPLEX_PLACE_ID = 'ChIJj61dQgK6j4AR4GeTYWZsKWw';
+
+async function probeEndpoint(url: string, init: RequestInit): Promise<ApiKeyVerdict> {
+  const res = await fetchWithTimeout(url, init, PROBE_TIMEOUT_MS).catch(() => null);
+  if (!res) return 'unknown';
+  const body = (await res.json().catch(() => null)) as GoogleErrorBody | null;
+  if (isQuotaError(res.status, body) || res.status >= 500) return 'unknown';
+  const rejected = res.status === 401 || res.status === 403 || errorReasons(body).some((r) => r.startsWith('API_KEY_'));
+  return rejected ? 'rejected' : 'ok';
+}
+
+export async function probeApiKey(apiKey: string): Promise<ApiKeyVerdict> {
+  const verdicts = await Promise.all([
+    probeEndpoint(`${PLACES_BASE}/v1/places/${GOOGLEPLEX_PLACE_ID}`, {
+      method: 'GET',
+      headers: { 'X-Goog-Api-Key': apiKey, 'X-Goog-FieldMask': 'id' },
+    }),
+    probeEndpoint(`${DIRECTIONS_BASE}/directions/v2:computeRoutes`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Goog-Api-Key': apiKey, 'X-Goog-FieldMask': 'routes.duration' },
+      body: '{}',
+    }),
+  ]);
+  if (verdicts.includes('rejected')) return 'rejected';
+  return verdicts.includes('unknown') ? 'unknown' : 'ok';
+}
+
 // ---------------------------------------------------------------------------
 // Places API — Search Text
 // ---------------------------------------------------------------------------
@@ -83,8 +161,6 @@ export interface PlacesSearchTextResult {
   country?: string;
   /** Country localized name, e.g. "日本" */
   country_name?: string;
-  /** Google rating 1-5, optional */
-  rating?: number;
   business_status?: GoogleBusinessStatus;
 }
 
@@ -108,7 +184,6 @@ interface PlacesSearchTextResponse {
       longText?: string;
       types?: string[];
     }>;
-    rating?: number;
     businessStatus?: string;
   }>;
 }
@@ -125,7 +200,6 @@ const SEARCH_TEXT_FIELD_MASK = [
   'places.location',
   'places.primaryType',
   'places.addressComponents',
-  'places.rating',
   'places.businessStatus',
 ].join(',');
 
@@ -181,7 +255,7 @@ export async function searchPlacesPage(
     },
     body: JSON.stringify(body),
   });
-  if (!res.ok) fail(`Places searchText ${res.status}`);
+  if (!res.ok) await failFromResponse(res, 'Places searchText', apiKey);
 
   const json = (await res.json().catch(() => null)) as PlacesSearchTextResponse | null;
   if (!json) fail('Places searchText invalid JSON');
@@ -202,7 +276,6 @@ export async function searchPlacesPage(
         category: p.primaryType || '',
         country: country?.shortText?.toUpperCase(),
         country_name: country?.longText,
-        rating: p.rating,
         business_status: p.businessStatus as GoogleBusinessStatus | undefined,
       };
     });
@@ -293,7 +366,7 @@ export async function autocompletePlaces(
     },
     body: JSON.stringify(body),
   });
-  if (!res.ok) fail(`Places autocomplete ${res.status}`);
+  if (!res.ok) await failFromResponse(res, 'Places autocomplete', apiKey);
 
   const json = (await res.json().catch(() => null)) as PlacesAutocompleteResponse | null;
   if (!json) fail('Places autocomplete invalid JSON');
@@ -349,7 +422,7 @@ const PLACE_DETAILS_FIELD_MASK = [
  * Used by:
  *   - scripts/google-poi-initial-backfill.ts (one-time after migration 0051)
  *   - scripts/google-poi-refresh-30d.ts (daily 30d refresh job)
- *   - tp-* skills via mac mini cron
+ *   - 每日健檢（trip-planner-agent 的 tp-daily-check）間接呼叫
  *
  * Returns null if Google returns 404 NOT_FOUND（POI delisted from Google Maps）—
  * caller should mark `pois.status = 'missing'`. Throws MAPS_UPSTREAM_FAILED on
@@ -365,6 +438,50 @@ export async function getPlaceDetails(
    */
   sessionToken?: string,
 ): Promise<PlaceDetailsResult | null> {
+  const json = await fetchPlace(apiKey, placeId, PLACE_DETAILS_FIELD_MASK, sessionToken);
+  if (!json) return null;
+
+  return {
+    ...toPlaceName(json),
+    rating: json.rating,
+    business_status: (json.businessStatus as GoogleBusinessStatus | undefined) || 'OPERATIONAL',
+    weekday_descriptions: json.regularOpeningHours?.weekdayDescriptions,
+    phone: json.internationalPhoneNumber,
+    price_level: json.priceLevel,
+  };
+}
+
+export type PlaceNameResult = Pick<PlaceDetailsResult, 'place_id' | 'name' | 'address' | 'lat' | 'lng'>;
+
+const PLACE_NAME_FIELD_MASK = ['id', 'displayName', 'formattedAddress', 'location'].join(',');
+
+export async function getPlaceName(
+  apiKey: string,
+  placeId: string,
+  sessionToken?: string,
+): Promise<PlaceNameResult | null> {
+  const json = await fetchPlace(apiKey, placeId, PLACE_NAME_FIELD_MASK, sessionToken);
+  return json ? toPlaceName(json) : null;
+}
+
+interface PlaceDetailsJson {
+  id: string;
+  displayName: { text: string };
+  formattedAddress?: string;
+  location: { latitude: number; longitude: number };
+  rating?: number;
+  businessStatus?: string;
+  regularOpeningHours?: { weekdayDescriptions?: string[] };
+  internationalPhoneNumber?: string;
+  priceLevel?: string;
+}
+
+async function fetchPlace(
+  apiKey: string,
+  placeId: string,
+  fieldMask: string,
+  sessionToken?: string,
+): Promise<PlaceDetailsJson | null> {
   requireApiKey(apiKey);
   const params = new URLSearchParams({ languageCode: 'zh-TW' });
   if (sessionToken) params.set('sessionToken', sessionToken);
@@ -374,41 +491,30 @@ export async function getPlaceDetails(
       method: 'GET',
       headers: {
         'X-Goog-Api-Key': apiKey,
-        'X-Goog-FieldMask': PLACE_DETAILS_FIELD_MASK,
+        'X-Goog-FieldMask': fieldMask,
       },
     },
   );
   if (res.status === 404) return null;
-  if (!res.ok) fail(`Place details ${res.status}`);
+  if (!res.ok) await failFromResponse(res, 'Place details', apiKey);
 
-  const json = (await res.json().catch(() => null)) as {
-    id?: string;
-    displayName?: { text: string };
-    formattedAddress?: string;
-    location?: { latitude: number; longitude: number };
-    rating?: number;
-    businessStatus?: string;
-    regularOpeningHours?: { weekdayDescriptions?: string[] };
-    internationalPhoneNumber?: string;
-    priceLevel?: string;
-  } | null;
+  const json = (await res.json().catch(() => null)) as Partial<PlaceDetailsJson> | null;
 
   if (!json?.id || !json.location || !json.displayName?.text) {
     fail('Place details invalid JSON');
   }
 
+  return json as PlaceDetailsJson;
+}
+
+function toPlaceName(json: PlaceDetailsJson): PlaceNameResult {
   return {
     place_id: json.id,
-    name: json.displayName!.text,
+    name: json.displayName.text,
     // v2.31.36: normalize doubled admin suffix typo（同 searchPlaces）
     address: normalizePoiAddress(json.formattedAddress) ?? '',
-    lat: json.location!.latitude,
-    lng: json.location!.longitude,
-    rating: json.rating,
-    business_status: (json.businessStatus as GoogleBusinessStatus | undefined) || 'OPERATIONAL',
-    weekday_descriptions: json.regularOpeningHours?.weekdayDescriptions,
-    phone: json.internationalPhoneNumber,
-    price_level: json.priceLevel,
+    lat: json.location.latitude,
+    lng: json.location.longitude,
   };
 }
 
@@ -474,7 +580,7 @@ export async function computeRoute(
     },
     body: JSON.stringify(body),
   });
-  if (!res.ok) fail(`Routes ${res.status}`);
+  if (!res.ok) await failFromResponse(res, 'Routes', apiKey);
 
   const json = (await res.json().catch(() => null)) as {
     routes?: Array<{

@@ -16,7 +16,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { createTestDb, disposeMiniflare } from './setup';
 import { mockEnv, seedPoi, seedUser, seedTrip } from './helpers';
 import { createApi, type Api } from './http';
-import { mintToken, companionToken, cleanupFavorites, TP_REQUEST_CLIENT_ID } from './favorites-http';
+import { mintToken, companionToken, cleanupFavorites } from './favorites-http';
 import type { Env } from '../../src/env';
 
 const PREFIX = 'favget-';
@@ -26,17 +26,16 @@ const URL_BASE = 'https://test.com/api/poi-favorites';
 let db: D1Database;
 let env: Env;
 let api: Api;
-const requestIds: number[] = [];
 
 beforeAll(async () => {
   db = await createTestDb();
-  env = mockEnv(db, { TP_REQUEST_CLIENT_ID });
+  env = mockEnv(db);
   api = createApi({ env });
   await seedUser(db, SUBMITTER_EMAIL);
 });
 
 afterAll(async () => {
-  await cleanupFavorites(db, PREFIX, requestIds);
+  await cleanupFavorites(db, PREFIX);
   await disposeMiniflare();
 });
 
@@ -62,7 +61,7 @@ describe('GET /api/poi-favorites — §7.1 V2 user / anonymous', () => {
   });
 
   // v2.29.0: 「contextual trip_pois usage」test removed — trip_pois table DROPPED。
-  // usage 來源改為 trip_entry_pois + trip_days.hotel_poi_id（測在其他 it 涵蓋）。
+  // usage 來源改為 trip_entry_pois（測在其他 it 涵蓋）。
 
   it('anonymous（無 auth）→ 401，不洩漏任何收藏', async () => {
     // 原本直呼 handler（auth = null）得到 200 + []；走 HTTP 邊界後 middleware 先擋下，
@@ -82,18 +81,6 @@ describe('GET /api/poi-favorites — §7.1 V2 user / anonymous', () => {
     expect(data).toEqual([]);
   });
 
-  it('受限 token（restrict_trip）→ 403，不可列舉 owner 跨 trip 收藏（containment 回歸；security-auditor HIGH）', async () => {
-    // v2.55.56 downscoped token user_id=owner；未擋則此 user-path 會列舉 owner 全跨 trip 收藏。
-    const email = `${PREFIX}restrict@test.com`;
-    const userId = await seedUser(db, email);
-    const poiR = await seedPoi(db, { name: `${PREFIX}restrict GET POI` });
-    await db.prepare('INSERT INTO poi_favorites (user_id, poi_id) VALUES (?, ?)').bind(userId, poiR).run();
-
-    const bearer = await mintToken(env, { email, restrictTrip: 'some-trip' });
-    const resp = await api.get(URL_BASE, { bearer });
-    expect(resp.status).toBe(403);
-  });
-
   it('已軟刪除（deleted_at）的收藏不列出；多筆依 favorited_at 由新到舊', async () => {
     const email = `${PREFIX}soft@test.com`;
     const userId = await seedUser(db, email);
@@ -110,7 +97,7 @@ describe('GET /api/poi-favorites — §7.1 V2 user / anonymous', () => {
     expect(data.map((d) => d.poiId)).toEqual([poiNew, poiOld]);
   });
 
-  it('usages 列出自己行程中使用該 POI 的位置（entry 與住宿）', async () => {
+  it('usages 列出自己行程中使用該 POI 的位置', async () => {
     const email = `${PREFIX}usage@test.com`;
     const userId = await seedUser(db, email);
     const poi = await seedPoi(db, { name: `${PREFIX}usage POI` });
@@ -119,19 +106,14 @@ describe('GET /api/poi-favorites — §7.1 V2 user / anonymous', () => {
     const tripId = `${PREFIX}usage-trip`;
     await seedTrip(db, { id: tripId, owner: email });
     const day1 = await db.prepare('SELECT id FROM trip_days WHERE trip_id = ? AND day_num = 1').bind(tripId).first<{ id: number }>();
-    const day2 = await db.prepare('SELECT id FROM trip_days WHERE trip_id = ? AND day_num = 2').bind(tripId).first<{ id: number }>();
     const entry = await db.prepare('INSERT INTO trip_entries (day_id, sort_order) VALUES (?, 0) RETURNING id').bind(day1!.id).first<{ id: number }>();
     await db.prepare('INSERT INTO trip_entry_pois (entry_id, poi_id, sort_order) VALUES (?, ?, 1)').bind(entry!.id, poi).run();
-    await db.prepare('UPDATE trip_days SET hotel_poi_id = ? WHERE id = ?').bind(poi, day2!.id).run();
 
     const resp = await api.get(URL_BASE, { as: email });
     expect(resp.status).toBe(200);
     const data = await resp.json() as Array<{ poiId: number; usages: Array<{ tripId: string; dayNum: number; entryId: number | null }> }>;
     const usages = data.find((d) => d.poiId === poi)!.usages;
-    expect(usages).toHaveLength(2);
-    expect(usages.every((u) => u.tripId === tripId)).toBe(true);
-    expect(usages.find((u) => u.dayNum === 1)!.entryId).toBe(entry!.id);
-    expect(usages.find((u) => u.dayNum === 2)!.entryId).toBeNull();
+    expect(usages).toEqual([expect.objectContaining({ tripId, dayNum: 1, entryId: entry!.id })]);
   });
 
   it('cross-user data leak 防護：A 不能看到 B 私 trip 中收藏 POI 的 usages', async () => {

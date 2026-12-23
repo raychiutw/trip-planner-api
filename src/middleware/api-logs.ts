@@ -8,23 +8,27 @@
 import type { Context, MiddlewareHandler } from 'hono';
 import { AppError } from '../errors';
 import type { AppEnv } from '../env';
-import { alertAdminTelegram } from '../lib/alert';
+import { alertAdminTelegramThrottled } from '../lib/alert';
 
-export type ApiLogSource = 'scheduler' | 'companion' | 'service_token' | 'user_jwt' | 'anonymous';
+const UNHANDLED_ALERT_WINDOW_MS = 10 * 60_000;
+
+export type ApiLogSource = 'scheduler' | 'service_token' | 'user_jwt' | 'delegated' | 'anonymous';
 
 /**
  * 偵測 request source，用於 api_logs.source 欄位。
- * 優先順序: scheduler > companion > service_token／user_jwt（依已驗證的 auth）> anonymous。
+ * 優先順序: delegated > scheduler > service_token／user_jwt（依已驗證的 auth）> anonymous。
+ * delegated：委派憑證（ADR-0014，公開 MCP）。它是已驗證的身分，排最前面——第三方自己帶的
+ * X-Tripline-Source 不能把它偽裝成 scheduler。
  *
- * ⚠️ Trust boundary: scheduler／companion 是 **self-reported telemetry**（X-Tripline-Source、X-Request-Scope
+ * ⚠️ Trust boundary: scheduler 是 **self-reported telemetry**（X-Tripline-Source
  * 可被匿名呼叫端偽造），不是 auth decision；消費端不能單憑 source 做授權。
  * 舊入口用 CF-Access-Client-* 與 CF_Authorization cookie 判斷 service_token／user_jwt；新 api 沒有這兩者，
  * 改看路由 middleware 驗證後掛在 context 的 auth（service token → service_token，使用者 token → user_jwt）。
  * 帶了 Authorization 但驗證失敗（auth 為空）一律當 anonymous，與舊入口「偽造的 CF header 算 anonymous」一致。
  */
-export function detectSource(request: Request, auth?: { isServiceToken?: boolean } | null): ApiLogSource {
+export function detectSource(request: Request, auth?: { isServiceToken?: boolean; delegated?: unknown } | null): ApiLogSource {
+  if (auth?.delegated) return 'delegated';
   if (request.headers.get('X-Tripline-Source') === 'scheduler') return 'scheduler';
-  if (request.headers.get('X-Request-Scope') === 'companion') return 'companion';
   if (auth) return auth.isServiceToken ? 'service_token' : 'user_jwt';
   return 'anonymous';
 }
@@ -76,10 +80,14 @@ export const apiLogs: MiddlewareHandler<AppEnv> = async (c, next) => {
 
   // 非預期例外（不是 AppError）→ 即時 Telegram 告警（舊 v2.33.129 G5）。訊息只含 method/path/source/錯誤摘要。
   if (err && !(err instanceof AppError)) {
+    const kind = `${c.req.method} ${c.req.routePath}`;
     defer(c, () =>
-      alertAdminTelegram(
+      alertAdminTelegramThrottled(
         c.env,
-        `🚨 Tripline API 5xx unhandled\n${c.req.method} ${pathname}\nsource=${getSource()} duration=${duration}ms\nerror: ${(errorText ?? '').slice(0, 200)}`,
+        `alert5xx:${kind}`,
+        UNHANDLED_ALERT_WINDOW_MS,
+        (count) =>
+          `🚨 Tripline API 5xx unhandled\n${kind}\n${c.req.method} ${pathname}\nsource=${getSource()} duration=${duration}ms\n次數：${count}（自上一則告警起）\nerror: ${(errorText ?? '').slice(0, 200)}`,
       ),
     );
   }

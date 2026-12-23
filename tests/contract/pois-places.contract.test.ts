@@ -36,7 +36,7 @@ const ROUTES: Array<{ method: string; path: string; auth: 'required' | 'none'; b
   { method: 'post', path: '/api/poi-favorites', auth: 'required', body: true },
   { method: 'delete', path: '/api/poi-favorites/{id}', auth: 'required', body: false },
   { method: 'post', path: '/api/poi-favorites/{id}/add-to-trip', auth: 'required', body: true },
-  { method: 'get', path: '/api/poi-search', auth: 'none', body: false },
+  { method: 'get', path: '/api/poi-search', auth: 'required', body: false },
   { method: 'patch', path: '/api/pois/{id}', auth: 'required', body: true },
   { method: 'delete', path: '/api/pois/{id}', auth: 'required', body: false },
   { method: 'post', path: '/api/pois/{id}/enrich', auth: 'required', body: false },
@@ -164,24 +164,21 @@ describe('poi-favorites', () => {
     api.request(method, path, { ...opts, headers: { 'CF-Connecting-IP': IP, ...(opts?.headers ?? {}) } }).then((r) => hit(key(method, route), r));
   beforeEach(() => db.prepare('DELETE FROM rate_limit_buckets WHERE bucket_key LIKE ?').bind(`%${IP}`).run());
 
-  it('GET 列表 200（含收藏的 usages，飯店用途 entryId 為 null）', async () => {
+  it('GET 列表 200（含收藏的 usages）', async () => {
     const { poiId } = await seedFavorite(owner, 'list', '備註');
     const day = await db.prepare('SELECT id FROM trip_days WHERE trip_id = ? AND day_num = 1').bind(TRIP).first<{ id: number }>();
     const entry = await db.prepare('INSERT INTO trip_entries (day_id, sort_order) VALUES (?, 7001) RETURNING id').bind(day!.id).first<{ id: number }>();
     await db.prepare('INSERT INTO trip_entry_pois (entry_id, poi_id, sort_order) VALUES (?, ?, 1)').bind(entry!.id, poiId).run();
-    await db.prepare('UPDATE trip_days SET hotel_poi_id = ? WHERE trip_id = ? AND day_num = 2').bind(poiId, TRIP).run();
     const res = await req('GET', FAVS, FAVS, { as: owner });
     expect(res.status).toBe(200);
     const body = await res.json() as Array<{ usages: Array<{ entryId: number | null }> }>;
     expectContract(S.Pois_FavoriteListResponse, body);
-    const withUsage = body.find((b) => b.usages.length === 2)!;
-    expect(withUsage.usages.map((u) => u.entryId).sort()).toEqual([entry!.id, null].sort());
+    const withUsage = body.find((b) => b.usages.length === 1)!;
+    expect(withUsage.usages[0]!.entryId).toBe(entry!.id);
   });
-  it('GET 匿名 → 401（requireAuth）；受限 token → 403', async () => {
+  it('GET 匿名 → 401（requireAuth）', async () => {
     const anon = await req('GET', FAVS, FAVS, {});
     expect(anon.status).toBe(401); await apiErr(anon, 'AUTH_REQUIRED');
-    const restricted = await req('GET', FAVS, FAVS, { as: owner, restrictTrip: TRIP });
-    expect(restricted.status).toBe(403); await apiErr(restricted, 'PERM_DENIED');
   });
 
   it('POST 201（新建與重新啟用 soft-deleted 都是同一個形狀）', async () => {
@@ -198,12 +195,10 @@ describe('poi-favorites', () => {
     expectContract(S.Pois_FavoriteRow, await again.json());
     expect(userId).toBeTruthy();
   });
-  it('POST 400／401／403／404／409／429', async () => {
+  it('POST 400／401／404／409／429', async () => {
     await apiErr(await req('POST', FAVS, FAVS, { as: owner, json: { poiId: 'x' } }), 'DATA_VALIDATION');
     const anon = await req('POST', FAVS, FAVS, { json: { poiId: 1 } });
     expect(anon.status).toBe(401); await apiErr(anon, 'AUTH_REQUIRED');
-    const restricted = await req('POST', FAVS, FAVS, { as: owner, restrictTrip: TRIP, json: { poiId: 1 } });
-    expect(restricted.status).toBe(403); await apiErr(restricted, 'PERM_DENIED');
     const missing = await req('POST', FAVS, FAVS, { as: owner, json: { poiId: 987654 } });
     expect(missing.status).toBe(404); await apiErr(missing, 'DATA_NOT_FOUND');
     const poiId = await seedPoi(db, { name: 'pp-dup-poi' });
@@ -267,9 +262,8 @@ describe('poi-favorites', () => {
   });
 });
 
-describe('poi-search（公開）', () => {
-  const IP = '198.51.100.81';
-  const search = (qs: string, ip = IP, client: Api = api) => client.get(`${SEARCH}?${qs}`, { headers: { 'CF-Connecting-IP': ip } }).then((r) => hit(key('get', SEARCH), r));
+describe('poi-search', () => {
+  const search = (qs: string, as: string | null = owner, client: Api = api) => client.get(`${SEARCH}?${qs}`, as ? { as } : {}).then((r) => hit(key('get', SEARCH), r));
   const place = { id: 'ChIJ_pp_s', displayName: { text: 'PP 東京鐵塔' }, formattedAddress: '東京', location: { latitude: 35.6, longitude: 139.7 }, primaryType: 'tourist_attraction', rating: 4.4, businessStatus: 'OPERATIONAL', addressComponents: [{ shortText: 'JP', longText: '日本', types: ['country'] }] };
   it('200：未命中快取（含 nextPageToken）→ 再查一次命中快取', async () => {
     google.respond(() => jsonOk({ places: [place], nextPageToken: 'tok' }));
@@ -283,14 +277,16 @@ describe('poi-search（公開）', () => {
     const cb = await cached.json() as { nextPageToken: unknown };
     expectContract(S.Pois_SearchResponse, cb); expect(cb.nextPageToken).toBeNull();
   });
-  it('400／429／502／503', async () => {
+  it('400／401／429／502／503', async () => {
     await apiErr(await search('q=x'), 'DATA_VALIDATION');
-    await lockBucket(`poi-search:ip:${IP}2`);
-    const limited = await search('q=pp-limited', `${IP}2`);
+    const anon = await search('q=pp-anon', null);
+    expect(anon.status).toBe(401); await apiErr(anon, 'AUTH_REQUIRED');
+    await lockBucket(`poi-search:user:${userIdFor(stranger)}`);
+    const limited = await search('q=pp-limited', stranger);
     expect(limited.status).toBe(429); await apiErr(limited, 'RATE_LIMITED');
-    const noKey = await search('q=pp-nokey', `${IP}3`, noKeyApi()); expect(noKey.status).toBe(502); await apiErr(noKey, 'MAPS_UPSTREAM_FAILED');
+    const noKey = await search('q=pp-nokey', other, noKeyApi()); expect(noKey.status).toBe(502); await apiErr(noKey, 'MAPS_UPSTREAM_FAILED');
     await lockMaps();
-    try { const locked = await search('q=pp-locked', `${IP}4`); expect(locked.status).toBe(503); await apiErr(locked, 'MAPS_LOCKED'); } finally { await unlockMaps(); }
+    try { const locked = await search('q=pp-locked', other); expect(locked.status).toBe(503); await apiErr(locked, 'MAPS_LOCKED'); } finally { await unlockMaps(); }
   });
 });
 
@@ -367,6 +363,20 @@ describe('pois', () => {
     expect(up.status).toBe(502); await apiErr(up, 'MAPS_UPSTREAM_FAILED');
     await lockMaps();
     try { const locked = await req('POST', ENR, `/api/pois/${withPlace}/enrich`, { bearer: ops }); expect(locked.status).toBe(503); await apiErr(locked, 'MAPS_LOCKED'); } finally { await unlockMaps(); }
+  });
+
+  it('enrich 429：帳號重新檢查超過頻率上限', async () => {
+    const withPlace = await seedTripPoi('enrich-rl', 'ChIJ_rl');
+    const key = `poi-enrich:user:${userIdFor(owner)}`;
+    await lockBucket(key);
+    try {
+      const limited = await req('POST', ENR, `/api/pois/${withPlace}/enrich?tripId=${TRIP}`, { as: owner });
+      expect(limited.status).toBe(429);
+      expect(limited.headers.get('Retry-After')).toBeTruthy();
+      await apiErr(limited, 'SYS_RATE_LIMIT');
+    } finally {
+      await db.prepare('DELETE FROM rate_limit_buckets WHERE bucket_key = ?').bind(key).run();
+    }
   });
 
   it('find-or-create 200（新建與命中既有都回 200 + { id }）／400／401', async () => {

@@ -1,10 +1,25 @@
 /**
  * POST /api/oauth/token — RFC 6749 token endpoint（拆分 T9）。
  * grant：authorization_code(+PKCE)、refresh_token（輪替＋reuse 偵測）、client_credentials。
+ * CIMD client（#113）：client_id 是 metadata document 網址，視為 public client；MCP grant 的 token 綁 `resource`
+ * （RFC 8707，不符回 invalid_target），access token 1 小時、refresh token 閒置 90 天（見 token-lifecycle.ts）。
+ * 不開 CORS：Claude 等 MCP client 從伺服器端或原生程式呼叫，不經瀏覽器。
  * 錯誤用 RFC 6749 §5.2 扁平形狀。沒有 password grant。
+ *
+ * 每 IP 額度（#115）：已快取（oauth_cimd_clients 未過期）的 CIMD client 計入 `oauth-token:cimd-ip:<sha256(client_id)>:<ip>`
+ * （300／分、鎖 60 秒），不檢查也不計入嚴格的 `oauth-token:ip:<ip>`；其餘（預先註冊的 client、未快取或快取過期的 CIMD 網址、
+ * 格式錯誤的請求）照舊計入嚴格額度（50／分、鎖 5 分鐘）。「已快取」只讀快取列、與 bucket 讀取同一次往返，在任何對外抓取之前判斷；
+ * 未快取的網址會觸發抓取，所以必須留在嚴格額度。冒用已快取的 client_id 只會用掉攻擊者自己 IP 的那一格。
+ * 已快取的 CIMD client 另計「每 IP 合計」`oauth-token:cimd-ip-total:<ip>`（1000／分、鎖 60 秒）：攻擊者自架多份 CIMD 文件、
+ * 先讓它們進快取，就能把寬鬆額度乘上文件數；合計上限把這個放大封頂。兩格都要通過才放行，也都在同一次 batch 讀取。
+ * 429 依額度種類記成 security event（rate_limited，reason：oauth_token_ip／oauth_token_cimd_client_ip／oauth_token_cimd_ip_total）。
  *
  * 順序刻意：per-IP rate limit 最先（便宜地擋掉 PBKDF2 放大攻擊與垃圾請求）→ 解析 → grant／client 檢查 →
  * 確認 client 存在後才計 per-client 配額（未知 client 不寫 DB）→ confidential 驗 secret。
+ *
+ * per-client 配額的 bucket（tokenClientBucketKey）：預先註冊的 client 以 client_id 計；CIMD client 的 client_id 是
+ * 所有使用者共用的公開網址，以它計的話任何人送 100 次垃圾請求就能鎖住所有使用者的 refresh，正常流量也會撞到，
+ * 所以改以這次請求帶的 code／refresh token（雜湊）計：每個使用者的授權各自一個 bucket。
  */
 import type { Hono } from 'hono';
 import type { AppEnv } from '../env';
@@ -19,7 +34,10 @@ import { D1Adapter } from '../lib/oauth-d1-adapter';
 import { parseAllowedScopes, readBodyText } from '../lib/oauth-request';
 import { verifyPassword } from '../lib/password';
 import { bucketSelect, bumpRateLimit, clientIp, evaluateBucket, RATE_LIMITS } from '../lib/rate-limit';
-import { SERVICE_ACCESS_TOKEN_TTL_SEC, USER_ACCESS_TOKEN_TTL_SEC, exchangeAuthorizationCode, rotateRefreshToken } from '../lib/token-lifecycle';
+import { SERVICE_ACCESS_TOKEN_TTL_SEC, exchangeAuthorizationCode, rotateRefreshToken } from '../lib/token-lifecycle';
+import { CIMD_ALLOWED_SCOPES, isCimdClientId, loadCimdClient } from '../lib/oauth-server/cimd';
+import { sha256Base64Url } from '../lib/crypto';
+import { cimdEnabled } from '../lib/oauth-server/authorization-server-metadata';
 
 interface ClientAppRow {
   client_id: string;
@@ -71,6 +89,17 @@ function tokenJson(body: Record<string, unknown>): Response {
   return new Response(JSON.stringify(body), { headers: NO_STORE });
 }
 
+/**
+ * per-client 配額的 bucket key（空字串＝不計）。預先註冊的 client：`oauth-token:<client_id>`（維持原行為）。
+ * CIMD client：`oauth-token:cimd:<sha256(code 或 refresh token)>`。bucket key 會存進 rate_limit_buckets，只放雜湊、不放明文。
+ * 沒帶 code／refresh token 的 CIMD 請求必定 invalid_request，不計（垃圾請求由 per-IP 配額擋）。
+ */
+async function tokenClientBucketKey(clientId: string, cimd: boolean, body: Record<string, string>): Promise<string> {
+  if (!cimd) return `oauth-token:${clientId}`;
+  const grant = body.grant_type === 'refresh_token' ? body.refresh_token : body.grant_type === 'authorization_code' ? body.code : undefined;
+  return grant ? `oauth-token:cimd:${await sha256Base64Url(`${body.grant_type}:${grant}`)}` : '';
+}
+
 function parseScopes(raw: string | undefined): string[] {
   return (raw ?? '').split(/\s+/).filter(Boolean);
 }
@@ -106,7 +135,7 @@ async function handleToken(c: Ctx, track: <T>(p: Promise<T>) => Promise<T>, defe
     const { DB } = c.env;
     const request = c.req.raw;
 
-    const ipKey = `oauth-token:ip:${clientIp(request)}`;
+    const ip = clientIp(request);
     // body 解析不碰 D1，提前到限流檢查之前，才能把「IP 桶、client、client 桶」三個讀取併成一次往返。
     // 限流檢查的結果仍然最先生效（被鎖的 IP 一律 429，與 body 內容無關）。
     const body = await parseBody(request);
@@ -120,21 +149,48 @@ async function handleToken(c: Ctx, track: <T>(p: Promise<T>) => Promise<T>, defe
     const gateOk = !!body && grantOk && !!clientId
       && mobileClientAllowed(c.env, request, clientId, grantType === 'authorization_code' ? (body.redirect_uri ?? undefined) : undefined);
 
-    const clientKey = clientId ? `oauth-token:${clientId}` : '';
-    const reads = [bucketSelect(DB, ipKey)];
+    const isCimd = !!clientId && isCimdClientId(clientId) && cimdEnabled(c.env);
+    const clientKey = gateOk ? await tokenClientBucketKey(clientId!, isCimd, body!) : '';
+    const strictIpKey = `oauth-token:ip:${ip}`;
+    const cimdIpKey = isCimd ? `oauth-token:cimd-ip:${await sha256Base64Url(clientId!)}:${ip}` : '';
+    const cimdIpTotalKey = `oauth-token:cimd-ip-total:${ip}`;
+    const reads = [bucketSelect(DB, strictIpKey)];
+    if (isCimd) {
+      reads.push(
+        DB.prepare('SELECT expires_at FROM oauth_cimd_clients WHERE client_id = ?').bind(clientId),
+        bucketSelect(DB, cimdIpKey),
+        bucketSelect(DB, cimdIpTotalKey),
+      );
+    }
     if (gateOk) {
       reads.push(
         DB.prepare('SELECT client_id, client_type, client_secret_hash, status, allowed_scopes FROM client_apps WHERE client_id = ?').bind(clientId),
         bucketSelect(DB, clientKey),
       );
     }
-    const [ipRows, clientRows, clientBucketRows] = (await DB.batch(reads)).map((r) => (r.results ?? []) as never[]);
+    const results = (await DB.batch(reads)).map((r) => (r.results ?? []) as never[]);
+    const strictIpRows = results.shift()!;
+    const [cimdCacheRows, cimdIpRows, cimdIpTotalRows] = isCimd ? [results.shift()!, results.shift()!, results.shift()!] : [[], [], []];
+    const [clientRows, clientBucketRows] = results;
 
-    const ipCheck = evaluateBucket(ipRows![0], RATE_LIMITS.OAUTH_TOKEN_PER_IP);
-    if (!ipCheck.ok) {
-      return buildRateLimitResponse(ipCheck.retryAfter ?? 60, { error: 'rate_limited', error_description: 'Too many token requests from this IP' });
+    // 已快取且未過期才算；過期的列會觸發重抓，視同未快取
+    const cimdCached = isCimd && ((cimdCacheRows[0] as { expires_at: number } | undefined)?.expires_at ?? 0) > Date.now();
+    // 嚴格額度不記 client_id：未經驗證的任意字串不寫進稽核；已快取的 CIMD client_id 是抓取驗證過的網址，可以記
+    const ipBuckets = cimdCached
+      ? [
+          { key: cimdIpKey, row: cimdIpRows[0], config: RATE_LIMITS.OAUTH_TOKEN_CIMD_CLIENT_IP, reason: 'oauth_token_cimd_client_ip', clientId: clientId! },
+          { key: cimdIpTotalKey, row: cimdIpTotalRows[0], config: RATE_LIMITS.OAUTH_TOKEN_CIMD_IP_TOTAL, reason: 'oauth_token_cimd_ip_total', clientId: clientId! },
+        ]
+      : [{ key: strictIpKey, row: strictIpRows[0], config: RATE_LIMITS.OAUTH_TOKEN_PER_IP, reason: 'oauth_token_ip', clientId: null }];
+    for (const b of ipBuckets) {
+      const check = evaluateBucket(b.row, b.config);
+      if (!check.ok) {
+        defer(() => recordSecurityEvent(c.env, request, { kind: 'rate_limited', reason: b.reason, clientId: b.clientId }));
+        return buildRateLimitResponse(check.retryAfter ?? 60, { error: 'rate_limited', error_description: 'Too many token requests from this IP' });
+      }
     }
-    track(bumpRateLimit(DB, ipKey, RATE_LIMITS.OAUTH_TOKEN_PER_IP));
+    // 全部通過才計數：被擋的請求不消耗任何一格
+    for (const b of ipBuckets) track(bumpRateLimit(DB, b.key, b.config));
 
     if (!body) return oauthError('invalid_request', 'Malformed or oversized request body');
     if (!grantOk) {
@@ -143,14 +199,22 @@ async function handleToken(c: Ctx, track: <T>(p: Promise<T>) => Promise<T>, defe
     if (!clientId) return oauthError('invalid_client', 'Missing client_id');
     if (!gateOk) return oauthError('invalid_client', MOBILE_GATE_MESSAGE);
 
-    const client = clientRows![0] as ClientAppRow | undefined;
+    // CIMD client（client_id 是 metadata document 網址，#113）：不在 client_apps，取文件（快取或抓取）；一律 public client
+    let client = clientRows![0] as ClientAppRow | undefined;
+    if (!client && isCimd) {
+      const cimd = await loadCimdClient(DB, clientId, { request, purpose: 'token' });
+      if (cimd) client = { client_id: clientId, client_type: 'public', client_secret_hash: null, status: 'active', allowed_scopes: JSON.stringify(CIMD_ALLOWED_SCOPES) };
+    }
     if (!client || client.status !== 'active') return oauthError('invalid_client', 'Unknown or inactive client_id', 401);
 
-    const clientCheck = evaluateBucket(clientBucketRows![0], RATE_LIMITS.OAUTH_TOKEN);
-    if (!clientCheck.ok) {
-      return buildRateLimitResponse(clientCheck.retryAfter ?? 60, { error: 'rate_limited', error_description: 'Too many token requests for this client' });
+    if (clientKey) {
+      const clientCheck = evaluateBucket(clientBucketRows![0], RATE_LIMITS.OAUTH_TOKEN);
+      if (!clientCheck.ok) {
+        defer(() => recordSecurityEvent(c.env, request, { kind: 'rate_limited', reason: 'oauth_token_client', clientId }));
+        return buildRateLimitResponse(clientCheck.retryAfter ?? 60, { error: 'rate_limited', error_description: 'Too many token requests for this client' });
+      }
+      track(bumpRateLimit(DB, clientKey, RATE_LIMITS.OAUTH_TOKEN));
     }
-    track(bumpRateLimit(DB, clientKey, RATE_LIMITS.OAUTH_TOKEN));
 
     if (client.client_type === 'confidential') {
       if (!clientSecret || !client.client_secret_hash) return oauthError('invalid_client', 'client_secret required for confidential client', 401);
@@ -225,8 +289,8 @@ async function handleToken(c: Ctx, track: <T>(p: Promise<T>) => Promise<T>, defe
     return tokenJson({
       access_token: result.tokens.access_token,
       refresh_token: result.tokens.refresh_token,
-      token_type: dpopJkt ? 'DPoP' : 'Bearer',
-      expires_in: USER_ACCESS_TOKEN_TTL_SEC,
+      token_type: result.dpopBound ? 'DPoP' : 'Bearer',
+      expires_in: result.expiresIn,
       scope: result.scopes.join(' '),
       ...(idToken ? { id_token: idToken } : {}),
     });

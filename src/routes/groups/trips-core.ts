@@ -1,9 +1,8 @@
 import type { OpenAPIHono } from '@hono/zod-openapi';
 import type { AppEnv } from '../../env';
 import { legacyRoute } from '../../legacy';
-import { ApiError } from '../../schemas/common';
+import { ApiError, MapsUnavailableError } from '../../schemas/common';
 import * as S from '../../schemas/trips-core';
-import { AiConsentGated403 } from '../../schemas/account';
 import { onRequestGet as myTripsGet } from '../handlers/my-trips';
 import { onRequestGet as tripsGet, onRequestPost as tripsPost } from '../handlers/trips';
 import { onRequestGet as tripGet, onRequestPut as tripPut, onRequestDelete as tripDelete } from '../handlers/trips/@id';
@@ -11,8 +10,7 @@ import { onRequestPut as archivePut, onRequestDelete as archiveDelete } from '..
 import { onRequestGet as auditGet } from '../handlers/trips/@id/audit';
 import { onRequestPost as rollbackPost } from '../handlers/trips/@id/audit/@aid/rollback';
 import { onRequestPost as importPost } from '../handlers/trips/import';
-import { onRequestGet as healthCheckGet, onRequestPost as healthCheckPost } from '../handlers/trips/@id/health-check';
-import { onRequestGet as tripAiAuthorizationGet } from '../handlers/trips/@id/ai-authorization';
+import { onRequestGet as healthCheckGet, onRequestPut as healthCheckPut } from '../handlers/trips/@id/health-check';
 import { onRequestGet as healthGet } from '../handlers/trips/@id/health';
 import { onRequestPost as recomputePost } from '../handlers/trips/@id/recompute-travel';
 import { onRequestPatch as segmentPatch } from '../handlers/trips/@id/segments/@sid';
@@ -35,7 +33,7 @@ export function registerTripsCoreRoutes(app: OpenAPIHono<AppEnv>): void {
   legacyRoute(app, {
     method: 'get', path: '/api/my-trips', auth: 'required', handler: myTripsGet, summary: '我的行程列表',
     docs: { responses: {
-      200: { description: '呼叫者有 trip_permissions 的行程摘要（受限 token 只會看到自己那一個行程）', schema: S.Trips_MyTripList },
+      200: { description: '呼叫者有 trip_permissions 的行程摘要', schema: S.Trips_MyTripList },
       401: E.unauthorized,
     } },
   });
@@ -51,9 +49,9 @@ export function registerTripsCoreRoutes(app: OpenAPIHono<AppEnv>): void {
     method: 'post', path: '/api/trips', auth: 'required', handler: tripsPost, summary: '建立行程',
     docs: { body: S.Trips_CreateBody, responses: {
       201: { description: '建立成功；行程 ID 由伺服器產生，請讀回應的 tripId', schema: S.Trips_CreateResult },
-      400: E.badRequest,
+      400: { description: 'DATA_VALIDATION：缺必填欄位、日期不合法、超過天數或目的地上限，或行程數已達上限（每帳號 1000，與匯入相同）', schema: ApiError },
       401: E.unauthorized,
-      403: { description: '受限 token（tp-request downscope）不可建立行程', schema: ApiError },
+      429: { description: 'SYS_RATE_LIMIT：per-IP（經 MCP 時為 per-credential）／per-user 額度用盡（附 Retry-After）', schema: ApiError },
     } },
   });
   legacyRoute(app, {
@@ -62,7 +60,7 @@ export function registerTripsCoreRoutes(app: OpenAPIHono<AppEnv>): void {
       201: { description: '匯入成功，建立一個新行程', schema: S.Trips_ImportResult },
       400: { description: '檔案過大（512KB）、不是 JSON、格式版本不符、內容超過上限、缺名稱，或行程數已達上限', schema: ApiError },
       401: E.unauthorized,
-      403: { description: '受限 token 不可匯入', schema: ApiError },
+      429: { description: 'SYS_RATE_LIMIT：per-IP（經 MCP 時為 per-credential）／per-user 額度用盡（附 Retry-After），與新建行程同數值、額度分開計', schema: ApiError },
     } },
   });
 
@@ -71,17 +69,18 @@ export function registerTripsCoreRoutes(app: OpenAPIHono<AppEnv>): void {
     docs: { responses: {
       200: { description: '行程本體與目的地。已發布行程可匿名讀；未發布需為成員', schema: S.Trips_Trip },
       401: { description: '帶了無效的 bearer', schema: ApiError },
-      403: { description: '未發布且呼叫者不是成員（匿名亦同），或 token scope／受限行程不符', schema: ApiError },
+      403: { description: '未發布且呼叫者不是成員（匿名亦同），或 token scope 不符', schema: ApiError },
       404: E.notFound,
     } },
   });
   legacyRoute(app, {
     method: 'put', path: '/api/trips/:id', auth: 'required', handler: tripPut, summary: '更新行程',
     docs: { body: S.Trips_UpdateBody, responses: {
-      200: { description: '更新成功', schema: S.Trips_Ok },
+      200: { description: '更新成功', schema: S.Trips_UpdateResult },
       400: { description: 'lang／data_source 不合法、destinations 超過 30 筆、或沒有任何可更新的欄位', schema: ApiError },
       401: E.unauthorized,
       403: { description: '沒有此行程的寫入權限（viewer、非成員、scope 不足皆是）', schema: ApiError },
+      409: { description: 'expectedVersion 與目前版本不符（STALE_ENTRY）', schema: ApiError },
     } },
   });
   legacyRoute(app, {
@@ -89,7 +88,7 @@ export function registerTripsCoreRoutes(app: OpenAPIHono<AppEnv>): void {
     docs: { responses: {
       200: { description: '已刪除（相關資料以 FK cascade 清除）', schema: S.Trips_Ok },
       401: E.unauthorized,
-      403: { description: '僅行程擁有者可刪除；受限 token 不可刪除', schema: ApiError },
+      403: { description: '僅行程擁有者可刪除', schema: ApiError },
       404: E.notFound,
     } },
   });
@@ -99,7 +98,7 @@ export function registerTripsCoreRoutes(app: OpenAPIHono<AppEnv>): void {
     docs: { responses: {
       200: { description: '已封存（已封存則維持原封存時間）', schema: S.Trips_ArchiveResult },
       401: E.unauthorized,
-      403: { description: '僅擁有者可封存；受限 token 或缺 trips:write scope 不可', schema: ApiError },
+      403: { description: '僅擁有者可封存；缺 trips:write scope 不可', schema: ApiError },
       404: E.notFound,
     } },
   });
@@ -108,7 +107,7 @@ export function registerTripsCoreRoutes(app: OpenAPIHono<AppEnv>): void {
     docs: { responses: {
       200: { description: '已取消封存（archivedAt 為 null）', schema: S.Trips_ArchiveResult },
       401: E.unauthorized,
-      403: { description: '僅擁有者可取消封存；受限 token 或缺 trips:write scope 不可', schema: ApiError },
+      403: { description: '僅擁有者可取消封存；缺 trips:write scope 不可', schema: ApiError },
       404: E.notFound,
     } },
   });
@@ -143,21 +142,12 @@ export function registerTripsCoreRoutes(app: OpenAPIHono<AppEnv>): void {
     } },
   });
   legacyRoute(app, {
-    method: 'get', path: '/api/trips/:id/ai-authorization', auth: 'required', handler: tripAiAuthorizationGet, summary: '行程擁有者的 AI 授權狀態',
-    docs: { responses: {
-      200: { description: '行程擁有者是否已授權 Tripline AI（簽發 token 查的是擁有者，不是登入者）；isOwner 表示登入者是否就是擁有者。只回布林', schema: S.Trips_AiAuthorizationStatus },
+    method: 'put', path: '/api/trips/:id/health-check', auth: 'required', handler: healthCheckPut, summary: '寫入行程健檢報告',
+    docs: { body: S.Trips_HealthReportSave, responses: {
+      200: { description: '已取代為最新的健檢報告（status=completed）；委派憑證寫入時帶來源 Bot 名稱', schema: S.Trips_HealthCheckTriggerResult },
+      400: { description: 'findings 格式不正確（DATA_VALIDATION），整份不寫入', schema: ApiError },
       401: E.unauthorized,
-      403: { description: '沒有此行程的讀取權限', schema: ApiError },
-    } },
-  });
-  legacyRoute(app, {
-    method: 'post', path: '/api/trips/:id/health-check', auth: 'required', handler: healthCheckPost, summary: '觸發行程健檢',
-    docs: { responses: {
-      200: { description: '30 秒內已有 pending 的健檢，直接回傳該報告（未建立新的）', schema: S.Trips_HealthCheckTriggerResult },
-      202: { description: '已建立新的健檢請求（pending），結果非同步產生', schema: S.Trips_HealthCheckTriggerResult },
-      401: E.unauthorized,
-      403: AiConsentGated403,
-      422: { description: '行程沒有任何景點（TRIP_EMPTY）', schema: ApiError },
+      403: { description: '只接受委派憑證（Bot），第一方 session 一律拒絕；或沒有此行程的寫入權限、委派憑證缺 trips:write、行程不在行程範圍內（PERM_DENIED）', schema: ApiError },
     } },
   });
   legacyRoute(app, {
@@ -172,13 +162,13 @@ export function registerTripsCoreRoutes(app: OpenAPIHono<AppEnv>): void {
   legacyRoute(app, {
     method: 'post', path: '/api/trips/:id/recompute-travel', auth: 'required', handler: recomputePost, summary: '重算交通',
     docs: { query: S.Trips_RecomputeQuery, responses: {
-      200: { description: '重算完成（個別段落失敗記在 errorsDetail，不影響整體 200）', schema: S.Trips_RecomputeResult },
+      200: { description: '本次重算完成（個別段落失敗記在 errorsDetail，不影響整體 200）；有 nextFrom 代表還沒算完，要帶 from 續算', schema: S.Trips_RecomputeResult },
       400: E.badRequest,
       401: E.unauthorized,
       403: { description: '沒有此行程的寫入權限', schema: ApiError },
       429: { description: '單一帳號重算交通超過頻率上限（SYS_RATE_LIMIT，帶 Retry-After 等待秒數）', schema: ApiError },
       502: { description: '伺服器未設定 GOOGLE_MAPS_API_KEY（MAPS_UPSTREAM_FAILED）', schema: ApiError },
-      503: { description: '本月 Google API 配額已用完（MAPS_LOCKED）', schema: ApiError },
+      503: { description: 'Google Maps 已被 kill switch 鎖定（MAPS_LOCKED）；本月路線額度已用完（MAPS_QUOTA_EXHAUSTED，reason=monthly_limit；剩餘額度不足一頁時不回 503，改只算扣得到的段數並回 nextFrom）；或頁中途 Google 回額度錯誤（MAPS_QUOTA_EXHAUSTED，reason=upstream_rate_limit，已算好的段照常寫入，帶 nextFrom 時於 resumeAt 後以 from=nextFrom 續算）', schema: MapsUnavailableError },
     } },
   });
 
@@ -187,7 +177,7 @@ export function registerTripsCoreRoutes(app: OpenAPIHono<AppEnv>): void {
     docs: { responses: {
       200: { description: '行程所有交通段（依天數與景點順序）。已發布行程可匿名讀', schema: S.Trips_SegmentList },
       401: { description: '帶了無效的 bearer', schema: ApiError },
-      403: { description: '未發布且呼叫者不是成員，或 token scope／受限行程不符', schema: ApiError },
+      403: { description: '未發布且呼叫者不是成員，或 token scope 不符', schema: ApiError },
       404: E.notFound,
     } },
   });
@@ -199,6 +189,8 @@ export function registerTripsCoreRoutes(app: OpenAPIHono<AppEnv>): void {
       401: E.unauthorized,
       403: { description: '沒有此行程的寫入權限', schema: ApiError },
       404: { description: 'from／to entry 不屬於此行程', schema: ApiError },
+      429: { description: '需要重算交通時間時，單一帳號超過頻率上限（SYS_RATE_LIMIT，帶 Retry-After 等待秒數）；手填分鐘與 noTravel 不計', schema: ApiError },
+      503: { description: '需要重算交通時間時，Google Maps 已被手動停用（MAPS_LOCKED）或路線額度用完（MAPS_QUOTA_EXHAUSTED，附 reason／resumeAt／resumeDate）；交通段不變。其他 Google 失敗不回 503，改保留舊值', schema: MapsUnavailableError },
     } },
   });
   legacyRoute(app, {
@@ -210,6 +202,8 @@ export function registerTripsCoreRoutes(app: OpenAPIHono<AppEnv>): void {
       403: { description: '沒有此行程的寫入權限', schema: ApiError },
       404: { description: '找不到此 segment（或不屬於該行程）', schema: ApiError },
       409: { description: 'expectedVersion 與目前版本不符（STALE_ENTRY）', schema: ApiError },
+      429: { description: '需要重算交通時間時，單一帳號超過頻率上限（SYS_RATE_LIMIT，帶 Retry-After 等待秒數）；手填分鐘與 noTravel 不計', schema: ApiError },
+      503: { description: '需要重算交通時間時，Google Maps 已被手動停用（MAPS_LOCKED）或路線額度用完（MAPS_QUOTA_EXHAUSTED，附 reason／resumeAt／resumeDate）；交通段不變。其他 Google 失敗不回 503，改保留舊值', schema: MapsUnavailableError },
     } },
   });
 }

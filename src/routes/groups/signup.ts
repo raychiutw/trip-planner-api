@@ -100,7 +100,8 @@ export function registerSignupRoutes(app: OpenAPIHono<AppEnv>): void {
       responses: {
         201: { description: '已複製成新行程（published=0，只帶分享開放的筆記區塊）', schema: S.Signup_CloneResult },
         401: { description: '未帶有效 bearer token', schema: ApiError },
-        ...flatShareErrors,
+        404: { description: 'DATA_NOT_FOUND：token 不存在／已撤銷／已過期（三者回應一致，刻意不可區分）', schema: ApiError },
+        429: { description: 'SYS_RATE_LIMIT：per-IP／per-user 額度用盡（附 Retry-After）', schema: ApiError },
       },
     },
   });

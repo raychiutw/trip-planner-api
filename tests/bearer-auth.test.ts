@@ -5,6 +5,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { createApp } from '../src/app';
 import { bearerAuth, requireAuth, optionalAuth } from '../src/auth';
+import { hasTripScope } from '../src/lib/permissions';
 import type { Env } from '../src/env';
 import type { AuthData } from '../src/types';
 import { createD1 } from './support/d1';
@@ -49,12 +50,14 @@ describe('合法 token', () => {
     expect(auth).toMatchObject({ userId: null, isServiceToken: true, email: 'service:cron', scopes: ['ops:read'] });
   });
 
-  it('restrict_trip 帶進 restrictTrip；第一方 client 標記 isFirstPartyClient', async () => {
+  it('舊版「限單一行程」token（payload 仍帶 restrict_trip）不再被特別對待：不帶任何豁免，且對行程 fail closed', async () => {
     seedUser();
-    seedToken('tok-r', { client_id: 'tripline-tp-request', user_id: 'u1', scopes: [], grantId: 'g3', restrict_trip: 'trip-9' });
-    expect(await (await get('/priv/me', 'Bearer tok-r')).json()).toMatchObject({ restrictTrip: 'trip-9', isFirstPartyClient: true });
-    seedToken('tok-n', userToken);
-    expect(await (await get('/priv/me', 'Bearer tok-n')).json()).toMatchObject({ isFirstPartyClient: false });
+    seedToken('tok-r', { client_id: 'old-ai-client', user_id: 'u1', scopes: [], grantId: 'g3', restrict_trip: 'trip-9' });
+    const auth = await (await get('/priv/me', 'Bearer tok-r')).json() as AuthData;
+    expect(Object.keys(auth)).not.toContain('restrictTrip');
+    expect(Object.keys(auth)).not.toContain('isFirstPartyClient');
+    expect(hasTripScope(auth, 'trips:read')).toBe(false);
+    expect(hasTripScope(auth, 'trips:write')).toBe(false);
   });
 
   it('scheme 不分大小寫（RFC 7235）', async () => {

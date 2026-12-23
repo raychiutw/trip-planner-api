@@ -6,16 +6,8 @@
  * 而且多出任何未宣告的欄位都會失敗（見 tests/contract/support.ts）。
  * 另外記錄每條路由實際觸發過的狀態碼，最後一個測試要求「文件列出的每個狀態碼都有被觸發過」。
  */
-import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 
-// 文案是否填妥可切換：預設用真實（已填妥）文案；textReady.on=false 時在文案尾端放回一個占位符，模擬未填妥
-const textReady = vi.hoisted(() => ({ on: true }));
-vi.mock('../../src/lib/ai-data-consent-text', async (importOriginal) => {
-  const m = await importOriginal<typeof import('../../src/lib/ai-data-consent-text')>();
-  const unready = (x: any) => ({ ...x, sections: [...x.sections, { heading: '待填', items: ['{{CONTACT_EMAIL}}'] }] });
-  const texts = new Proxy(m.CONSENT_TEXTS, { get: (t, k) => (!textReady.on && typeof k === 'string' && t[k] ? unready(t[k]) : (t as any)[k]) });
-  return { ...m, CONSENT_TEXTS: texts };
-});
 import { createTestDb, disposeMiniflare } from '../baseline/setup';
 import { mockEnv, seedTrip, seedUser, userIdFor } from '../baseline/helpers';
 import { createApi, type Api, type RequestOptions } from '../baseline/http';
@@ -30,11 +22,9 @@ import { expectContract } from './support';
 
 // 受測的全部路由（OpenAPI 路徑寫法）與 legacyRoute 的 auth 模式
 const ROUTES: Array<[string, string, 'required' | 'optional']> = [
-  ['get', '/api/account/ai-authorization', 'required'],
-  ['post', '/api/account/ai-authorization', 'required'],
-  ['get', '/api/account/ai-data-consent', 'required'],
-  ['post', '/api/account/ai-data-consent', 'required'],
-  ['delete', '/api/account/ai-data-consent', 'required'],
+  ['get', '/api/account/access-tokens', 'required'],
+  ['post', '/api/account/access-tokens', 'required'],
+  ['delete', '/api/account/access-tokens/{id}', 'required'],
   ['get', '/api/account/connected-apps', 'required'],
   ['delete', '/api/account/connected-apps/{client_id}', 'required'],
   ['get', '/api/account', 'required'],
@@ -97,7 +87,6 @@ const TRIP = 'acct-trip';
 let ownerBearer: string;
 let strangerBearer: string;
 let thirdPartyBearer: string;
-let restrictedBearer: string;
 
 beforeAll(async () => {
   db = await createTestDb();
@@ -116,7 +105,6 @@ beforeAll(async () => {
   ownerBearer = (await sessionFor(db, OWNER)).bearer;
   strangerBearer = (await sessionFor(db, STRANGER)).bearer;
   thirdPartyBearer = (await sessionFor(db, OWNER, undefined, { clientId: 'acct-third-party' })).bearer;
-  restrictedBearer = (await sessionFor(db, OWNER, undefined, { restrictTrip: TRIP })).bearer;
 }, 30000);
 
 afterAll(async () => { await disposeMiniflare(); });
@@ -145,8 +133,8 @@ describe('/openapi.json 涵蓋 account 組每一條路由', () => {
       if (!responses['401']) problems.push(`${tag}：缺 401 文件`);
       const expectSecurity = auth === 'required' ? [{ bearerAuth: [] }] : [{ bearerAuth: [] }, {}];
       if (JSON.stringify(op.security) !== JSON.stringify(expectSecurity)) problems.push(`${tag}：security 與 auth=${auth} 不一致`);
-      if (['post', 'patch'].includes(method) && path !== '/api/account/ai-authorization' && !op.requestBody) {
-        // 這些寫入類路由沒有 body：POST ai-authorization、DELETE sessions；其餘一律要有
+      if (['post', 'patch'].includes(method) && !op.requestBody) {
+        // 沒有 body 的寫入類只有 DELETE sessions；POST／PATCH 一律要有
         problems.push(`${tag}：缺 requestBody`);
       }
     }
@@ -159,87 +147,44 @@ describe('/openapi.json 涵蓋 account 組每一條路由', () => {
   });
 });
 
-// ───────── ai-authorization ─────────
-
-describe('/api/account/ai-authorization', () => {
-  it('GET → 200 未授權；POST → 200 已授權；再 GET → true', async () => {
-    const g1 = await hit('/api/account/ai-authorization', 'get', '/api/account/ai-authorization', { bearer: ownerBearer });
-    expect(g1.status).toBe(200);
-    const b1 = await g1.json();
-    expectContract(S.Account_AiAuthorizationStatus, b1);
-    expect(b1).toEqual({ authorized: false });
-    const p = await hit('/api/account/ai-authorization', 'post', '/api/account/ai-authorization', { bearer: ownerBearer });
-    expect(p.status).toBe(200);
-    const pb = await p.json();
-    expectContract(S.Account_AiAuthorizationStatus, pb);
-    expect(pb).toEqual({ authorized: true });
-    const g2 = await api.get('/api/account/ai-authorization', { bearer: ownerBearer });
-    expect(await g2.json()).toEqual({ authorized: true });
-  });
-  it('未登入 → 401；第三方 client／受限 token → 403', async () => {
-    for (const m of ['get', 'post']) {
-      await expectApiError(await hit('/api/account/ai-authorization', m, '/api/account/ai-authorization'), 401, 'AUTH_REQUIRED');
-      await expectApiError(await hit('/api/account/ai-authorization', m, '/api/account/ai-authorization', { bearer: thirdPartyBearer }), 403, 'PERM_DENIED');
-    }
-  });
-});
-
-// ───────── ai-data-consent ─────────
-
-describe('/api/account/ai-data-consent', () => {
-  const R = '/api/account/ai-data-consent';
-  it('GET 200 none → POST 200 valid（重複冪等）→ DELETE 200 withdrawn（重複冪等）；回應符合文件 schema', async () => {
-    await db.prepare('DELETE FROM ai_data_consent_events WHERE user_id = ?').bind(userIdFor(OWNER)).run(); // seedUser 預設已同意，這裡要從 none 開始
-    const g = await hit(R, 'get', R, { bearer: ownerBearer });
-    expect(g.status).toBe(200);
-    const gb = await g.json();
-    expectContract(S.Account_AiDataConsentState, gb);
-    expect(gb).toMatchObject({ status: 'none', currentVersion: 'ai-data-v1', enforced: true });
-    for (let i = 0; i < 2; i++) {
-      const p = await hit(R, 'post', R, { bearer: ownerBearer, json: valid(S.Account_AiDataConsentBody, { version: 'ai-data-v1' }) });
-      expect(p.status).toBe(200);
-      const pb = await p.json();
-      expectContract(S.Account_AiDataConsentState, pb);
-      expect(pb).toMatchObject({ status: 'valid', acceptedVersion: 'ai-data-v1' });
-    }
-    for (let i = 0; i < 2; i++) {
-      const d = await hit(R, 'delete', R, { bearer: ownerBearer });
-      expect(d.status).toBe(200);
-      const db_ = await d.json();
-      expectContract(S.Account_AiDataConsentState, db_);
-      expect(db_).toMatchObject({ status: 'withdrawn', acceptedVersion: null });
-    }
-  });
-  it('POST 400（沒帶 version）／409 AI_CONSENT_VERSION_MISMATCH（未知版本，帶 currentVersion）', async () => {
-    invalid(S.Account_AiDataConsentBody, {});
-    await expectApiError(await hit(R, 'post', R, { bearer: ownerBearer, json: {} }), 400, 'DATA_VALIDATION');
-    const res = await hit(R, 'post', R, { bearer: ownerBearer, json: { version: 'ai-data-v999' } });
-    expect(res.status).toBe(409);
-    const b = await res.json();
-    expectContract(S.AiConsentVersionMismatchError, b);
-    expect((b as { error: { currentVersion: string } }).error.currentVersion).toBe('ai-data-v1');
-  });
-  it('POST 409 AI_CONSENT_NOT_READY：文案尚未填妥時不記錄同意（帶 currentVersion），GET／DELETE 不受影響', async () => {
-    textReady.on = false;
-    try {
-      const res = await hit(R, 'post', R, { bearer: strangerBearer, json: { version: 'ai-data-v1' } });
-      expect(res.status).toBe(409);
-      const b = await res.json();
-      expectContract(S.AiConsentNotReadyError, b);
-      expect((b as { error: { code: string; currentVersion: string } }).error).toMatchObject({ code: 'AI_CONSENT_NOT_READY', currentVersion: 'ai-data-v1' });
-      expect((await api.get(R, { bearer: strangerBearer })).status).toBe(200);
-    } finally { textReady.on = true; }
-  });
-  it('未登入 → 401；第三方 client／受限 token → 403 PERM_DENIED', async () => {
-    for (const m of ['get', 'post', 'delete']) {
-      const anon: RequestOptions = m === 'post' ? { json: { version: 'ai-data-v1' } } : {};
-      await expectApiError(await hit(R, m, R, anon), 401, 'AUTH_REQUIRED');
-      await expectApiError(await hit(R, m, R, { bearer: thirdPartyBearer, json: m === 'post' ? { version: 'ai-data-v1' } : undefined }), 403, 'PERM_DENIED');
-    }
-  });
-});
-
 // ───────── connected-apps ─────────
+
+describe('/api/account/access-tokens（存取權杖）', () => {
+  const R = '/api/account/access-tokens';
+  const RID = '/api/account/access-tokens/{id}';
+  it('POST 201（明文只此一次）→ GET 200 列表 → DELETE 200 → 再撤銷 404 ACCESS_TOKEN_NOT_FOUND', async () => {
+    const s = await sessionFor(db, 'acct-pat@test.com');
+    const created = await hit(R, 'post', R, { bearer: s.bearer, json: valid(S.Account_AccessTokenCreateBody, { name: 'MuseBot', scopes: ['trips:read'], tripRange: { kind: 'all' }, expiresInDays: 7 }) });
+    expect(created.status).toBe(201);
+    const body = await created.json() as { token: string; accessToken: { id: string } };
+    expectContract(S.Account_AccessTokenCreated, body);
+    const list = await hit(R, 'get', R, { bearer: s.bearer });
+    expect(list.status).toBe(200);
+    const listBody = await list.json();
+    expectContract(S.Account_AccessTokenList, listBody);
+    expect(JSON.stringify(listBody)).not.toContain(body.token);
+    const del = await hit(RID, 'delete', `${R}/${body.accessToken.id}`, { bearer: s.bearer });
+    expect(del.status).toBe(200);
+    expectContract(S.Account_AccessTokenRevoked, await del.json());
+    await expectApiError(await hit(RID, 'delete', `${R}/${body.accessToken.id}`, { bearer: s.bearer }), 404, 'ACCESS_TOKEN_NOT_FOUND');
+  });
+  it('POST 400（文件與 handler 都判定不合法）／409 ACCESS_TOKEN_LIMIT_REACHED', async () => {
+    const s = await sessionFor(db, 'acct-pat-limit@test.com');
+    for (const json of [{ name: '' }, { name: 'x', scopes: ['admin'] }, { name: 'x', expiresInDays: 0 }, { name: 'x', tripRange: { kind: 'selected', tripIds: [] } }, { name: 'x' }]) {
+      await expectApiError(await hit(R, 'post', R, { bearer: s.bearer, json: invalid(S.Account_AccessTokenCreateBody, json) }), 400, 'DATA_VALIDATION');
+    }
+    for (let i = 0; i < 10; i++) expect((await hit(R, 'post', R, { bearer: s.bearer, json: { name: `t${i}`, expiresInDays: 30 } })).status).toBe(201);
+    await expectApiError(await hit(R, 'post', R, { bearer: s.bearer, json: { name: 'over', expiresInDays: 30 } }), 409, 'ACCESS_TOKEN_LIMIT_REACHED');
+  });
+  it('未登入 → 401；第三方 client → 403', async () => {
+    await expectApiError(await hit(R, 'get', R), 401, 'AUTH_REQUIRED');
+    await expectApiError(await hit(R, 'post', R, { json: { name: 'x' } }), 401, 'AUTH_REQUIRED');
+    await expectApiError(await hit(RID, 'delete', `${R}/x`), 401, 'AUTH_REQUIRED');
+    await expectApiError(await hit(R, 'get', R, { bearer: thirdPartyBearer }), 403, 'PERM_DENIED');
+    await expectApiError(await hit(R, 'post', R, { bearer: thirdPartyBearer, json: { name: 'x' } }), 403, 'PERM_DENIED');
+    await expectApiError(await hit(RID, 'delete', `${R}/x`, { bearer: thirdPartyBearer }), 403, 'PERM_DENIED');
+  });
+});
 
 describe('/api/account/connected-apps', () => {
   it('GET 列出授權；DELETE 撤銷 → 200；再撤銷 → 404 CONSENT_NOT_FOUND', async () => {
@@ -368,9 +313,8 @@ describe('PATCH /api/account/profile', () => {
       await expectApiError(await hit('/api/account/profile', 'patch', '/api/account/profile', { bearer: ownerBearer, json }), 400, 'DATA_VALIDATION');
     }
   });
-  it('未登入 → 401；受限 token → 403 PERM_DENIED', async () => {
+  it('未登入 → 401', async () => {
     await expectApiError(await hit('/api/account/profile', 'patch', '/api/account/profile', { json: { displayName: 'a' } }), 401);
-    await expectApiError(await hit('/api/account/profile', 'patch', '/api/account/profile', { bearer: restrictedBearer, json: { displayName: 'a' } }), 403, 'PERM_DENIED');
   });
 });
 
@@ -559,10 +503,9 @@ describe('/api/permissions', () => {
     expect((body as Array<{ role: string }>).some((r) => r.role === 'owner')).toBe(true);
   });
 
-  it('GET 400 缺 tripId；403 非 owner／受限 token；404 行程不存在；401', async () => {
+  it('GET 400 缺 tripId；403 非 owner；404 行程不存在；401', async () => {
     await expectApiError(await hit('/api/permissions', 'get', '/api/permissions', { bearer: ownerBearer }), 400, 'DATA_VALIDATION');
     await expectApiError(await hit('/api/permissions', 'get', `/api/permissions?tripId=${TRIP}`, { bearer: strangerBearer }), 403, 'PERM_ADMIN_ONLY');
-    await expectApiError(await hit('/api/permissions', 'get', `/api/permissions?tripId=${TRIP}`, { bearer: restrictedBearer }), 403, 'PERM_DENIED');
     await expectApiError(await hit('/api/permissions', 'get', '/api/permissions?tripId=no-such-trip', { bearer: ownerBearer }), 404, 'DATA_NOT_FOUND');
     await expectApiError(await hit('/api/permissions', 'get', `/api/permissions?tripId=${TRIP}`), 401);
   });
@@ -599,7 +542,6 @@ describe('/api/permissions', () => {
     await expectApiError(await post({ email: 'not-an-email', tripId: TRIP }, ownerBearer), 400, 'DATA_VALIDATION');
     await expectApiError(await post({ email: 'a@b.com', tripId: TRIP }), 401);
     await expectApiError(await post({ email: 'a@b.com', tripId: TRIP }, strangerBearer), 403, 'PERM_ADMIN_ONLY');
-    await expectApiError(await post({ email: 'a@b.com', tripId: TRIP }, restrictedBearer), 403, 'PERM_DENIED');
     await expectApiError(await post({ email: 'a@b.com', tripId: 'no-such-trip' }, ownerBearer), 404, 'DATA_NOT_FOUND');
     // 未註冊的 email 需要 SESSION_SECRET 簽邀請 token；沒設定 → 500（細節不外洩）
     const res = await post({ email: 'acct-nosecret@test.com', tripId: TRIP }, ownerBearer, apiNoSecret);
@@ -608,6 +550,16 @@ describe('/api/permissions', () => {
     expectContract(ApiError, errBody);
     expect((errBody as { error: { code: string; detail?: string } }).error.code).toBe('SYS_INTERNAL');
     expect((errBody as { error: { detail?: string } }).error.detail).toBeUndefined();
+  });
+
+  it('POST 429：帳號寄邀請超過頻率上限', async () => {
+    const key = `invitation:user:${userIdFor(OWNER)}`;
+    await db.prepare('INSERT OR REPLACE INTO rate_limit_buckets (bucket_key, count, window_start, locked_until) VALUES (?, 20, ?, NULL)').bind(key, Date.now()).run();
+    try {
+      await expectApiError(await hit('/api/permissions', 'post', '/api/permissions', { bearer: ownerBearer, json: { email: 'acct-limited@test.com', tripId: TRIP } }), 429, 'SYS_RATE_LIMIT');
+    } finally {
+      await db.prepare('DELETE FROM rate_limit_buckets WHERE bucket_key = ?').bind(key).run();
+    }
   });
 
   /** 在 TRIP 上新增一個 member 並回傳 permission id。 */
@@ -727,14 +679,13 @@ describe('/api/invitations', () => {
     await expectApiError(await hit('/api/invitations/accept', 'post', '/api/invitations/accept', { bearer: inviteeB, json: { token: t } }), 410, 'INVITATION_ACCEPTED');
   });
 
-  it('POST /accept 錯誤：400／401／403（email 不符、受限 token）／410（無效、過期）／500', async () => {
+  it('POST /accept 錯誤：400／401／403（email 不符）／410（無效、過期）／500', async () => {
     const accept = (json: unknown, bearer?: string, client: Api = api) => hit('/api/invitations/accept', 'post', '/api/invitations/accept', { bearer, json }, client);
     await expectApiError(await accept(invalid(S.Account_InvitationAcceptBody, {}), inviteeB), 400, 'INVITATION_TOKEN_MISSING');
     await expectApiError(await accept({ token: 'x' }), 401, 'AUTH_REQUIRED');
     const forOther = token();
     await seedInvitation(db, { tripId: INV_TRIP, token: forOther, invitedEmail: 'acct-someone-else@test.com', invitedBy: INV_OWNER });
     await expectApiError(await accept({ token: forOther }, inviteeB), 403, 'INVITATION_EMAIL_MISMATCH');
-    await expectApiError(await accept({ token: forOther }, restrictedBearer), 403, 'PERM_DENIED');
     await expectApiError(await accept({ token: 'never-issued' }, inviteeB), 410, 'INVITATION_INVALID');
     const expired = token();
     await seedInvitation(db, { tripId: INV_TRIP, token: expired, invitedEmail: 'acct-exp2@test.com', invitedBy: INV_OWNER, expiresAt: '2000-01-01T00:00:00Z' });

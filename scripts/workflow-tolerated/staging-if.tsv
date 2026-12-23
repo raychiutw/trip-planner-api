@@ -1,0 +1,3 @@
+# 每行:理由<TAB>位置(job 或 job/步驟名稱)<TAB>完整 if 條件字串。不在這裡的 if 一律被 workflow-guards.rb 擋下。
+stage 部署開關:DEPLOY_ENABLED 為 true 才跑	verify	${{ vars.DEPLOY_ENABLED == 'true' }}
+stage 部署開關:DEPLOY_ENABLED 為 true 才跑	deploy	${{ vars.DEPLOY_ENABLED == 'true' }}

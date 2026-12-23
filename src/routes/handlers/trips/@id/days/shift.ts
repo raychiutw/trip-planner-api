@@ -13,9 +13,10 @@
  * Returns: { ok: true, newStartDate, newEndDate, daysShifted }
  */
 import { requireAuth, requireTripWrite } from '../../../../../lib/permissions';
-import { logAudit } from '../../../../../lib/audit';
+import { logAudit, auditActor } from '../../../../../lib/audit';
 import { AppError } from '../../../../../errors';
 import { json } from '../../../../../lib/utils';
+import { assertTripVersion, batchWithTripVersion, parseExpectedVersion } from '../../../../../lib/occ';
 import type { Env } from '../../../../../env';
 
 const WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六'];
@@ -33,11 +34,16 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   const trip = await db.prepare('SELECT id FROM trips WHERE id = ?').bind(tripId).first();
   if (!trip) throw new AppError('DATA_NOT_FOUND', '找不到該行程');
 
-  const body = (await context.request.json().catch(() => ({}))) as { startDate?: string };
+  const body = (await context.request.json().catch(() => ({}))) as { startDate?: string; expectedVersion?: unknown };
   if (typeof body.startDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(body.startDate)) {
     throw new AppError('DATA_VALIDATION', 'startDate 必須為 YYYY-MM-DD 格式');
   }
   const newStartDate = body.startDate;
+  const parsedStart = new Date(`${newStartDate}T00:00:00Z`);
+  if (Number.isNaN(parsedStart.getTime()) || parsedStart.toISOString().slice(0, 10) !== newStartDate) {
+    throw new AppError('DATA_VALIDATION', 'startDate 不是有效日期');
+  }
+  const expected = parseExpectedVersion(body.expectedVersion);
 
   const { results } = await db
     .prepare('SELECT id, day_num, date FROM trip_days WHERE trip_id = ? ORDER BY day_num ASC')
@@ -63,7 +69,8 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   const deltaDays = Math.round((newStartMs - oldStartMs) / MS_PER_DAY);
 
   if (deltaDays === 0) {
-    return json({ ok: true, newStartDate, newEndDate: existing[existing.length - 1]!.date, daysShifted: 0 });
+    const version = await assertTripVersion(db, tripId, expected);
+    return json({ ok: true, newStartDate, newEndDate: existing[existing.length - 1]!.date, daysShifted: 0, version });
   }
 
   // Batch UPDATE 所有 days：date += delta, day_of_week 重算
@@ -76,12 +83,12 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     const newDow = WEEKDAYS[new Date(newMs).getUTCDay()];
     stmts.push(
       db
-        .prepare('UPDATE trip_days SET date = ?, day_of_week = ? WHERE id = ?')
+        .prepare('UPDATE trip_days SET date = ?, day_of_week = ?, version = version + 1 WHERE id = ?')
         .bind(newDate, newDow, r.id),
     );
     newEndDate = newDate;
   }
-  await db.batch(stmts);
+  const { version } = await batchWithTripVersion(db, tripId, expected, stmts);
 
   // PR32: audit log for bulk shift（recordId=null + 摘要含 deltaDays + 影響天數）
   await logAudit(db, {
@@ -89,7 +96,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     tableName: 'trip_days',
     recordId: null,
     action: 'update',
-    changedBy: auth.email,
+    changedBy: auditActor(auth),
     diffJson: JSON.stringify({
       op: 'shift',
       deltaDays,
@@ -105,5 +112,6 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     newStartDate,
     newEndDate,
     daysShifted: existing.length,
+    version,
   });
 };

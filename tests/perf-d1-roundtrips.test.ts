@@ -14,6 +14,7 @@ import { tokenId } from './support/oauth-token';
 let d1: ReturnType<typeof createD1>;
 let tr: ReturnType<typeof traceD1>;
 let slowBuckets = false;
+let slowRevoke = false;
 let env: Env;
 let key: DpopKey;
 let SIGN_KEY: string;
@@ -30,7 +31,9 @@ beforeAll(async () => {
 beforeEach(() => {
   d1 = createD1();
   slowBuckets = false;
-  tr = traceD1(d1.db, 25, (sql) => (slowBuckets && /rate_limit_buckets/.test(sql) ? 300 : 0));
+  slowRevoke = false;
+  tr = traceD1(d1.db, 25, (sql) =>
+    (slowBuckets && /rate_limit_buckets/.test(sql)) || (slowRevoke && /DELETE FROM oauth_models\s+WHERE name IN/.test(sql)) ? 300 : 0);
   env = { DB: tr.db, ALLOWED_ORIGINS: '', PUBLIC_ORIGIN: ORIGIN, OAUTH_SIGNING_PRIVATE_KEY: SIGN_KEY } as Env;
   d1.raw.prepare("INSERT INTO users (id, email, display_name) VALUES ('u1', 'a@example.com', 'A')").run();
   d1.raw.prepare(`INSERT INTO client_apps (client_id, client_type, app_name, redirect_uris, allowed_scopes, status, first_party) VALUES ('web', 'public', 'web', '["https://app.example/cb"]', '["openid","profile"]', 'active', 1)`).run();
@@ -60,6 +63,9 @@ async function authedGet(path: string, ctx: ExecutionContext) {
 
 describe('安全語意不因併發／合批而改變', () => {
   it('同一個 refresh token 並發使用：只有一個成功，另一個 invalid_grant 並撤銷整個 family', async () => {
+    // 固定順序：輸家的 family 撤銷排在贏家的發行 batch 之後。兩邊同步前進時誰先到由 crypto.subtle 的耗時決定
+    // （撤銷先到的話贏家也拿 invalid_grant，一樣 fail closed），不固定就會時紅時綠。
+    slowRevoke = true;
     const send = async () => {
       const { ctx, flush } = fakeCtx();
       const p = await proof(key, { htm: 'POST', htu: `${ORIGIN}/api/oauth/token` });
@@ -117,7 +123,7 @@ describe('D1 往返（關鍵路徑）', () => {
     expect(crit.roundTrips).toBeLessThanOrEqual(5);
   });
 
-  for (const [path, max] of [['/api/account/stats', 2], ['/api/my-trips', 2], ['/api/oauth/userinfo', 2], ['/api/account/ai-data-consent', 2], ['/api/account', 2]] as const) {
+  for (const [path, max] of [['/api/account/stats', 2], ['/api/my-trips', 2], ['/api/oauth/userinfo', 2], ['/api/account', 2]] as const) {
     it(`GET ${path}（DPoP）`, async () => {
       const { res, crit } = await run(`GET ${path}`, (ctx) => authedGet(path, ctx));
       expect(res.status).toBe(200);

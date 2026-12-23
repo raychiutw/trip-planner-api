@@ -15,7 +15,7 @@ vi.mock('../../src/lib/maps/google-client', () => ({
 vi.mock('../../src/lib/maps-lock', () => ({ assertGoogleAvailable: vi.fn(async () => undefined) }));
 
 import { createTestDb } from '../baseline/setup';
-import { mockEnv, seedTrip, seedEntry, seedPoi, getDayId, userIdFor, seedAiConsent } from '../baseline/helpers';
+import { mockEnv, seedTrip, seedEntry, seedPoi, getDayId, userIdFor } from '../baseline/helpers';
 import { createApi, type Api } from '../baseline/http';
 import { serviceToken } from '../baseline/service-token';
 import { assertGoogleAvailable } from '../../src/lib/maps-lock';
@@ -69,7 +69,6 @@ beforeAll(async () => {
   db = await createTestDb();
   api = createApi({ env: mockEnv(db, { GOOGLE_MAPS_API_KEY: 'test-key' } as never) });
   apiNoKey = createApi({ env: mockEnv(db) });
-  await seedAiConsent(db, OWNER); await seedAiConsent(db, STRANGER);
 
   await seedTrip(db, { id: PUB, owner: OWNER, days: 2, published: 1 });
   await seedTrip(db, { id: PRIV, owner: OWNER, days: 1, published: 0 });
@@ -132,8 +131,15 @@ describe('POST /api/trips', () => {
     await err('POST', '/api/trips', '/api/trips', 400, { as: OWNER, json: bad(S.Trips_CreateBody, { name: 123, startDate: '2026-05-05', endDate: '2026-05-01' }) });
   });
   it('401：未登入', () => err('POST', '/api/trips', '/api/trips', 401, { json: { name: 'n', startDate: '2026-05-01', endDate: '2026-05-02' } }));
-  it('403：受限 token 不可建立行程', () =>
-    err('POST', '/api/trips', '/api/trips', 403, { as: OWNER, restrictTrip: PUB, json: { name: 'n', startDate: '2026-05-01', endDate: '2026-05-02' } }));
+  it('429：帳號建立行程超過頻率上限（#119）', async () => {
+    const key = `trip-create:user:${userIdFor(OWNER)}`;
+    await db.prepare('INSERT OR REPLACE INTO rate_limit_buckets (bucket_key, count, window_start, locked_until) VALUES (?, 30, ?, NULL)').bind(key, Date.now()).run();
+    try {
+      await err('POST', '/api/trips', '/api/trips', 429, { as: OWNER, json: { name: 'n', startDate: '2026-05-01', endDate: '2026-05-02' } });
+    } finally {
+      await db.prepare('DELETE FROM rate_limit_buckets WHERE bucket_key = ?').bind(key).run();
+    }
+  });
 });
 
 describe('POST /api/trips/import', () => {
@@ -159,7 +165,15 @@ describe('POST /api/trips/import', () => {
   it('400：原文超過 512KB', () =>
     err('POST', '/api/trips/import', '/api/trips/import', 400, { as: OWNER, json: { ...file, notes: { pad: 'x'.repeat(520 * 1024) } } }));
   it('401：未登入', () => err('POST', '/api/trips/import', '/api/trips/import', 401, { json: file }));
-  it('403：受限 token 不可匯入', () => err('POST', '/api/trips/import', '/api/trips/import', 403, { as: OWNER, restrictTrip: PUB, json: file }));
+  it('429：帳號匯入超過頻率上限（#120）', async () => {
+    const key = `trip-import:user:${userIdFor(OWNER)}`;
+    await db.prepare('INSERT OR REPLACE INTO rate_limit_buckets (bucket_key, count, window_start, locked_until) VALUES (?, 30, ?, NULL)').bind(key, Date.now()).run();
+    try {
+      await err('POST', '/api/trips/import', '/api/trips/import', 429, { as: OWNER, json: file });
+    } finally {
+      await db.prepare('DELETE FROM rate_limit_buckets WHERE bucket_key = ?').bind(key).run();
+    }
+  });
 });
 
 describe('GET /api/trips/:id（optional 認證）', () => {
@@ -181,8 +195,9 @@ describe('GET /api/trips/:id（optional 認證）', () => {
 describe('PUT /api/trips/:id', () => {
   const p = `/api/trips/${PRIV}`;
   it('200：更新欄位與 destinations', async () => {
-    await check('PUT', '/api/trips/{id}', p, 200, S.Trips_Ok, { as: OWNER, json: good(S.Trips_UpdateBody, { name: '改名', title: '新標題', description: '新說明', countries: 'JP', published: 0, data_source: 'manual', lang: 'ja', destinations: [{ name: '石垣', lat: 24.3, lng: 124.1, day_quota: 1, sub_areas: ['a'] }] }) });
+    await check('PUT', '/api/trips/{id}', p, 200, S.Trips_UpdateResult, { as: OWNER, json: good(S.Trips_UpdateBody, { name: '改名', title: '新標題', description: '新說明', countries: 'JP', published: 0, data_source: 'manual', lang: 'ja', destinations: [{ name: '石垣', lat: 24.3, lng: 124.1, day_quota: 1, sub_areas: ['a'] }] }) });
   });
+  it('409：expectedVersion 不符', () => err('PUT', '/api/trips/{id}', p, 409, { as: OWNER, json: good(S.Trips_UpdateBody, { title: 'x', expectedVersion: 999 }) }));
   it('400：無有效欄位／lang 不合法', async () => {
     await err('PUT', '/api/trips/{id}', p, 400, { as: OWNER, json: bad(S.Trips_UpdateBody, { bogus: 1 }) });
     await err('PUT', '/api/trips/{id}', p, 400, { as: OWNER, json: bad(S.Trips_UpdateBody, { lang: 'fr' }) });
@@ -211,10 +226,9 @@ describe('PUT／DELETE /api/trips/:id/archive', () => {
     await err('PUT', t, p, 401);
     await err('DELETE', t, p, 401);
   });
-  it('403：非 owner／受限 token', async () => {
+  it('403：非 owner', async () => {
     await err('PUT', t, p, 403, { as: STRANGER });
     await err('DELETE', t, p, 403, { as: STRANGER });
-    await err('PUT', t, p, 403, { as: OWNER, restrictTrip: EMPTY });
   });
   it('404：行程不存在', async () => {
     await err('PUT', t, `/api/trips/${MISSING}/archive`, 404, { as: OWNER });
@@ -231,13 +245,19 @@ describe('GET /api/trips/:id/audit 與 POST …/audit/:aid/rollback', () => {
     return r!.id;
   }
 
-  it('200：成員讀稽核紀錄（含 limit、request_id 篩選）', async () => {
+  it('200：成員讀稽核紀錄（含 limit），回應不再有 requestId', async () => {
     await auditRow('update', 'trip_entries', e1, { description: { old: 'a', new: 'b' } });
-    const body = await check('GET', t, `/api/trips/${PUB}/audit`, 200, S.Trips_AuditList, { as: OWNER }) as unknown[];
+    const body = await check('GET', t, `/api/trips/${PUB}/audit`, 200, S.Trips_AuditList, { as: OWNER }) as Array<Record<string, unknown>>;
     expect(body.length).toBeGreaterThan(0);
-    await check('GET', t, `/api/trips/${PUB}/audit?limit=1&request_id=1`, 200, S.Trips_AuditList, { as: OWNER });
+    expect(body.every((r) => !('requestId' in r) && !('request_id' in r))).toBe(true);
+    await check('GET', t, `/api/trips/${PUB}/audit?limit=1`, 200, S.Trips_AuditList, { as: OWNER });
   });
-  it('400：request_id 不是正整數', () => err('GET', t, `/api/trips/${PUB}/audit?request_id=abc`, 400, { as: OWNER }));
+  // request_id 篩選已於 #1866 移除；帶了回 400，不默默忽略（免得呼叫端以為篩選生效）。
+  it('400：帶 request_id（不論值）', async () => {
+    await err('GET', t, `/api/trips/${PUB}/audit?request_id=1`, 400, { as: OWNER });
+    await err('GET', t, `/api/trips/${PUB}/audit?request_id=abc`, 400, { as: OWNER });
+    await err('GET', t, `/api/trips/${PUB}/audit?request_id=`, 400, { as: OWNER });
+  });
   it('401：未登入（這條與 health／health-check 的 GET 一律要登入，登記為 required）', () => err('GET', t, `/api/trips/${PUB}/audit`, 401));
   it('403：非成員', () => err('GET', t, `/api/trips/${PUB}/audit`, 403, { as: STRANGER }));
 
@@ -272,41 +292,29 @@ describe('GET /api/trips/:id/audit 與 POST …/audit/:aid/rollback', () => {
   });
 });
 
-describe('GET／POST /api/trips/:id/health-check', () => {
+describe('GET /api/trips/:id/health-check', () => {
   const t = '/api/trips/{id}/health-check';
   it('200：尚未健檢時 report 為 null', async () => {
     const body = await check('GET', t, `/api/trips/${PUB}/health-check`, 200, S.Trips_HealthCheckResult, { as: OWNER }) as { report: unknown };
     expect(body.report).toBeNull();
   });
-  it('202：觸發健檢；200：30 秒內重複觸發回既有 pending；200：GET 取回報告', async () => {
-    const created = await check('POST', t, `/api/trips/${PUB}/health-check`, 202, S.Trips_HealthCheckTriggerResult, { as: OWNER }) as { report: { status: string } };
-    expect(created.report.status).toBe('pending');
-    await check('POST', t, `/api/trips/${PUB}/health-check`, 200, S.Trips_HealthCheckTriggerResult, { as: OWNER });
-    await db.prepare("UPDATE trip_health_reports SET findings_json = ?, status = 'completed', completed_at = datetime('now') WHERE trip_id = ?").bind(JSON.stringify([{ severity: 'high', dimension: 'timing', title: 't', description: 'd', action_target: { day: 1, entry_id: e1 } }]), PUB).run();
+  it('200：GET 取回已存的報告', async () => {
+    await db.prepare(
+      `INSERT INTO trip_health_reports (trip_id, user_id, status, findings_json, created_at, completed_at)
+       VALUES (?, ?, 'completed', ?, datetime('now'), datetime('now'))`,
+    ).bind(PUB, userIdFor(OWNER), JSON.stringify([{ severity: 'high', dimension: 'timing', title: 't', description: 'd', action_target: { day: 1, entry_id: e1 } }])).run();
     const got = await check('GET', t, `/api/trips/${PUB}/health-check`, 200, S.Trips_HealthCheckResult, { as: OWNER }) as { report: { status: string; completedAt: string | null; findings: Array<Record<string, unknown>> } };
     expect(got.report.status).toBe('completed');
+    expect('requestId' in got.report).toBe(false);
     expect(typeof got.report.completedAt).toBe('string');
     expect(got.report.findings[0]!.actionTarget).toEqual({ day: 1, entryId: e1 });
   });
   it('401：未登入', async () => {
     await err('GET', t, `/api/trips/${PUB}/health-check`, 401);
-    await err('POST', t, `/api/trips/${PUB}/health-check`, 401);
   });
   it('403：非成員', async () => {
     await err('GET', t, `/api/trips/${PUB}/health-check`, 403, { as: STRANGER });
-    await err('POST', t, `/api/trips/${PUB}/health-check`, 403, { as: STRANGER });
   });
-  it('422：空行程不可健檢', () => err('POST', t, `/api/trips/${EMPTY}/health-check`, 422, { as: OWNER }));
-});
-
-describe('GET /api/trips/:id/ai-authorization', () => {
-  const t = '/api/trips/{id}/ai-authorization';
-  it('200：只回兩個布林', async () => {
-    const body = await check('GET', t, `/api/trips/${PUB}/ai-authorization`, 200, S.Trips_AiAuthorizationStatus, { as: OWNER }) as { ownerAuthorized: boolean; isOwner: boolean };
-    expect(body).toEqual({ ownerAuthorized: false, isOwner: true });
-  });
-  it('401：未登入', () => err('GET', t, `/api/trips/${PUB}/ai-authorization`, 401));
-  it('403：非成員', () => err('GET', t, `/api/trips/${PUB}/ai-authorization`, 403, { as: STRANGER }));
 });
 
 describe('GET /api/trips/:id/health', () => {
@@ -374,6 +382,22 @@ describe('交通段 segments', () => {
     await err('PATCH', st, `/api/trips/${PUB}/segments/999999`, 404, { as: OWNER, json: { mode: 'walking' } });
     await err('PATCH', st, p, 409, { as: OWNER, json: good(S.Trips_SegmentPatchBody, { mode: 'walking', expectedVersion: 99999 }) });
   });
+  it('POST／PATCH 503：需要重算交通時間時 Google Maps 已被停用', async () => {
+    vi.mocked(assertGoogleAvailable).mockRejectedValueOnce(new AppError('MAPS_LOCKED'));
+    await err('POST', lt, `/api/trips/${PUB}/segments`, 503, { as: OWNER, json: { from_entry_id: e1, to_entry_id: e2, mode: 'driving' } });
+    vi.mocked(assertGoogleAvailable).mockRejectedValueOnce(new AppError('MAPS_LOCKED'));
+    await err('PATCH', st, `/api/trips/${PUB}/segments/${sid}`, 503, { as: OWNER, json: { mode: 'walking' } });
+  });
+  it('POST／PATCH 429：帳號重算交通段超過頻率上限', async () => {
+    const key = `segment-travel:user:${userIdFor(OWNER)}`;
+    await db.prepare('INSERT OR REPLACE INTO rate_limit_buckets (bucket_key, count, window_start, locked_until) VALUES (?, 60, ?, NULL)').bind(key, Date.now()).run();
+    try {
+      await err('POST', lt, `/api/trips/${PUB}/segments`, 429, { as: OWNER, json: { from_entry_id: e1, to_entry_id: e2, mode: 'driving' } });
+      await err('PATCH', st, `/api/trips/${PUB}/segments/${sid}`, 429, { as: OWNER, json: { mode: 'driving' } });
+    } finally {
+      await db.prepare('DELETE FROM rate_limit_buckets WHERE bucket_key = ?').bind(key).run();
+    }
+  });
 });
 
 describe('POST /api/trips/:id/recompute-travel', () => {
@@ -419,7 +443,6 @@ const ROUTES: Array<{ method: string; path: string; auth: 'required' | 'optional
   { method: 'get', path: '/api/trips/{id}/audit', auth: 'required', body: false },
   { method: 'post', path: '/api/trips/{id}/audit/{aid}/rollback', auth: 'required', body: false },
   { method: 'get', path: '/api/trips/{id}/health-check', auth: 'required', body: false },
-  { method: 'post', path: '/api/trips/{id}/health-check', auth: 'required', body: false },
   { method: 'get', path: '/api/trips/{id}/health', auth: 'required', body: false },
   { method: 'post', path: '/api/trips/{id}/recompute-travel', auth: 'required', body: false },
   { method: 'get', path: '/api/trips/{id}/segments', auth: 'optional', body: false },

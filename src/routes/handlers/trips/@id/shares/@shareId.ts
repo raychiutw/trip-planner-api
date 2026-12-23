@@ -9,9 +9,11 @@
  * rotate + update only affect ACTIVE links (revoked_at IS NULL AND not expired) — a
  * revoked link is never silently resurrected and an expired one can't be edited/rotated
  * (create a fresh link). IDOR defence (S6): every op binds `AND trip_id = ?` + affected-
- * rows = 1, else 404. Auth re-checked live.
+ * rows = 1, else 404. Auth re-checked live（requireTripRoleWrite：委派憑證要 trips:manage，見 shares.ts）。
+ * 成功的寫入都記 audit_log（不記 token）。
  */
-import { requireAuth, requireTripWrite } from '../../../../../lib/permissions';
+import { requireAuth, requireTripRoleWrite } from '../../../../../lib/permissions';
+import { logAudit, auditActor } from '../../../../../lib/audit';
 import { AppError } from '../../../../../errors';
 import { json } from '../../../../../lib/utils';
 import { generateShareToken, hashToken, sanitizeVisibleSections, validateExpiresAt } from '../../../../../lib/share';
@@ -20,7 +22,11 @@ import type { Env } from '../../../../../env';
 export const onRequestPatch: PagesFunction<Env> = async (context) => {
   const { id, shareId } = context.params as { id: string; shareId: string };
   const db = context.env.DB;
-  await requireTripWrite(db, requireAuth(context), id);
+  const auth = requireAuth(context);
+  await requireTripRoleWrite(db, auth, id, 'trips:manage');
+  const audit = (action: 'update' | 'delete', diff: Record<string, unknown>) => logAudit(db, {
+    tripId: id, tableName: 'trip_shares', recordId: Number(shareId) || null, action, changedBy: auditActor(auth), diffJson: JSON.stringify(diff),
+  });
   const body = (await context.request.json().catch(() => ({}))) as Record<string, unknown>;
 
   if (body.action === 'revoke') {
@@ -29,6 +35,7 @@ export const onRequestPatch: PagesFunction<Env> = async (context) => {
       .bind(shareId, id)
       .run();
     if (!res.meta.changes) throw new AppError('DATA_NOT_FOUND'); // wrong trip / already revoked / gone
+    await audit('update', { action: 'revoke' });
     return json({ ok: true, revoked: true });
   }
 
@@ -46,6 +53,7 @@ export const onRequestPatch: PagesFunction<Env> = async (context) => {
           .bind(tokenHash, shareId, id, now)
           .run();
         if (!res.meta.changes) throw new AppError('DATA_NOT_FOUND'); // wrong trip / revoked / expired
+        await audit('update', { action: 'rotate' });
         return json({ ok: true, token, url: `/s/${token}` });
       } catch (e) {
         if (e instanceof AppError) throw e;
@@ -84,6 +92,7 @@ export const onRequestPatch: PagesFunction<Env> = async (context) => {
       .bind(...binds)
       .run();
     if (!res.meta.changes) throw new AppError('DATA_NOT_FOUND'); // wrong trip / revoked / expired
+    await audit('update', { action: 'update', fields: sets.map((x) => x.split(' ')[0]) });
     return json({ ok: true, updated: true });
   }
 
@@ -93,12 +102,17 @@ export const onRequestPatch: PagesFunction<Env> = async (context) => {
 export const onRequestDelete: PagesFunction<Env> = async (context) => {
   const { id, shareId } = context.params as { id: string; shareId: string };
   const db = context.env.DB;
-  await requireTripWrite(db, requireAuth(context), id);
+  const auth = requireAuth(context);
+  await requireTripRoleWrite(db, auth, id, 'trips:manage');
+  const audit = (action: 'update' | 'delete', diff: Record<string, unknown>) => logAudit(db, {
+    tripId: id, tableName: 'trip_shares', recordId: Number(shareId) || null, action, changedBy: auditActor(auth), diffJson: JSON.stringify(diff),
+  });
 
   const res = await db
     .prepare('DELETE FROM trip_shares WHERE id = ? AND trip_id = ?')
     .bind(shareId, id)
     .run();
   if (!res.meta.changes) throw new AppError('DATA_NOT_FOUND');
+  await audit('delete', {});
   return json({ ok: true, deleted: true });
 };

@@ -407,12 +407,13 @@ describe('分享', () => {
     expect(((await check(R, anon, 401, ApiError)) as { error: { code: string } }).error.code).toBe('AUTH_REQUIRED');
 
     const nf = await api.request('POST', '/api/share/not-a-real-token-xxxxxxxxxxxxxxxx/clone', { as: cloner, headers: { 'CF-Connecting-IP': ip } });
-    expect(((await check(R, nf, 404, S.Signup_ShareFlatError)) as { error: string }).error).toBe('NOT_FOUND');
+    expect(((await check(R, nf, 404, ApiError)) as { error: { code: string } }).error.code).toBe('DATA_NOT_FOUND');
 
     const rlIp = freshIp();
     await lock(`clone:ip:${rlIp}`);
     const rl = await api.request('POST', `/api/share/${s.token}/clone`, { as: cloner, headers: { 'CF-Connecting-IP': rlIp } });
-    expect(((await check(R, rl, 429, S.Signup_ShareFlatError)) as { error: string }).error).toBe('RATE_LIMIT');
+    expect(rl.headers.get('Retry-After')).toBeTruthy();
+    expect(((await check(R, rl, 429, ApiError)) as { error: { code: string } }).error.code).toBe('SYS_RATE_LIMIT');
   });
 });
 

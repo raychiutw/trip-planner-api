@@ -31,6 +31,8 @@ import {
 } from '../../../lib/rate-limit';
 import { oauthErrorResponse, buildRateLimitResponse } from '../../../errors';
 import type { Env } from '../../../env';
+import { isCimdClientId, loadCimdClient } from '../../../lib/oauth-server/cimd';
+import { cimdEnabled } from '../../../lib/oauth-server/authorization-server-metadata';
 
 interface ClientAppRow {
   client_id: string;
@@ -91,13 +93,18 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   }
   await bumpRateLimit(context.env.DB, ipKey, RATE_LIMITS.OAUTH_TOKEN_PER_IP);
 
-  const client = await context.env.DB
-    .prepare(
-      `SELECT client_id, client_type, client_secret_hash, status
-       FROM client_apps WHERE client_id = ?`,
-    )
-    .bind(clientId)
-    .first<ClientAppRow>();
+  // CIMD client（#113）：client_id 是 metadata document 網址，一律 public client（不在 client_apps）
+  const client: ClientAppRow | null = isCimdClientId(clientId)
+    ? (cimdEnabled(context.env) && (await loadCimdClient(context.env.DB, clientId, { request: context.request, purpose: 'token' }))
+      ? { client_id: clientId, client_type: 'public', client_secret_hash: null, status: 'active' }
+      : null)
+    : await context.env.DB
+      .prepare(
+        `SELECT client_id, client_type, client_secret_hash, status
+         FROM client_apps WHERE client_id = ?`,
+      )
+      .bind(clientId)
+      .first<ClientAppRow>();
 
   if (!client || client.status !== 'active') {
     return oauthErrorResponse('invalid_client', 'Unknown or inactive client_id', 401);

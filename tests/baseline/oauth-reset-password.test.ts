@@ -2,7 +2,7 @@
  * POST /api/oauth/reset-password — V2-P3
  * 走 HTTP 邊界（tests/api/http.ts）；原本檢查 mock DB 呼叫形狀的斷言，改讀真實 D1 的資料變化
  * （auth_identities 密碼雜湊、oauth_models 的 PasswordReset token、session_devices、audit_log、auth_audit_log）。
- * 確認信走 mac mini mailer 的 fetch，是外部邊界，用 vi.stubGlobal 攔截並斷言寄出內容與收件者。
+ * 確認信走 Apps Script 寄信 的 fetch，是外部邊界，用 vi.stubGlobal 攔截並斷言寄出內容與收件者。
  */
 import { describe, it, expect, vi, beforeAll, afterAll, afterEach } from 'vitest';
 import { createTestDb, disposeMiniflare } from './setup';
@@ -14,7 +14,7 @@ import { storedId, tokenId } from '../support/oauth-token';
 
 const PREFIX = 'oauth-reset-test';
 const OLD_PASSWORD = 'old-password-12345';
-const MAILER = { TRIPLINE_API_URL: 'https://mac-mini.tail.ts.net:8443', TRIPLINE_API_SECRET: 'test-bearer' };
+const MAILER = { MAIL_APPS_SCRIPT_URL: 'https://script.google.com/macros/s/AKfycbxTEST/exec', MAIL_APPS_SCRIPT_SECRET: 'test-gas-secret' };
 
 let db: D1Database;
 let seq = 0;
@@ -104,7 +104,7 @@ const mailerStub = (response: Response) => {
 };
 const okMail = () => new Response(JSON.stringify({ ok: true, messageId: 'msg-1', elapsed: 200 }), { status: 200 });
 const mailerCalls = (fetchMock: ReturnType<typeof vi.fn>) =>
-  fetchMock.mock.calls.filter((c) => typeof c[0] === 'string' && (c[0] as string).includes('/internal/mail/send'));
+  fetchMock.mock.calls.filter((c) => typeof c[0] === 'string' && c[0] === MAILER.MAIL_APPS_SCRIPT_URL);
 
 describe('POST /api/oauth/reset-password', () => {
   it('400 RESET_TOKEN_MISSING when token empty', async () => {
@@ -233,7 +233,7 @@ describe('POST /api/oauth/reset-password', () => {
     expect(await storedHash(u.id, 'local')).not.toBe(oldHash);
   }, 30_000);
 
-  it('sends confirmation email via mac mini tunnel (post-2026-05-02 cutover)', async () => {
+  it('sends confirmation email via Apps Script', async () => {
     const fetchMock = mailerStub(okMail());
     const u = await seedUser('mailer', { displayName: 'Ray' });
     const token = await seedToken(u);
@@ -243,7 +243,7 @@ describe('POST /api/oauth/reset-password', () => {
     const calls = mailerCalls(fetchMock);
     expect(calls).toHaveLength(1);
     const init = calls[0]![1] as RequestInit;
-    expect((init.headers as Record<string, string>).Authorization).toBe('Bearer test-bearer');
+    expect(JSON.parse(init.body as string).secret).toBe('test-gas-secret');
     const body = JSON.parse(init.body as string) as Record<string, unknown>;
     expect(body.to).toBe(u.email);
     expect(body.subject).toContain('密碼');
@@ -257,7 +257,7 @@ describe('POST /api/oauth/reset-password', () => {
 
   it('still returns 200 when confirmation email fails (best-effort, password updated)', async () => {
     // confirmation email is "事後通知" — failure should not block 200 response.
-    // sendEmail throws (no TRIPLINE_API_URL); caught best-effort + audit + alert.
+    // sendEmail throws (no MAIL_APPS_SCRIPT_*); caught best-effort + audit + alert.
     const fetchMock = mailerStub(okMail());
     const u = await seedUser('mailfail');
     const token = await seedToken(u);

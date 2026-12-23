@@ -1,4 +1,6 @@
+import type { AuthData } from '../env';
 import { detectGarbledText } from './validate';
+import { accessTokenClientId } from './access-token';
 
 export async function logAudit(db: D1Database, opts: {
   tripId: string;
@@ -6,7 +8,6 @@ export async function logAudit(db: D1Database, opts: {
   recordId: number | null;
   action: 'insert' | 'update' | 'delete' | 'error';
   changedBy: string;
-  requestId?: number | null;
   diffJson?: string;
   snapshot?: string;
 }) {
@@ -21,14 +22,13 @@ export async function logAudit(db: D1Database, opts: {
 
   try {
     await db.prepare(
-      'INSERT INTO audit_log (trip_id, table_name, record_id, action, changed_by, request_id, diff_json, snapshot) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+      'INSERT INTO audit_log (trip_id, table_name, record_id, action, changed_by, diff_json, snapshot) VALUES (?, ?, ?, ?, ?, ?, ?)'
     ).bind(
       opts.tripId,
       opts.tableName,
       opts.recordId,
       opts.action,
       opts.changedBy,
-      opts.requestId ?? null,
       finalDiffJson,
       opts.snapshot ?? null,
     ).run();
@@ -87,4 +87,16 @@ export function computeDiff(oldRow: Record<string, unknown>, newFields: Record<s
     }
   }
   return JSON.stringify(diff);
+}
+
+/**
+ * audit_log.changed_by 的值。委派憑證（ADR-0014，第三方工具代使用者操作）一律依 `auth.delegated` 記憑證識別：
+ *   - 存取權杖：`pat:<id>`（＝AuthData.clientId，見 accessTokenClientId）；
+ *   - MCP OAuth：`mcp:<grantId>`。不能記 clientId：CIMD 的 client_id 是 metadata document 網址，所有使用者共用，分不出是誰。
+ * 其餘維持 email。稽核要能分辨「本人在 web／App 改的」與「第三方工具改的」，撤銷憑證後也查得到是哪一張做的。
+ */
+export function auditActor(auth: Pick<AuthData, 'email' | 'clientId' | 'delegated'>): string {
+  const d = auth.delegated;
+  if (d) return d.kind === 'mcp_oauth' ? `mcp:${d.credentialId}` : accessTokenClientId(d.credentialId);
+  return auth.email;
 }

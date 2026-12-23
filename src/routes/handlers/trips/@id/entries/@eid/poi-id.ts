@@ -21,7 +21,7 @@
  */
 
 import { findOrCreatePoi, normalizeFindOrCreatePoiPayload, type FindOrCreatePoiPayload } from '../../../../../../lib/poi';
-import { logAudit } from '../../../../../../lib/audit';
+import { logAudit, auditActor } from '../../../../../../lib/audit';
 import { hasWritePermission, verifyEntryBelongsToTrip, requireAuth} from '../../../../../../lib/permissions';
 import { AppError } from '../../../../../../errors';
 import { setMaster } from '../../../../../../lib/entry-pois';
@@ -92,7 +92,7 @@ export const onRequestPut: PagesFunction<Env> = async (context) => {
     tableName: 'trip_entries',
     recordId: entryId,
     action: 'update',
-    changedBy: auth.email,
+    changedBy: auditActor(auth),
     diffJson: JSON.stringify({ masterPoiId: { old: oldRow.poi_id, new: newPoiId } }),
   });
 

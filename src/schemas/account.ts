@@ -6,80 +6,11 @@
  * - notifications／profile／stats／permissions／invitations 走 camelCase（handler 用 json 或自行 stringify）。
  */
 import { z } from '@hono/zod-openapi';
-import { ApiError } from './common';
 
 // ───────── 共用 ─────────
 
 /** `{ ok: true }` 之類的簡單確認。 */
 export const Account_Ok = z.object({ ok: z.literal(true) }).openapi('Account_Ok');
-
-// ───────── ai-authorization ─────────
-
-export const Account_AiAuthorizationStatus = z.object({
-  authorized: z.boolean().openapi({ description: '目前使用者是否已授權 Tripline AI（tp-request）代為編輯行程' }),
-}).openapi('Account_AiAuthorizationStatus');
-
-// ───────── ai-data-consent（AI 資料同意，ADR-0012） ─────────
-
-export const Account_AiDataConsentText = z.object({
-  version: z.string(),
-  title: z.string(),
-  intro: z.string(),
-  sections: z.array(z.object({ heading: z.string(), items: z.array(z.string()) })),
-  withdrawal: z.array(z.string()).openapi({ description: '撤回的如實說明（新請求立即拒絕、排隊中尚未開始的被終結、已開始的不保證能停、已送出的收不回來）' }),
-}).openapi('Account_AiDataConsentText');
-
-export const Account_AiDataConsentState = z.object({
-  status: z.enum(['none', 'valid', 'stale', 'withdrawn']).openapi({ description: 'none＝從未同意；valid＝已接受目前版本；stale＝接受的是舊版；withdrawn＝已撤回' }),
-  currentVersion: z.string().openapi({ example: 'ai-data-v1' }),
-  acceptedVersion: z.string().nullable().openapi({ description: '已接受的版本（valid／stale）；none／withdrawn 為 null' }),
-  acceptedAt: z.string().nullable().openapi({ description: '接受時間（UTC ISO 8601）；none／withdrawn 為 null' }),
-  text: Account_AiDataConsentText.openapi({ description: '目前版本的說明文字（web 與 Flutter 只顯示這份）' }),
-  enforced: z.boolean().openapi({ description: '一律為 true（旗標已移除，保留欄位給舊版 client 相容）' }),
-}).openapi('Account_AiDataConsentState');
-
-export const Account_AiDataConsentBody = z.object({
-  version: z.string().openapi({ description: '使用者實際看到的同意版本；必須等於目前版本，否則 409 AI_CONSENT_VERSION_MISMATCH', example: 'ai-data-v1' }),
-}).openapi('Account_AiDataConsentBody');
-
-/** 同意閘門的 403／409：error 物件多帶 requiredVersion／status／currentVersion。 */
-export const AiConsentGateError = z.union([
-  z.object({
-    error: z.object({
-      code: z.literal('AI_CONSENT_REQUIRED'),
-      message: z.string(),
-      detail: z.string().optional(),
-      requiredVersion: z.string(),
-      status: z.enum(['none', 'valid', 'stale', 'withdrawn']).openapi({ description: '送出者自己目前的同意狀態' }),
-    }),
-  }),
-  z.object({
-    error: z.object({
-      code: z.literal('AI_CONSENT_OWNER_REQUIRED'),
-      message: z.string(),
-      detail: z.string().optional(),
-      requiredVersion: z.string(),
-    }),
-  }).openapi({ description: '不帶 status：旅伴只需知道缺的是行程擁有者，不揭露 owner 的同意狀態' }),
-]).openapi('AiConsentGateError');
-
-export const AiConsentNotReadyError = z.object({
-  error: z.object({
-    code: z.literal('AI_CONSENT_NOT_READY'),
-    message: z.string(),
-    detail: z.string().optional(),
-    currentVersion: z.string(),
-  }),
-}).openapi('AiConsentNotReadyError');
-
-export const AiConsentVersionMismatchError = z.object({
-  error: z.object({
-    code: z.literal('AI_CONSENT_VERSION_MISMATCH'),
-    message: z.string(),
-    detail: z.string().optional(),
-    currentVersion: z.string(),
-  }),
-}).openapi('AiConsentVersionMismatchError');
 
 // ───────── connected-apps ─────────
 
@@ -89,9 +20,14 @@ export const Account_ConnectedApp = z.object({
   app_description: z.string().nullable(),
   app_logo_url: z.string().nullable(),
   homepage_url: z.string().nullable(),
-  status: z.string().openapi({ description: 'client_apps.status，例如 active／pending_review／suspended' }),
+  status: z.string().openapi({ description: 'client_apps.status；清單只列 active 的應用，恆為 active' }),
   scopes: z.array(z.string()),
   granted_at: z.number().openapi({ description: '授權時間（epoch 毫秒）' }),
+  kind: z.enum(['oauth', 'mcp_oauth']).openapi({ description: 'oauth＝預先註冊的 client；mcp_oauth＝以 CIMD 註冊、只能用在公開 MCP 的 client（client_id 是網址，撤銷時要 encodeURIComponent）' }),
+  trip_range: z.union([
+    z.object({ kind: z.literal('all') }),
+    z.object({ kind: z.literal('selected'), tripIds: z.array(z.string()) }),
+  ]).optional().openapi({ description: '行程範圍（只有 mcp_oauth 有）' }),
 }).openapi('Account_ConnectedApp');
 
 export const Account_ConnectedAppsList = z.object({ apps: z.array(Account_ConnectedApp) }).openapi('Account_ConnectedAppsList');
@@ -106,6 +42,7 @@ export const Account_ConnectedAppRevoked = z.object({
 export const Account_ChangePasswordBody = z.object({
   current_password: z.string().optional().openapi({ description: '目前密碼；沒帶或錯誤一律 CHANGE_PASSWORD_CURRENT_INVALID' }),
   new_password: z.string().openapi({ description: '新密碼，至少 8 字元，不可與目前密碼相同' }),
+  revoke_access_tokens: z.boolean().optional().openapi({ description: 'true＝同時撤銷這個帳號所有的存取權杖（第三方工具會立即無法連線）；沒帶或 false＝不撤銷。不是布林值 → 400 DATA_VALIDATION。每張被撤銷的權杖記入 auth_audit_log（access_token_revoke）' }),
 }).openapi('Account_ChangePasswordBody');
 
 export const Account_DeletePreview = z.object({
@@ -208,7 +145,7 @@ export const Account_DevAppCreateBody = z.object({
   app_description: z.string().max(500).optional(),
   homepage_url: z.string().optional().openapi({ description: 'https（localhost 可 http）；空字串視為未提供' }),
   allowed_scopes: z.array(z.enum(['openid', 'profile', 'email', 'offline_access'])).optional().openapi({
-    description: '只允許這四個；省略或空陣列＝[openid, profile, email]。companion／ops:* 一律 400',
+    description: '只允許這四個；省略或空陣列＝[openid, profile, email]。ops:* 一律 400',
   }),
 }).openapi('Account_DevAppCreateBody');
 
@@ -364,9 +301,39 @@ export const Account_PermissionsQuery = z.object({ tripId: z.string().openapi({ 
 /** GET /api/invitations 依參數回兩種形狀：?tripId= → { items }；?token= → 預覽。 */
 export const Account_InvitationsGetResponse = z.union([Account_PendingInvitationList, Account_InvitationPreview]).openapi('Account_InvitationsGetResponse');
 
-/** 三個受管制入口（建立請求、行程健檢、AI 筆記生成）的 403：沒有寫權限，或 AI 資料同意未滿足。 */
-export const AiConsentGated403 = {
-  description:
-    '沒有此行程的寫入權限（PERM_DENIED）；或 AI 資料同意未滿足：行程擁有者自己送出但未同意 AI_CONSENT_REQUIRED（error 帶 requiredVersion 與送出者的 status）、旅伴送出但行程擁有者未同意 AI_CONSENT_OWNER_REQUIRED（只帶 requiredVersion，不帶 status；旅伴自己不需同意），且不建立請求',
-  schema: z.union([ApiError, AiConsentGateError]),
-};
+// ───────── 存取權杖（ADR-0014，camelCase） ─────────
+
+const AccessScopeSchema = z.enum(['trips:read', 'trips:write', 'trips:delete', 'trips:manage', 'favorites:read', 'favorites:write'])
+  .openapi({ description: '存取範圍（只是上限，實際能做的事再與成員角色取交集）' });
+
+export const Account_TripRange = z.union([
+  z.object({ kind: z.literal('all') }),
+  z.object({ kind: z.literal('selected'), tripIds: z.array(z.string().min(1).max(100)).min(1).max(50) }),
+]).openapi('Account_TripRange', { description: '行程範圍：全部行程（每次請求即時判定），或指定行程（建立時必須是自己目前所屬的行程）' });
+
+export const Account_AccessTokenCreateBody = z.object({
+  name: z.string().trim().min(1).max(50).openapi({ description: '名稱（讓使用者辨認用途，例如 MuseBot），1–50 字' }),
+  scopes: z.array(AccessScopeSchema).min(1).optional().openapi({ description: '存取範圍；沒帶預設只有 trips:read' }),
+  tripRange: Account_TripRange.optional().openapi({ description: '行程範圍；沒帶預設全部行程' }),
+  expiresInDays: z.number().int().min(1).max(90).openapi({ description: '幾天後到期，1–90，必填（介面預設 30 天由 client 帶）。另有閒置失效：最後一次使用（從未使用則自建立起）超過 90 天即失效' }),
+}).openapi('Account_AccessTokenCreateBody');
+
+export const Account_AccessToken = z.object({
+  id: z.string(),
+  name: z.string(),
+  tokenHint: z.string().openapi({ description: '明文末 4 碼（辨認用）' }),
+  scopes: z.array(AccessScopeSchema),
+  tripRange: Account_TripRange,
+  expiresAt: z.string().openapi({ description: '到期時間（ISO 8601）' }),
+  lastUsedAt: z.string().nullable().openapi({ description: '最後使用時間（ISO 8601）；沒用過為 null' }),
+  createdAt: z.string().openapi({ description: '建立時間（ISO 8601）' }),
+}).openapi('Account_AccessToken');
+
+export const Account_AccessTokenCreated = z.object({
+  token: z.string().openapi({ description: '存取權杖明文（`tripline_pat_` 開頭）。只在這裡出現一次，伺服器只存雜湊' }),
+  accessToken: Account_AccessToken,
+}).openapi('Account_AccessTokenCreated');
+
+export const Account_AccessTokenList = z.object({ accessTokens: z.array(Account_AccessToken) }).openapi('Account_AccessTokenList');
+
+export const Account_AccessTokenRevoked = z.object({ ok: z.literal(true), revokedId: z.string() }).openapi('Account_AccessTokenRevoked');

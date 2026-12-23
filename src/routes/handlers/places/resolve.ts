@@ -1,5 +1,5 @@
 /**
- * GET /api/places/resolve?placeId=...
+ * GET /api/places/resolve?placeId=...&mode=full|name
  *
  * v2.31.94 custom-stop-location-picker: lightweight Place Details wrapper for
  * typeahead pick → map flyTo flow. Closes Google autocomplete session per
@@ -18,9 +18,9 @@
 import { AppError } from '../../../errors';
 import { requireAuth } from '../../../lib/permissions';
 import { json } from '../../../lib/utils';
-import { assertGoogleAvailable } from '../../../lib/maps-lock';
+import { withMapsQuota } from '../../../lib/maps-quota';
 import { bumpRateLimit } from '../../../lib/rate-limit';
-import { getPlaceDetails } from '../../../lib/maps/google-client';
+import { getPlaceDetails, getPlaceName } from '../../../lib/maps/google-client';
 import type { Env } from '../../../env';
 
 // v2.31.94 rate limit: Place Details API is $17/1000 calls (10× autocomplete).
@@ -51,13 +51,15 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
     throw new AppError('DATA_VALIDATION', 'sessionToken 過長');
   }
   const sessionToken = sessionTokenRaw || undefined;
+  const mode = url.searchParams.get('mode') ?? 'full';
+  if (mode !== 'full' && mode !== 'name') {
+    throw new AppError('DATA_VALIDATION', 'mode 只能是 full 或 name');
+  }
 
   const apiKey = context.env.GOOGLE_MAPS_API_KEY;
   if (!apiKey) {
     throw new AppError('MAPS_UPSTREAM_FAILED', 'GOOGLE_MAPS_API_KEY not configured');
   }
-
-  await assertGoogleAvailable(context.env.DB);
 
   if (!auth.userId) {
     throw new AppError('AUTH_REQUIRED', 'user session required for places resolve');
@@ -82,7 +84,25 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
     );
   }
 
-  const details = await getPlaceDetails(apiKey, placeId, sessionToken);
+  if (mode === 'name') {
+    const place = await withMapsQuota(context.env.DB, sessionToken ? 'GetPlace' : 'GetPlaceName', () =>
+      getPlaceName(apiKey, placeId, sessionToken),
+    );
+    if (!place) {
+      throw new AppError('DATA_NOT_FOUND', 'Google 找不到此景點');
+    }
+    return json({
+      placeId: place.place_id,
+      lat: place.lat,
+      lng: place.lng,
+      name: place.name,
+      address: place.address,
+      hours: null,
+      priceLevel: null,
+    });
+  }
+
+  const details = await withMapsQuota(context.env.DB, 'GetPlace', () => getPlaceDetails(apiKey, placeId, sessionToken));
   if (!details) {
     throw new AppError('DATA_NOT_FOUND', 'Google 找不到此景點');
   }

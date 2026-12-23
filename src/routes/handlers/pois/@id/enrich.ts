@@ -18,11 +18,12 @@
  * Auth: 同 PATCH /pois/:id — ops:poi 維運 scope OR trip owner（requirePoiWrite；Phase 3 移除全域 admin）。
  */
 
-import { requireAuth, requirePoiWrite } from '../../../../lib/permissions';
-import { logAudit } from '../../../../lib/audit';
+import { hasOpsScope, requireAuth, requirePoiWrite } from '../../../../lib/permissions';
+import { consumeUserBucket, RATE_LIMITS } from '../../../../lib/rate-limit';
+import { logAudit, auditActor } from '../../../../lib/audit';
 import { AppError } from '../../../../errors';
 import { json, parseIntParam } from '../../../../lib/utils';
-import { assertGoogleAvailable } from '../../../../lib/maps-lock';
+import { withMapsQuota } from '../../../../lib/maps-quota';
 import { getPlaceDetails } from '../../../../lib/maps/google-client';
 import type { Env } from '../../../../env';
 
@@ -47,7 +48,6 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
 
   const apiKey = context.env.GOOGLE_MAPS_API_KEY;
   if (!apiKey) throw new AppError('MAPS_UPSTREAM_FAILED', 'GOOGLE_MAPS_API_KEY not configured');
-  await assertGoogleAvailable(db);
 
   const poi = await db
     .prepare('SELECT id, name, place_id FROM pois WHERE id = ?')
@@ -61,7 +61,13 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     );
   }
 
-  const details = await getPlaceDetails(apiKey, poi.place_id);
+  if (!hasOpsScope(auth, 'ops:poi')) {
+    const limited = await consumeUserBucket(db, `poi-enrich:user:${auth.userId ?? auth.clientId}`, RATE_LIMITS.POI_ENRICH_PER_USER);
+    if (limited) return limited;
+  }
+
+  const placeId = poi.place_id;
+  const details = await withMapsQuota(db, 'GetPlace', () => getPlaceDetails(apiKey, placeId));
   const now = new Date().toISOString();
 
   let status: 'active' | 'closed' | 'missing';
@@ -117,7 +123,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     tableName: 'pois',
     recordId: poiId,
     action: 'update',
-    changedBy: auth.email,
+    changedBy: auditActor(auth),
     diffJson: JSON.stringify({
       op: 'enrich',
       placeId: poi.place_id,

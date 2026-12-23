@@ -1,7 +1,8 @@
 import { requireAuth, requireTripReadAccess, requireTripWrite } from '../../../../lib/permissions';
-import { logAudit } from '../../../../lib/audit';
+import { logAudit, auditActor } from '../../../../lib/audit';
 import { AppError } from '../../../../errors';
 import { json, getAuth, publicIfAnonymous } from '../../../../lib/utils';
+import { batchWithTripVersion, nextDayVersion, parseExpectedVersion } from '../../../../lib/occ';
 import type { Env } from '../../../../env';
 import { buildAllDays } from '../../../../lib/day-merge';
 
@@ -11,12 +12,12 @@ const MS_PER_DAY = 86_400_000;
 /**
  * GET /api/trips/:id/days
  * - 預設：回傳 days summary list（id, day_num, date, day_of_week, label）
- * - `?all=1`：回傳完整 days 陣列（含 hotel + timeline + POI），解決前端 N+1
+ * - `?all=1`：回傳完整 days 陣列（含 timeline + POI），解決前端 N+1
  *
  * v2.55.49：每日 custom title（trip_days.title）移除 — 欄位停用，Phase 2 才 DROP COLUMN。
  *
- * v2.29.0: trip_pois 整表 drop。Hotel ← trip_days.hotel_poi_id，entry POIs ← trip_entry_pois，
- * travel ← trip_segments。Parking ← poi_relations(relation_type='parking')。
+ * v2.29.0: trip_pois 整表 drop。entry POIs ← trip_entry_pois，
+ * travel ← trip_segments。
  */
 export const onRequestGet: PagesFunction<Env> = async (context) => {
   const { id } = context.params as { id: string };
@@ -29,7 +30,7 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
 
   if (!all) {
     const { results } = await db
-      .prepare('SELECT id, day_num, date, day_of_week, label FROM trip_days WHERE trip_id = ? ORDER BY day_num ASC')
+      .prepare('SELECT id, day_num, date, day_of_week, label, version FROM trip_days WHERE trip_id = ? ORDER BY day_num ASC')
       .bind(id)
       .all();
     return publicIfAnonymous(json(results), auth, access.published);
@@ -66,7 +67,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   const trip = await db.prepare('SELECT id FROM trips WHERE id = ?').bind(tripId).first();
   if (!trip) throw new AppError('DATA_NOT_FOUND', '找不到該行程');
 
-  const body = (await context.request.json().catch(() => ({}))) as { position?: string; date?: string };
+  const body = (await context.request.json().catch(() => ({}))) as { position?: string; date?: string; expectedVersion?: unknown };
   const position =
     body.position === 'start' ? 'start' :
     body.position === 'end' ? 'end' :
@@ -85,13 +86,17 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     insertDate = body.date;
   }
 
+  const expected = parseExpectedVersion(body.expectedVersion);
+
   // 取目前所有 days 算 min/max
   const { results } = await db
-    .prepare('SELECT day_num, date FROM trip_days WHERE trip_id = ? ORDER BY day_num ASC')
+    .prepare('SELECT day_num, date, version FROM trip_days WHERE trip_id = ? ORDER BY day_num ASC')
     .bind(tripId)
-    .all<{ day_num: number; date: string | null }>();
+    .all<{ day_num: number; date: string | null; version: number }>();
   const existing = results || [];
+  const dayVersion = nextDayVersion(existing);
 
+  const stmts: D1PreparedStatement[] = [];
   let newDayNum: number;
   let newDate: string | null;
 
@@ -118,16 +123,14 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     newDayNum = beforeCount + 1;
     // shift 後續 days (day_num >= newDayNum) 逆序 +1
     const toShift = existing.filter((r) => r.day_num >= newDayNum);
-    const stmts: D1PreparedStatement[] = [];
     for (let i = toShift.length - 1; i >= 0; i--) {
       const r = toShift[i]!;
       stmts.push(
         db
-          .prepare('UPDATE trip_days SET day_num = ? WHERE trip_id = ? AND day_num = ?')
-          .bind(r.day_num + 1, tripId, r.day_num),
+          .prepare('UPDATE trip_days SET day_num = ?, version = ? WHERE trip_id = ? AND day_num = ?')
+          .bind(r.day_num + 1, dayVersion, tripId, r.day_num),
       );
     }
-    if (stmts.length > 0) await db.batch(stmts);
   } else {
     // prepend
     const first = existing[0]!;
@@ -137,28 +140,24 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     // 所以 `UPDATE day_num = day_num + 1` 一條 SQL 會在處理第一個 row 時違反
     // UNIQUE(trip_id, day_num)。改逆序 UPDATE：先把 day_num=N 改成 N+1，
     // 再把 N-1 改成 N，..., 最後 1 改成 2，整個過程沒有衝突。
-    const stmts: D1PreparedStatement[] = [];
     for (let i = existing.length - 1; i >= 0; i--) {
       const r = existing[i]!;
       stmts.push(
         db
-          .prepare('UPDATE trip_days SET day_num = ? WHERE trip_id = ? AND day_num = ?')
-          .bind(r.day_num + 1, tripId, r.day_num),
+          .prepare('UPDATE trip_days SET day_num = ?, version = ? WHERE trip_id = ? AND day_num = ?')
+          .bind(r.day_num + 1, dayVersion, tripId, r.day_num),
       );
     }
-    if (stmts.length > 0) await db.batch(stmts);
   }
 
   const dayOfWeek = newDate ? WEEKDAYS[new Date(newDate + 'T00:00:00Z').getUTCDay()] : null;
 
-  const insertResult = await db
-    .prepare(
-      'INSERT INTO trip_days (trip_id, day_num, date, day_of_week, label) VALUES (?, ?, ?, ?, ?)',
-    )
-    .bind(tripId, newDayNum, newDate, dayOfWeek, '')
-    .run();
-
-  const newDayId = (insertResult.meta?.last_row_id as number | undefined) ?? null;
+  stmts.push(
+    db.prepare('INSERT INTO trip_days (trip_id, day_num, date, day_of_week, label, version) VALUES (?, ?, ?, ?, ?, ?) RETURNING id')
+      .bind(tripId, newDayNum, newDate, dayOfWeek, '', dayVersion),
+  );
+  const { version, results: written } = await batchWithTripVersion<{ id: number }>(db, tripId, expected, stmts);
+  const newDayId = written[written.length - 1]?.results?.[0]?.id ?? null;
 
   // PR32: audit log for day INSERT
   if (newDayId) {
@@ -167,7 +166,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       tableName: 'trip_days',
       recordId: newDayId,
       action: 'insert',
-      changedBy: auth.email,
+      changedBy: auditActor(auth),
       diffJson: JSON.stringify({ day_num: newDayNum, date: newDate, day_of_week: dayOfWeek }),
     });
   }
@@ -179,7 +178,9 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       date: newDate,
       day_of_week: dayOfWeek,
       label: '',
+      version: dayVersion,
     },
+    version,
   });
 };
 

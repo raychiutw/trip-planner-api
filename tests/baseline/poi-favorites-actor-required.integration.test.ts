@@ -9,7 +9,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { createTestDb, disposeMiniflare } from './setup';
 import { mockEnv, seedPoi } from './helpers';
 import { createApi, type Api } from './http';
-import { companionToken, TP_REQUEST_CLIENT_ID } from './favorites-http';
+import { companionToken } from './favorites-http';
 
 const TEST_IP = '198.51.100.77';
 
@@ -20,7 +20,7 @@ let poiId: number;
 
 beforeAll(async () => {
   db = await createTestDb();
-  const env = mockEnv(db, { TP_REQUEST_CLIENT_ID, ALLOWED_ORIGINS: 'https://trip-planner-dby.pages.dev' });
+  const env = mockEnv(db, { ALLOWED_ORIGINS: 'https://trip-planner-dby.pages.dev' });
   api = createApi({ env });
   bearer = await companionToken(env);
   poiId = await seedPoi(db, { name: 'favactor-POI' });

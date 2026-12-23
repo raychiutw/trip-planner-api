@@ -8,8 +8,8 @@
  *   - `audit_log` → **匿名化保留列**（洗掉個資，保留行為紀錄供稽核）
  *
  * ⚠ 為什麼逐表顯式刪除、不靠 CASCADE：
- *   ① live schema 有 6 張表帶 `trip_id` 卻**無** trips 外鍵
- *      （audit_log / error_reports / permissions / requests / trip_requests / trip_permissions）
+ *   ① live schema 有 4 張表帶 `trip_id` 卻**無** trips 外鍵
+ *      （audit_log / error_reports / permissions / trip_permissions）
  *      → 刪 trip 會留孤兒列
  *   ② 有 14 張表存了使用者身分卻**無** users 外鍵 → 刪 user 完全不連動
  *      最嚴重的是 `session_devices`（刪帳號後 session 還在）與 `audit_log.changed_by`（明文 email 永久留存）
@@ -46,9 +46,9 @@ export interface ErasureSummary {
  * 但我們仍顯式刪 —— 見檔頭③。
  */
 const TRIP_CHILD_TABLES = [
-  'trip_days', 'trip_destinations', 'trip_emergency_contacts',
+  'trip_days', 'trip_destinations', 'trip_emergency_contacts', 'trip_expenses', 'trip_expense_repayments', 'trip_expense_members', 'trip_expense_settings',
   'trip_flights', 'trip_health_reports', 'trip_invitations', 'trip_lodgings',
-  'trip_note_ai_exclusions', 'trip_note_ai_jobs', 'trip_pois', 'trip_pretrip_notes', 'trip_reservations',
+  'trip_pois', 'trip_pretrip_notes', 'trip_reservations',
   'trip_segments', 'trip_shares',
 ] as const;
 
@@ -57,7 +57,7 @@ const TRIP_CHILD_TABLES = [
  * `audit_log` 不在此列：它走匿名化不走刪除（owner 決策）。
  */
 const TRIP_ORPHAN_TABLES = [
-  'error_reports', 'permissions', 'requests', 'trip_requests', 'trip_permissions',
+  'error_reports', 'permissions', 'trip_permissions',
 ] as const;
 
 /**
@@ -105,15 +105,19 @@ export async function eraseUserAccount(db: D1Database, userId: string): Promise<
   addFor('audit_log', 'audit_log(anonymized)', `UPDATE audit_log
     SET changed_by = ?, changed_by_user_id = NULL, diff_json = NULL, snapshot = NULL
     WHERE changed_by_user_id = ?`, `${ERASURE_ANON_PREFIX}${userId}`, userId);
+  addFor('trip_expense_members', 'trip_expense_members(unlinked)', 'UPDATE trip_expense_members SET user_id = NULL WHERE user_id = ?', userId);
+  addFor('trip_expense_members', 'trip_expense_members(created_by)', 'UPDATE trip_expense_members SET created_by = NULL WHERE created_by = ?', userId);
+  addFor('trip_expense_members', 'trip_expense_members(updated_by)', 'UPDATE trip_expense_members SET updated_by = NULL WHERE updated_by = ?', userId);
+  addFor('trip_expenses', 'trip_expenses(created_by)', 'UPDATE trip_expenses SET created_by = NULL WHERE created_by = ?', userId);
+  addFor('trip_expenses', 'trip_expenses(updated_by)', 'UPDATE trip_expenses SET updated_by = NULL WHERE updated_by = ?', userId);
+  addFor('trip_expense_repayments', 'trip_expense_repayments(created_by)', 'UPDATE trip_expense_repayments SET created_by = NULL WHERE created_by = ?', userId);
+  addFor('trip_expense_repayments', 'trip_expense_repayments(updated_by)', 'UPDATE trip_expense_repayments SET updated_by = NULL WHERE updated_by = ?', userId);
   for (const table of USER_ORPHAN_TABLES) add(table, `DELETE FROM ${table} WHERE user_id = ?`, userId);
   add('oauth_models', OAUTH_MODELS_ERASE_SQL, userId, userId);
   if (user?.email) {
     // 不用 LIKE：D1 的 pattern 上限 50 bytes，email 超過約 48 字元就整批 500、帳號刪不掉（trip-planner#1630）。
     // 以結尾字串精確比對；lower() 與 LIKE 同為只折疊 ASCII，email 內的 % _ 是字面字元。
     add('rate_limit_buckets', 'DELETE FROM rate_limit_buckets WHERE lower(substr(bucket_key, -length(?1))) = lower(?1)', `:${user.email}`);
-    for (const table of ['requests', 'trip_requests']) {
-      add(table, `DELETE FROM ${table} WHERE submitted_by = ?`, user.email);
-    }
     add('trip_invitations', 'DELETE FROM trip_invitations WHERE invited_by = ?', userId);
   }
   add('users', 'DELETE FROM users WHERE id = ?', userId);

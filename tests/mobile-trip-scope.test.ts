@@ -11,7 +11,7 @@ import type { Env } from '../src/env';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { createD1 } from './support/d1';
-import { MOBILE_PROD_REDIRECT, MOBILE_UAT_REDIRECT, MOBILE_DEV_REDIRECT } from '../src/lib/mobile-oauth';
+import { MOBILE_PROD_REDIRECT, MOBILE_BETA_REDIRECT, MOBILE_DEV_REDIRECT } from '../src/lib/mobile-oauth';
 import { tokenId } from './support/oauth-token';
 
 let d1: ReturnType<typeof createD1>;
@@ -28,7 +28,7 @@ interface Case { clientId: string; redirect: string; url: string; env: Record<st
 /** 授權請求要通過各環境的 mobile 閘門；web 沒有註冊 redirect（第一方直接換 code），測試時補一個只為了走到 scope 檢查。 */
 const CASES: Case[] = [
   { clientId: 'tripline-mobile', redirect: MOBILE_PROD_REDIRECT, url: 'https://api.example.test', env: { ENVIRONMENT: 'production', PUBLIC_ORIGIN: 'https://api.example.test' } },
-  { clientId: 'tripline-mobile-uat', redirect: MOBILE_UAT_REDIRECT, url: 'https://uat-api.example.test', env: { ENVIRONMENT: 'preview', PUBLIC_ORIGIN: 'https://uat-api.example.test' } },
+  { clientId: 'tripline-mobile-beta', redirect: MOBILE_BETA_REDIRECT, url: 'https://uat-api.example.test', env: { ENVIRONMENT: 'preview', PUBLIC_ORIGIN: 'https://uat-api.example.test' } },
   { clientId: 'tripline-mobile-dev', redirect: MOBILE_DEV_REDIRECT, url: 'http://127.0.0.1:8787', env: { ENVIRONMENT: 'development' } },
   { clientId: 'tripline-web', redirect: WEB_REDIRECT, url: 'https://api.example.test', env: { ENVIRONMENT: 'production', PUBLIC_ORIGIN: 'https://api.example.test' } },
 ];
@@ -78,7 +78,7 @@ describe('其他 client 不受影響', () => {
   });
 
   it('migration 只動這四個 client：其他既有 client 的 allowed_scopes 不含行程 scope', () => {
-    const others = d1.raw.prepare("SELECT client_id, allowed_scopes FROM client_apps WHERE client_id NOT IN ('tripline-web','tripline-mobile','tripline-mobile-uat','tripline-mobile-dev')").all() as Array<{ client_id: string; allowed_scopes: string }>;
+    const others = d1.raw.prepare("SELECT client_id, allowed_scopes FROM client_apps WHERE client_id NOT IN ('tripline-web','tripline-mobile','tripline-mobile-beta','tripline-mobile-dev')").all() as Array<{ client_id: string; allowed_scopes: string }>;
     for (const r of others) expect(JSON.parse(r.allowed_scopes), r.client_id).not.toContain('trips:read');
   });
 });

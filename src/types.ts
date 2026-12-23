@@ -32,6 +32,7 @@ export const ErrorCode = {
   // Google Maps Platform (v2.23.0 google-maps-migration)
   MAPS_LOCKED: 'MAPS_LOCKED',
   MAPS_UPSTREAM_FAILED: 'MAPS_UPSTREAM_FAILED',
+  MAPS_QUOTA_EXHAUSTED: 'MAPS_QUOTA_EXHAUSTED',
   // v2.33.58 round 12 I5: distinct from UPSTREAM_FAILED — config error not transient
   MAPS_CONFIG: 'MAPS_CONFIG',
   // Multi-POI per entry (v2.27.0)
@@ -73,16 +74,16 @@ export const ErrorCode = {
   ACCOUNT_DELETE_PASSWORD_INVALID: 'ACCOUNT_DELETE_PASSWORD_INVALID',
   ACCOUNT_DELETE_REAUTH_REQUIRED: 'ACCOUNT_DELETE_REAUTH_REQUIRED',
   SIGNUP_CONSENT_REQUIRED: 'SIGNUP_CONSENT_REQUIRED',
-  NOTES_AI_INVALID_OUTPUT: 'NOTES_AI_INVALID_OUTPUT',
-  NOTES_AI_NO_VALID_ITEMS: 'NOTES_AI_NO_VALID_ITEMS',
-  NOTES_AI_JOB_STALE: 'NOTES_AI_JOB_STALE',
   NOTES_AI_NOT_REASSIGNABLE: 'NOTES_AI_NOT_REASSIGNABLE',
-  NOTES_AI_APPLY_FAILED: 'NOTES_AI_APPLY_FAILED',
-  // AI 資料同意（ADR-0012）
-  AI_CONSENT_REQUIRED: 'AI_CONSENT_REQUIRED',
-  AI_CONSENT_OWNER_REQUIRED: 'AI_CONSENT_OWNER_REQUIRED',
-  AI_CONSENT_VERSION_MISMATCH: 'AI_CONSENT_VERSION_MISMATCH',
-  AI_CONSENT_NOT_READY: 'AI_CONSENT_NOT_READY',
+  NOTES_HUMAN_MANAGED: 'NOTES_HUMAN_MANAGED',
+  // 存取權杖（ADR-0014）
+  ACCESS_TOKEN_LIMIT_REACHED: 'ACCESS_TOKEN_LIMIT_REACHED',
+  ACCESS_TOKEN_NOT_FOUND: 'ACCESS_TOKEN_NOT_FOUND',
+  // 第三方授權：授權請求不存在、已過期、已使用或已失效（410；重送也沒用，要回 client 重新發起，#121）
+  OAUTH_REQUEST_GONE: 'OAUTH_REQUEST_GONE',
+  EXPENSE_MEMBER_IN_USE: 'EXPENSE_MEMBER_IN_USE',
+  EXPENSE_MEMBER_USER_TAKEN: 'EXPENSE_MEMBER_USER_TAKEN',
+  EXPENSE_CURRENCY_IN_USE: 'EXPENSE_CURRENCY_IN_USE',
 } as const;
 
 export type ErrorCodeType = typeof ErrorCode[keyof typeof ErrorCode];
@@ -105,8 +106,9 @@ export const ERROR_MESSAGES: Record<ErrorCodeType, string> = {
   SYS_DB_ERROR: '資料庫忙碌中，請稍後再試',
   SYS_RATE_LIMIT: '操作太頻繁，請稍等',
   SYS_UPSTREAM_UNAVAILABLE: '伺服器暫時無法回應，請稍後重試',
-  MAPS_LOCKED: '本月 Google API 已達配額，月初恢復',
+  MAPS_LOCKED: '地圖查詢暫停中，請稍後再試',
   MAPS_UPSTREAM_FAILED: 'Google Maps 服務暫時無法回應，請稍後再試',
+  MAPS_QUOTA_EXHAUSTED: '本月查詢額度已用完',
   MAPS_CONFIG: 'Google Maps API 設定錯誤，請聯絡管理員',
   STALE_ENTRY: '資料已被其他操作更新，請重新整理',
   DUPLICATE_POI: '此景點已存在於這個停留點',
@@ -141,15 +143,14 @@ export const ERROR_MESSAGES: Record<ErrorCodeType, string> = {
   ACCOUNT_DELETE_PASSWORD_INVALID: '密碼不正確，帳號未刪除',
   ACCOUNT_DELETE_REAUTH_REQUIRED: '請重新驗證身分後再刪除帳號',
   SIGNUP_CONSENT_REQUIRED: '請先閱讀並同意個資條款',
-  NOTES_AI_INVALID_OUTPUT: 'AI 回傳格式不正確，未變更原有內容',
-  NOTES_AI_NO_VALID_ITEMS: 'AI 沒有回傳可用項目，未變更原有內容',
-  NOTES_AI_JOB_STALE: '這次生成已逾時，請重新生成',
   NOTES_AI_NOT_REASSIGNABLE: '只有原本由 AI 產生的項目可交還 AI 維護',
-  NOTES_AI_APPLY_FAILED: '套用 AI 內容失敗，未變更原有內容',
-  AI_CONSENT_REQUIRED: '請先同意 AI 資料處理',
-  AI_CONSENT_OWNER_REQUIRED: '行程擁有者尚未同意 AI 資料處理',
-  AI_CONSENT_VERSION_MISMATCH: 'AI 資料處理說明已更新，請重新確認',
-  AI_CONSENT_NOT_READY: 'AI 資料處理說明尚未完成，暫時無法同意',
+  NOTES_HUMAN_MANAGED: '這是人工維護的項目，Bot 不能修改或刪除',
+  ACCESS_TOKEN_LIMIT_REACHED: '存取權杖已達上限，請先撤銷不用的存取權杖',
+  ACCESS_TOKEN_NOT_FOUND: '找不到此存取權杖',
+  OAUTH_REQUEST_GONE: '授權請求不存在、已過期或已使用',
+  EXPENSE_MEMBER_IN_USE: '這位分帳成員已出現在支出或還款裡，不能刪除；可以改成取消「新支出預設包含」',
+  EXPENSE_MEMBER_USER_TAKEN: '這個帳號已經對應到其他分帳成員',
+  EXPENSE_CURRENCY_IN_USE: '這個幣別已有支出或還款使用，不能從分帳設定移除',
 };
 
 // ---------------------------------------------------------------------------
@@ -181,22 +182,30 @@ export interface AuthData {
   /** token 所屬 client 的 client_apps.first_party（1／0）；沒有 client 列為 null；未經 bearerAuth 解出的 auth 為 undefined。 */
   clientFirstParty?: number | null;
   /**
-   * Trip-scoped token restriction (v2.55.56, tp-request downscope). When set, the
-   * token may ONLY read/write this one trip — hasWritePermission / requireTripReadAccess
-   * deny any other tripId. Issued by /api/oauth/downscope so the automated tp-request
-   * agent, even if prompt-injected, physically cannot touch trips other than the one
-   * its current request belongs to. Undefined for normal (unrestricted) tokens.
+   * 委派憑證（ADR-0014）：使用者把部分能力委派給第三方工具的憑證。有值時：
+   *   - `scopes` 是**存取範圍**（上限），缺少或空陣列一律拒絕（fail closed）；
+   *   - 能碰的行程由 `tripRange` 決定，再與當下的成員角色取交集。
+   * 第一方 session 不會有這個欄位。
    */
-  restrictTrip?: string;
-  /**
-   * 這個 Bearer token 是否來自**第一方** client（自家 tp-request AI pipeline）。
-   * 由 middleware 依 `clientId === env.TP_REQUEST_CLIENT_ID` 判定 —— 判斷放在
-   * middleware 是因為只有那裡拿得到 env。
-   *
-   * 用途：OAuth scope gate（_auth.ts `hasTripScope`）豁免第一方 client。
-   * 它的授權來自 Consent + restrict_trip 機制而**非 scopes** ——
-   * `ai-authorization.ts` 的 Consent 只存 openid/profile，見該檔 authz-drift 警語。
-   * 不豁免的話，downscope（尚未取得 restrictTrip 的那一步）會被擋，整條 AI pipeline 斷掉。
-   */
-  isFirstPartyClient?: boolean;
+  delegated?: DelegatedCredential;
+}
+
+/** 委派憑證的種類：存取權杖（使用者自己產生、貼進第三方工具）或 MCP OAuth 簽發的 token。 */
+export type DelegatedCredentialKind = 'access_token' | 'mcp_oauth';
+
+/**
+ * 行程範圍：委派憑證能碰的行程。
+ *   - `all`：全部行程，每次請求依當下的 trip_permissions 即時判定（含之後新建或加入的行程）。
+ *   - `selected`：指定行程；被移出後即無法存取，被邀回後自動恢復（同樣看當下的成員角色）。
+ */
+export type TripRange =
+  | { kind: 'all' }
+  | { kind: 'selected'; tripIds: readonly string[] };
+
+export interface DelegatedCredential {
+  kind: DelegatedCredentialKind;
+  /** 憑證本身的 id（存取權杖表的列 id，或 OAuth grant id），供稽核與限流。 */
+  credentialId: string;
+  tripRange: TripRange;
+  name?: string;
 }

@@ -10,7 +10,7 @@ const email = 'trip-creation@test.com';
 
 beforeAll(async () => { db = await createTestDb(); await seedUser(db, email); });
 afterAll(async () => {
-  await cleanupImportedTrips(db, email, ['大型匯入%', '匯入故障%', '匯入補償%', '匯入受限%', '匯入共用 POI%', '同名匯入%']);
+  await cleanupImportedTrips(db, email, ['大型匯入%', '匯入故障%', '匯入補償%', '匯入受限%', '匯入共用 POI%', '同名匯入%', '匯入住宿轉換%']);
   await disposeMiniflare();
 });
 
@@ -29,7 +29,7 @@ function payload(name: string, count = 60) {
         ],
       })),
     })),
-    segments: [{ fromEntryIdx: 0, toEntryIdx: 1, mode: 'walking', min: 5 }, { fromEntryIdx: count / 2, toEntryIdx: count / 2 + 1, mode: 'walking', min: 6 }],
+    segments: [{ fromEntryIdx: 0, toEntryIdx: 1, mode: 'walking', min: 5, description: '沿海步道' }, { fromEntryIdx: count / 2, toEntryIdx: count / 2 + 1, mode: 'walking', min: 6 }],
     notes: {
       flights: [{ airline: '航司', flightNo: 'AB123' }],
       lodgings: [{ name: '住宿筆記' }],
@@ -64,7 +64,7 @@ async function importTrip(body: unknown, requestDb = db) {
   return createApi({ env: mockEnv(requestDb) }).request('POST', '/api/trips/import', { as: email, json: body });
 }
 
-it('匯入 60 個 entry 後，多日、住宿、正選備選與 segment 均指向新行程', async () => {
+it('匯入 60 個 entry 後，多日、舊檔住宿、正選備選與 segment 均指向新行程', async () => {
   const response = await importTrip(payload('大型匯入成功'));
   expect(response.status).toBe(201);
   const { tripId } = await response.json() as { tripId: string };
@@ -72,10 +72,9 @@ it('匯入 60 個 entry 後，多日、住宿、正選備選與 segment 均指�
     (SELECT COUNT(*) FROM trip_days WHERE trip_id = ?) AS days,
     (SELECT COUNT(*) FROM trip_entries e JOIN trip_days d ON d.id = e.day_id WHERE d.trip_id = ?) AS entries,
     (SELECT COUNT(*) FROM trip_entry_pois ep JOIN trip_entries e ON e.id = ep.entry_id JOIN trip_days d ON d.id = e.day_id WHERE d.trip_id = ?) AS pois,
-    (SELECT COUNT(*) FROM trip_segments WHERE trip_id = ?) AS segments,
-    (SELECT COUNT(*) FROM trip_days WHERE trip_id = ? AND hotel_poi_id IS NOT NULL) AS hotels`
-  ).bind(tripId, tripId, tripId, tripId, tripId).first<{ days: number; entries: number; pois: number; segments: number; hotels: number }>();
-  expect(counts).toEqual({ days: 2, entries: 60, pois: 120, segments: 2, hotels: 2 });
+    (SELECT COUNT(*) FROM trip_segments WHERE trip_id = ?) AS segments`
+  ).bind(tripId, tripId, tripId, tripId).first<{ days: number; entries: number; pois: number; segments: number }>();
+  expect(counts).toEqual({ days: 2, entries: 62, pois: 122, segments: 2 });
   const meta = await db.prepare('SELECT owner_user_id, name, title, published, data_source, lang FROM trips WHERE id = ?')
     .bind(tripId).first<Record<string, unknown>>();
   expect(meta).toMatchObject({ owner_user_id: userIdFor(email), name: '大型匯入成功', title: '大型匯入成功', published: 0, data_source: 'imported', lang: 'zh-TW' });
@@ -104,15 +103,16 @@ it('匯入 60 個 entry 後，多日、住宿、正選備選與 segment 均指�
     JOIN trip_entries e2 ON e2.id = s.to_entry_id JOIN trip_days d2 ON d2.id = e2.day_id
     WHERE s.trip_id = ? ORDER BY d.day_num`).bind(tripId).all<{ from_day: number; to_day: number }>();
   expect(links.results).toEqual([{ from_day: 1, to_day: 1 }, { from_day: 2, to_day: 2 }]);
-  const audit = await db.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE trip_id = ? AND action = 'insert'").bind(tripId).first<{ n: number }>();
-  expect(audit?.n).toBe(60);
+  const described = await db.prepare('SELECT description FROM trip_segments WHERE trip_id = ? ORDER BY id').bind(tripId).all();
+  expect(described.results).toEqual([{ description: '沿海步道' }, { description: null }]);
+  const audit = await db.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE trip_id = ? AND table_name = 'trip_entries' AND action = 'insert'").bind(tripId).first<{ n: number }>();
+  expect(audit?.n).toBe(62);
 });
 
 it.each([
   ['day', /INSERT INTO trip_days/],
   ['entry', /INSERT INTO trip_entries/],
   ['junction', /INSERT INTO trip_entry_pois/],
-  ['hotel', /UPDATE trip_days SET hotel_poi_id/],
   ['segment', /INSERT INTO trip_segments/],
 ] as const)('%s 必要寫入故障回失敗，且不殘留新行程結構', async (phase, sql) => {
   const body = payload(`匯入故障 ${phase}`, 2);
@@ -175,11 +175,31 @@ it('匯入入口拒絕無效資料，重複匯入同名行程仍建立各自的 
   expect(firstId).not.toBe(secondId);
 });
 
-it('受限 token（restrict_trip）不可匯入新行程，也不建立任何資料', async () => {
-  const body = payload('匯入受限 token', 2);
-  const response = await createApi({ env: mockEnv(db) })
-    .request('POST', '/api/trips/import', { as: email, restrictTrip: 'some-other-trip', json: body });
-  expect(response.status).toBe(403);
-  const trip = await db.prepare('SELECT id FROM trips WHERE name = ?').bind(body.meta.name).first();
-  expect(trip).toBeNull();
+it('舊檔的每日住宿：當天已有同一間就略過，沒有就成為最後一個停留點；交通說明照樣匯入', async () => {
+  const body = payload('匯入住宿轉換', 2);
+  Object.assign(body.days[0]!.timeline[0]!.stopPois[0]!, { name: `${body.meta.name}飯店0`, type: 'hotel' });
+  Object.assign(body, { segments: [] });
+  const response = await importTrip(body);
+  expect(response.status).toBe(201);
+  const { tripId } = await response.json() as { tripId: string };
+  const rows = await db.prepare(`SELECT d.day_num, p.name, p.type FROM trip_entries e JOIN trip_days d ON d.id = e.day_id
+    JOIN trip_entry_pois ep ON ep.entry_id = e.id AND ep.sort_order = 1 JOIN pois p ON p.id = ep.poi_id
+    WHERE d.trip_id = ? ORDER BY d.day_num, e.sort_order`).bind(tripId).all();
+  expect(rows.results).toEqual([
+    { day_num: 1, name: '匯入住宿轉換飯店0', type: 'hotel' },
+    { day_num: 2, name: '匯入住宿轉換正選1-0', type: 'attraction' },
+    { day_num: 2, name: '匯入住宿轉換飯店1', type: 'hotel' },
+  ]);
+});
+
+it('舊檔的每日住宿與當天飯店相鄰但 placeId 不同，視為兩間，都保留', async () => {
+  const body = payload('匯入住宿轉換相鄰', 2);
+  const spot = { type: 'hotel', lat: 26.2, lng: 127.7 };
+  Object.assign(body.days[0]!.timeline[0]!.stopPois[0]!, spot, { placeId: 'place-a' });
+  Object.assign(body.days[0]!.hotel, spot, { lat: 26.2003, placeId: 'place-b' });
+  const response = await importTrip(body);
+  expect(response.status).toBe(201);
+  const { tripId } = await response.json() as { tripId: string };
+  const n = await db.prepare('SELECT COUNT(*) AS n FROM trip_entries e JOIN trip_days d ON d.id = e.day_id WHERE d.trip_id = ? AND d.day_num = 1').bind(tripId).first();
+  expect(n).toEqual({ n: 2 });
 });

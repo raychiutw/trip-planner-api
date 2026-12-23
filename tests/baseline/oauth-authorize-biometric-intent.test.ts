@@ -74,13 +74,13 @@ describe('GET requests/:id 的來源與名稱提示', () => {
 });
 
 describe('意圖端點', () => {
-  it('沒有 bearer 401；service token 403；不存在的請求 400；非法值 400，且都不影響請求', async () => {
+  it('沒有 bearer 401；service token 403；不存在的請求 410；非法值 400，且都不影響請求', async () => {
     const id = await start({ biometric_hint: 'faceid' });
     expect((await setIntent(id, 'enable', null)).status).toBe(401);
     const token = `h1-bio-svc-${crypto.randomUUID()}`;
     await new D1Adapter(db, 'AccessToken').upsert(token, { jti: token, client_id: 'svc', user_id: null, scopes: ['ops:maps'], grantId: 'g' }, 300);
     expect((await api.request('POST', `${BASE}/${id}/intent`, { bearer: token, json: { intent: 'enable' } })).status).toBe(403);
-    expect((await setIntent('h1-bio-nope', 'enable')).status).toBe(400);
+    expect((await setIntent('h1-bio-nope', 'enable')).status).toBe(410);
     expect((await setIntent(id, 'delete-everything')).status).toBe(400);
     expect((await api.request('POST', `${BASE}/${id}/intent`, { as: EMAIL })).status).toBe(400); // 沒有 body
     expect((await approve(id)).searchParams.has('biometric_intent')).toBe(false);
@@ -89,7 +89,7 @@ describe('意圖端點', () => {
   it('不存在或已使用的請求不能被意圖「復活」', async () => {
     const id = await start();
     await approve(id);
-    expect((await setIntent(id, 'enable')).status).toBe(400);
+    expect((await setIntent(id, 'enable')).status).toBe(410);
   });
 });
 
@@ -106,11 +106,11 @@ describe('approve 的導回網址', () => {
 
   it('沒有意圖 → 與現在完全相同（只有 code 與 state）；設了又清掉也一樣', async () => {
     const plain = await approve(await start());
-    expect([...plain.searchParams.keys()].sort()).toEqual(['code', 'state']);
+    expect([...plain.searchParams.keys()].sort()).toEqual(['code', 'iss', 'state']);
     const id = await start({ biometric_hint: 'faceid' });
     await setIntent(id, 'enable');
     expect((await setIntent(id, null)).status).toBe(204);
-    expect([...(await approve(id)).searchParams.keys()].sort()).toEqual(['code', 'state']);
+    expect([...(await approve(id)).searchParams.keys()].sort()).toEqual(['code', 'iss', 'state']);
   });
 
   it('舊版 App（不帶 biometric_hint）也能設意圖與批准，流程不變', async () => {
@@ -128,7 +128,7 @@ describe('approve 的導回網址', () => {
     expect(res.status).toBe(200);
     const loc = new URL(((await res.json()) as { redirect_to: string }).redirect_to);
     expect(loc.origin + loc.pathname).toBe(CB);
-    expect([...loc.searchParams.keys()].sort()).toEqual(['code', 'state']);
+    expect([...loc.searchParams.keys()].sort()).toEqual(['code', 'iss', 'state']);
     expect(loc.searchParams.get('state')).toBe('st-1');
   });
 
@@ -139,7 +139,7 @@ describe('approve 的導回網址', () => {
     const loc = await approve(id);
     expect(loc.searchParams.has('biometric_intent')).toBe(false);
     expect(loc.href).not.toContain('evil');
-    expect([...loc.searchParams.keys()].sort()).toEqual(['code', 'state']);
+    expect([...loc.searchParams.keys()].sort()).toEqual(['code', 'iss', 'state']);
   });
 
   it('已註冊的 redirect_uri 自帶同名參數 → 沒有意圖時被清掉，有意圖時以 server 為準', async () => {

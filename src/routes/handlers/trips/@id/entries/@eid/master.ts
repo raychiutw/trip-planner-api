@@ -17,7 +17,7 @@
  * Note: actual Google Routes recompute 不在這 endpoint 內觸發（frontend useTripSegments
  * 透過 computed_at=NULL detect 後 POST /recompute-travel；簡化 v2.27.0 scope）。
  */
-import { logAudit } from '../../../../../../lib/audit';
+import { logAudit, auditActor } from '../../../../../../lib/audit';
 import { hasWritePermission, verifyEntryBelongsToTrip, requireAuth} from '../../../../../../lib/permissions';
 import { AppError } from '../../../../../../errors';
 import { setMaster } from '../../../../../../lib/entry-pois';
@@ -63,7 +63,7 @@ export const onRequestPatch: PagesFunction<Env> = async (context) => {
     tableName: 'trip_entry_pois',
     recordId: eid,
     action: 'update',
-    changedBy: auth.email,
+    changedBy: auditActor(auth),
     diffJson: JSON.stringify({
       master_swap: { from: result.oldMasterPoiId, to: body.poiId },
     }),

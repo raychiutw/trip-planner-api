@@ -13,21 +13,33 @@
  *
  * Design: ~/.gstack/projects/raychiutw-trip-planner/ray-master-design-20260530-101432.md (PR3)
  */
+import { auditActor } from '../../../lib/audit';
 import type { Env } from '../../../env';
-import { requireAuth, assertNotTripRestricted } from '../../../lib/permissions';
+import { keepKnownTripCountries } from '../../../lib/trip-countries';
+import { requireAuth, assertCanCreateTrip } from '../../../lib/permissions';
 import { json } from '../../../lib/utils';
 import { AppError } from '../../../errors';
 import { parseAndValidateImport, MAX_IMPORT_BYTES, type NImportNotes } from '../../../lib/trip-import';
 import { assertTripCap, generateUniqueTripId } from '../../../lib/trip-write';
 import { createTripFromPlan, type NewTripPlan } from '../../../lib/create-trip';
+import { consumeIpAndUserBuckets, RATE_LIMITS } from '../../../lib/rate-limit';
 
 type Stmt = D1PreparedStatement;
 
 export const onRequestPost: PagesFunction<Env> = async (context) => {
   const auth = requireAuth(context);
-  // v2.55.56: 受限 token 只做單一 trip 內容編輯 — 不可匯入（建立新 trip）。
-  assertNotTripRestricted(auth);
+  // 委派憑證要 trips:write＋全部行程範圍（#118）。
+  assertCanCreateTrip(auth);
   if (!auth.userId) throw new AppError('AUTH_REQUIRED', '需 V2 OAuth 登入才能匯入行程');
+  const db = context.env.DB;
+
+  // #120：per-IP 預檢＋per-user 限流（數值與新建行程相同、常數與 bucket 獨立：trip-import:*）。
+  // 在讀 body／驗證之前計入這一次嘗試（body 最多 512KB、解析驗證有成本，先擋掉迴圈），第 maxAttempts+1 次起回 429。
+  // 經 MCP 時 clientIp＝cred:<id>，即 per-credential。
+  const limited = await consumeIpAndUserBuckets(db, context.request, 'trip-import', auth.userId, {
+    perIp: RATE_LIMITS.TRIP_IMPORT_PER_IP, perUser: RATE_LIMITS.TRIP_IMPORT_PER_USER,
+  });
+  if (limited) return limited;
 
   // Enforce the REAL body size (Content-Length is attacker-controllable / may be
   // absent) — read the text, cap, then parse.
@@ -46,8 +58,6 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   if (!result.ok) throw new AppError('DATA_VALIDATION', result.error);
   const data = result.data;
 
-  const db = context.env.DB;
-
   // Cap trips-per-user (anti import-spam DoS).
   await assertTripCap(db, auth.userId);
 
@@ -58,12 +68,11 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   });
   const plan: NewTripPlan = {
     tripId, ownerId: auth.userId, name: data.name, title: data.title, description: data.description,
-    countries: data.countries ?? 'JP', published: 0, dataSource: 'imported', lang: data.lang,
+    countries: keepKnownTripCountries(data.countries), destinationCountries: keepKnownTripCountries(data.destinationCountries), published: 0, dataSource: 'imported', lang: data.lang,
     destinations: data.destinations.map((d) => ({ ...d, subAreas: d.subAreas ? JSON.stringify(d.subAreas) : null })),
     notes: noteStatements(db, tripId, data.notes),
     days: data.days.map((d, i) => ({
       dayNum: d.dayNum || i + 1, date: d.date, dayOfWeek: d.dayOfWeek, label: d.label,
-      hotel: d.hotel ? poiData(d.hotel) : null,
       entries: d.entries.map((e) => ({
         key: e.entryPosition, sortOrder: e.sortOrder, startTime: e.startTime, endTime: e.endTime,
         description: e.description, source: e.source,
@@ -73,8 +82,8 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       })),
     })),
     segments: data.segments.map((s) => ({ fromKey: s.fromEntryIdx, toKey: s.toEntryIdx,
-      mode: s.mode, submode: s.submode, min: s.min, distanceM: s.distanceM, source: s.source, noTravel: s.noTravel })),
-    audit: { changedBy: auth.email || auth.userId, diff: { via: 'import' } },
+      mode: s.mode, submode: s.submode, min: s.min, distanceM: s.distanceM, source: s.source, noTravel: s.noTravel, description: s.description })),
+    audit: { changedBy: auditActor(auth) || auth.userId, diff: { via: 'import' } },
     failureDetail: '匯入失敗，請稍後重試',
   };
   await createTripFromPlan(db, plan);

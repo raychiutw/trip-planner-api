@@ -16,7 +16,7 @@
  */
 
 import { AppError, buildRateLimitResponse } from '../../errors';
-import { assertGoogleAvailable } from '../../lib/maps-lock';
+import { withMapsQuota } from '../../lib/maps-quota';
 import { bumpRateLimit, clientIp, RATE_LIMITS } from '../../lib/rate-limit';
 import { computeRoute } from '../../lib/maps/google-client';
 import type { Env } from '../../env';
@@ -89,9 +89,9 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
     throw new AppError('MAPS_UPSTREAM_FAILED', 'GOOGLE_MAPS_API_KEY not configured');
   }
 
-  await assertGoogleAvailable(context.env.DB);
-
-  const result = await computeRoute(apiKey, { lat: from.lat, lng: from.lng }, { lat: to.lat, lng: to.lng }, 'DRIVE');
+  const result = await withMapsQuota(context.env.DB, 'ComputeRoutes', () =>
+    computeRoute(apiKey, { lat: from.lat, lng: from.lng }, { lat: to.lat, lng: to.lng }, 'DRIVE'),
+  );
 
   const polyline = decodePolyline(result.polyline);
 

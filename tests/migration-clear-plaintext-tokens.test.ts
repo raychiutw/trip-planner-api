@@ -1,11 +1,11 @@
-/** 0106（#114）：清空明文秘密型 oauth_models 列；其他 model 與已雜湊的列不動，可重複套用。 */
+/** 0124（#114）：清空明文秘密型 oauth_models 列；其他 model 與已雜湊的列不動，可重複套用。 */
 import { describe, it, expect, afterEach } from 'vitest';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { createD1 } from './support/d1';
 import { tokenId } from './support/oauth-token';
 
-const FILE = path.join(__dirname, '../migrations/0106_clear_plaintext_oauth_tokens.sql');
+const FILE = path.join(__dirname, '../migrations/0124_clear_plaintext_oauth_tokens.sql');
 let d1: ReturnType<typeof createD1>;
 afterEach(() => d1?.close());
 
@@ -15,12 +15,12 @@ const KEPT = ['Consent', 'AuthRequest', 'SseTicket', 'DPoPJti', 'Session', 'Sign
 const all = () => (d1.raw.prepare('SELECT name, id FROM oauth_models ORDER BY name, id').all() as Array<{ name: string; id: string }>)
   .map((r) => `${r.name}/${r.id}`);
 
-describe('0106 清空明文 token', () => {
+describe('0124 清空明文 token', () => {
   it('只刪五種秘密型 model 的明文列；其他 model（含 id 碰巧像 token 的）全部保留', () => {
-    d1 = createD1({ through: 105 });
+    d1 = createD1({ through: 123 });
     const ins = d1.raw.prepare("INSERT INTO oauth_models (name, id, payload, expires_at) VALUES (?, ?, '{}', 9e15)");
     for (const n of [...CLEARED, ...KEPT]) ins.run(n, `plain-${n}`);
-    d1.applyMigrationsAfter(105);
+    d1.applyMigrationsAfter(123);
     expect(all()).toEqual(KEPT.map((n) => `${n}/plain-${n}`).sort());
   });
 

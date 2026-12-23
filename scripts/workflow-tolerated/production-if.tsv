@@ -1,0 +1,9 @@
+# 每行:理由<TAB>位置(job 或 job/步驟名稱)<TAB>完整 if 條件字串。不在這裡的 if 一律被 workflow-guards.rb 擋下。
+只允許在 master 執行(非 master 的 dispatch 已在 preflight 明確失敗)	check	${{ github.ref == 'refs/heads/master' }}
+CI 已通過就略過 ci.yml 的測試 job	test	needs.check.outputs.tested != 'true'
+前置 job 成功(或測試被略過)且在 master 才檢查 stage	stage-health	${{ !cancelled() && github.ref == 'refs/heads/master' && needs.check.result == 'success' && (needs.test.result == 'success' || needs.test.result == 'skipped') }}
+只在 master 且前一個 job 成功才執行(test 略過時不連帶略過)	verify	${{ !cancelled() && github.ref == 'refs/heads/master' && needs.stage-health.result == 'success' }}
+只在 master 且前一個 job 成功才執行(test 略過時不連帶略過)	migrate	${{ !cancelled() && github.ref == 'refs/heads/master' && needs.verify.result == 'success' }}
+只在 master 且前一個 job 成功才執行(test 略過時不連帶略過)	deploy	${{ !cancelled() && github.ref == 'refs/heads/master' && needs.migrate.result == 'success' }}
+只在 master 且前一個 job 成功才執行(test 略過時不連帶略過)	post-check	${{ !cancelled() && github.ref == 'refs/heads/master' && needs.deploy.result == 'success' }}
+只在 master 且前一個 job 成功才執行(test 略過時不連帶略過)	github-release	${{ !cancelled() && github.ref == 'refs/heads/master' && needs.post-check.result == 'success' }}

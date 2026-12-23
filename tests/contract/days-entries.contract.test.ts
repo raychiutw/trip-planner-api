@@ -4,7 +4,7 @@
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { createTestDb, disposeMiniflare } from '../baseline/setup';
-import { mockEnv, seedTrip, seedEntry, seedPoi, getDayId, seedHotelForDay, seedEntryAlternate } from '../baseline/helpers';
+import { mockEnv, seedTrip, seedEntry, seedPoi, getDayId, seedEntryAlternate } from '../baseline/helpers';
 import { createApi, type Api } from '../baseline/http';
 import { z } from '@hono/zod-openapi';
 import { expectContract } from './support';
@@ -23,6 +23,7 @@ const BODIES: Record<string, z.ZodTypeAny> = {
   [`POST ${T}/days`]: S.DaysCreateBody,
   [`POST ${T}/days/shift`]: S.DaysShiftBody,
   [`PUT ${T}/days/{num}`]: S.DayReplaceBody,
+  [`PATCH ${T}/days/{num}`]: S.DayPatchBody,
   [`POST ${T}/days/{num}/entries`]: S.EntryCreateBody,
   [`PATCH ${T}/entries/batch`]: S.EntriesBatchBody,
   [`PATCH ${T}/entries/{eid}`]: S.EntryPatchBody,
@@ -78,19 +79,15 @@ async function mk(tag: string) {
     `INSERT INTO trip_segments (trip_id, from_entry_id, to_entry_id, mode, min, distance_m, source, computed_at, updated_at)
      VALUES (?, ?, ?, 'driving', 30, 1200, 'google', ?, ?)`,
   ).bind(id, e1, e2, Date.now(), Date.now()).run();
-  const hotel = await seedPoi(db, { name: `${tag} hotel`, type: 'hotel' });
-  const park = await seedPoi(db, { name: `${tag} park`, type: 'parking' });
   // 填滿可為 null 的欄位，讓非 null 的型別也被驗到
   await db.prepare(
     `UPDATE pois SET description='d', note='n', address='a', phone='p', email='e@x.com', website='https://x', hours='9-17', rating=4.5,
        category='c', lat=26.2, lng=127.7, country='JP', source='google', osm_id=1, osm_type='node', wikidata_id='Q1', cuisine='x',
        data_source='g', data_fetched_at=1, place_id='pid', status_reason='r', status_checked_at='2026-01-01', last_refreshed_at='2026-01-01', price='$$'
-     WHERE id IN (?, ?)`,
-  ).bind(hotel, p1).run();
+     WHERE id = ?`,
+  ).bind(p1).run();
   await db.prepare(`UPDATE trip_entry_pois SET description='d', note='n', reservation='r', reservation_url='https://r' WHERE entry_id = ? AND poi_id = ?`).bind(e1, p1).run();
-  await seedHotelForDay(db, d1, hotel);
-  await db.prepare(`INSERT INTO poi_relations (poi_id, related_poi_id, relation_type) VALUES (?, ?, 'parking')`).bind(hotel, park).run();
-  return { id, d1, d2, p1, p2, a1, a2, e1, e2, bare, hotel };
+  return { id, d1, d2, p1, p2, a1, a2, e1, e2, bare };
 }
 const base = (id: string) => `/api/trips/${id}`;
 
@@ -113,8 +110,7 @@ describe('days', () => {
     expect(all.status).toBe(200);
     expectContract(z.array(S.DayFull), all.body);
     expectContract(S.DaysListResponse, all.body);
-    // 確認有飯店、停車場、車程、備選（避免只驗到空結構）
-    expect(all.body[0].hotel.parking.length).toBe(1);
+    // 確認有車程、備選（避免只驗到空結構）
     expect(all.body[0].timeline[0].travel).not.toBeNull();
     expect(all.body[0].timeline[0].alternates.length).toBe(2);
   });
@@ -150,6 +146,7 @@ describe('days', () => {
     expectError(await call('POST', `${T}/days`, `${base(f.id)}/days`, { as: OWNER, json: { position: 'nope' } }), 400);
     expectError(await call('POST', `${T}/days`, `${base(f.id)}/days`, { anon: true, json: { position: 'end' } }), 401);
     expectError(await call('POST', `${T}/days`, `${base(f.id)}/days`, { as: STRANGER, json: { position: 'end' } }), 403);
+    expectError(await call('POST', `${T}/days`, `${base(f.id)}/days`, { as: OWNER, json: { position: 'end', expectedVersion: 99 } }), 409, 'STALE_ENTRY');
   });
 
   it('POST /days/shift', async () => {
@@ -166,6 +163,7 @@ describe('days', () => {
     expectError(await call('POST', `${T}/days/shift`, `${base(f.id)}/days/shift`, { as: OWNER, json: { startDate: 'x' } }), 400);
     expectError(await call('POST', `${T}/days/shift`, `${base(f.id)}/days/shift`, { anon: true, json: { startDate: '2031-05-01' } }), 401);
     expectError(await call('POST', `${T}/days/shift`, `${base(f.id)}/days/shift`, { as: STRANGER, json: { startDate: '2031-05-01' } }), 403);
+    expectError(await call('POST', `${T}/days/shift`, `${base(f.id)}/days/shift`, { as: OWNER, json: { startDate: '2031-05-01', expectedVersion: 99 } }), 409, 'STALE_ENTRY');
   });
 
   it('GET /days/:num', async () => {
@@ -185,7 +183,6 @@ describe('days', () => {
 
   const putBody = {
     date: '2030-02-01', dayOfWeek: '五', label: 'Day 1',
-    hotel: { name: 'Put Hotel', lat: 26.2, lng: 127.7, category: 'hotel', price: '$$$', hours: '24h', parking: [{ name: 'Put Park' }] },
     timeline: [
       { name: 'Put Spot', start_time: '09:00', end_time: '10:00', note: 'n' },
       { stopPois: [{ name: 'Put Cafe', type: 'restaurant', category: 'ramen', reservation: '12:00', rating: 4, lat: 26.2, lng: 127.7 }, { name: 'Put Alt', type: 'shopping' }], time: '11:00-12:00' },
@@ -210,6 +207,22 @@ describe('days', () => {
     expectError(await call('PUT', `${T}/days/{num}`, `${base(f.id)}/days/1`, { as: OWNER, json: { ...putBody, expectedDayVersion: 999 } }), 409, 'STALE_ENTRY');
   });
 
+  it('PATCH /days/:num', async () => {
+    const f = await mk('daynum-patch');
+    const url = `${base(f.id)}/days/1`;
+    const r = await call('PATCH', `${T}/days/{num}`, url, { as: OWNER, json: { label: '抵達', expectedVersion: 0 } });
+    expect(r.status).toBe(200);
+    expectContract(S.DayPatchResponse, r.body);
+    expect(r.body.day).toMatchObject({ dayNum: 1, label: '抵達', version: 1 });
+    for (const json of [{ label: '超過八個字的當日標題' }, { label: null }, { label: 'x', hotel: 'y' }]) {
+      expectError(await call('PATCH', `${T}/days/{num}`, url, { as: OWNER, json }), 400);
+    }
+    expectError(await call('PATCH', `${T}/days/{num}`, url, { anon: true, json: { label: 'x' } }), 401);
+    expectError(await call('PATCH', `${T}/days/{num}`, url, { as: STRANGER, json: { label: 'x' } }), 403);
+    expectError(await call('PATCH', `${T}/days/{num}`, `${base(f.id)}/days/99`, { as: OWNER, json: { label: 'x' } }), 404);
+    expectError(await call('PATCH', `${T}/days/{num}`, url, { as: OWNER, json: { label: 'x', expectedVersion: 0 } }), 409, 'STALE_ENTRY');
+  });
+
   it('DELETE /days/:num', async () => {
     const f = await mk('daynum-del');
     const r = await call('DELETE', `${T}/days/{num}`, `${base(f.id)}/days/1`, { as: OWNER });
@@ -223,6 +236,8 @@ describe('days', () => {
     expectError(await call('DELETE', `${T}/days/{num}`, `${base(f.id)}/days/1`, { anon: true }), 401);
     expectError(await call('DELETE', `${T}/days/{num}`, `${base(f.id)}/days/1`, { as: STRANGER }), 403);
     expectError(await call('DELETE', `${T}/days/{num}`, `${base(f.id)}/days/99`, { as: OWNER }), 404);
+    expectContract(S.DayDeleteQuery, { expectedVersion: '99' });
+    expectError(await call('DELETE', `${T}/days/{num}`, `${base(f.id)}/days/1?expectedVersion=99`, { as: OWNER }), 409, 'STALE_ENTRY');
   });
 
   it('POST /days/:num/entries', async () => {
@@ -479,6 +494,7 @@ describe('alternates / master / poi-id / pois / trip-pois / copy', () => {
     expectError(await call('PATCH', POIS, p, { anon: true, json: { note: 'x' } }), 401);
     expectError(await call('PATCH', POIS, p, { as: STRANGER, json: { note: 'x' } }), 403);
     expectError(await call('PATCH', POIS, `${base(f.id)}/entries/${f.e1}/pois/999999`, { as: OWNER, json: { note: 'x' } }), 404);
+    expectError(await call('PATCH', POIS, p, { as: OWNER, json: { note: 'x', expectedVersion: 99 } }), 409, 'STALE_ENTRY');
   });
 
   const TRIPPOIS = `${T}/entries/{eid}/trip-pois`;

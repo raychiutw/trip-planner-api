@@ -2,11 +2,11 @@
  * PATCH /api/pois/:id — 修改 master POI (C2)
  * DELETE /api/pois/:id — 刪除 master POI（ops:poi 維運 token only，會先刪除所有關聯）
  *
- * ops:poi 維運 token: 可不帶 tripId（向下相容 tp-patch/tp-rebuild）
+ * ops:poi 維運 token: 可不帶 tripId（向下相容舊的維運呼叫）
  * 一般 user: 必須帶 tripId，檢查 hasWritePermission + POI 屬於該 trip（requirePoiWrite）
  */
 
-import { logAudit, computeDiff } from '../../../lib/audit';
+import { logAudit, computeDiff, auditActor } from '../../../lib/audit';
 import { requireAuth, hasOpsScope, requirePoiWrite } from '../../../lib/permissions';
 import { AppError } from '../../../errors';
 import { json, parseJsonBody, buildUpdateClause, parseIntParam } from '../../../lib/utils';
@@ -25,6 +25,10 @@ const ALLOWED_FIELDS = [
   'osm_id', 'osm_type', 'wikidata_id', 'cuisine', 'data_source',
   'place_id', 'status', 'status_reason', 'status_checked_at', 'last_refreshed_at',
 ] as const;
+
+const DELEGATED_FIELDS: ReadonlySet<string> = new Set([
+  'address', 'phone', 'email', 'website', 'hours', 'rating', 'price', 'category', 'lat', 'lng', 'country', 'place_id',
+]);
 
 export const onRequestPatch: PagesFunction<Env> = async (context) => {
   const auth = requireAuth(context);
@@ -46,6 +50,13 @@ export const onRequestPatch: PagesFunction<Env> = async (context) => {
   // service token ops:poi 直接放行（cron 維運），否則 user 走 owner + tripId 連結檢查。
   await requirePoiWrite(db, auth, poiId, tripId);
 
+  if (auth.delegated) {
+    const denied = Object.keys(body).filter((k) => !DELEGATED_FIELDS.has(k));
+    if (denied.length > 0) {
+      throw new AppError('DATA_VALIDATION', `POI 主檔由所有行程共用，不能修改：${denied.join(', ')}`);
+    }
+  }
+
   const update = buildUpdateClause(body, ALLOWED_FIELDS as unknown as string[]);
   if (!update) throw new AppError('DATA_VALIDATION', '無有效欄位可更新');
 
@@ -59,7 +70,7 @@ export const onRequestPatch: PagesFunction<Env> = async (context) => {
     tableName: 'pois',
     recordId: poiId,
     action: 'update',
-    changedBy: auth.email,
+    changedBy: auditActor(auth),
     diffJson,
   });
 
@@ -82,10 +93,6 @@ export const onRequestDelete: PagesFunction<Env> = async (context) => {
   const oldRow = await db.prepare('SELECT * FROM pois WHERE id = ?').bind(poiId).first();
   if (!oldRow) throw new AppError('DATA_NOT_FOUND', '找不到此 POI');
 
-  // v2.29.0: trip_pois DROPPED, trip_entries.poi_id DROPPED. 只剩 trip_days.hotel_poi_id
-  // 需要 cascade clean (SQLite ALTER TABLE ADD COLUMN 不 enforce FK)。
-  await db.prepare('UPDATE trip_days SET hotel_poi_id = NULL WHERE hotel_poi_id = ?').bind(poiId).run();
-
   // trip_entry_pois.poi_id REFERENCES pois(id) ON DELETE RESTRICT, so canonical
   // entry POI rows must be deleted before the POI master.
   const junctionBefore = await db
@@ -103,7 +110,7 @@ export const onRequestDelete: PagesFunction<Env> = async (context) => {
     tableName: 'pois',
     recordId: poiId,
     action: 'delete',
-    changedBy: auth.email,
+    changedBy: auditActor(auth),
     snapshot: JSON.stringify(oldRow),
   });
 

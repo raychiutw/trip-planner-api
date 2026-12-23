@@ -1,3 +1,4 @@
+import { auditActor } from '../../../../../../lib/audit';
 import { requireAuth, requireTripWrite } from '../../../../../../lib/permissions';
 import { AppError } from '../../../../../../errors';
 import { createEntry } from '../../../../../../lib/entry-write';
@@ -19,7 +20,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   }
 
   const db = context.env.DB;
-  const changedBy = auth.email;
+  const changedBy = auditActor(auth);
 
   await requireTripWrite(db, auth, id);
 

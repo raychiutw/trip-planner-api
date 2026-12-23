@@ -66,7 +66,10 @@ export type AuthEventType =
   | 'auth_failure'
   | 'permission_denied'
   | 'token_replay'
-  | 'signature_error';
+  | 'signature_error'
+  // 存取權杖（ADR-0014）：metadata 帶 accessTokenId；client_id 是 `pat:<id>`
+  | 'access_token_create'
+  | 'access_token_revoke';
 
 export type AuthEventOutcome = 'success' | 'failure';
 

@@ -27,6 +27,7 @@ export const STATUS_MAP: Partial<Record<ErrorCodeType, number>> = {
   SYS_RATE_LIMIT: 429,
   MAPS_LOCKED: 503,
   MAPS_UPSTREAM_FAILED: 502,
+  MAPS_QUOTA_EXHAUSTED: 503,
   STALE_ENTRY: 409,
   DUPLICATE_POI: 409,
   POI_NOT_ALTERNATE: 404,
@@ -60,26 +61,25 @@ export const STATUS_MAP: Partial<Record<ErrorCodeType, number>> = {
   ACCOUNT_DELETE_PASSWORD_INVALID: 401,
   ACCOUNT_DELETE_REAUTH_REQUIRED: 403,
   SIGNUP_CONSENT_REQUIRED: 400,
-  NOTES_AI_INVALID_OUTPUT: 422,
-  NOTES_AI_NO_VALID_ITEMS: 422,
-  NOTES_AI_JOB_STALE: 409,
   NOTES_AI_NOT_REASSIGNABLE: 409,
-  NOTES_AI_APPLY_FAILED: 500,
-  AI_CONSENT_REQUIRED: 403,
-  AI_CONSENT_OWNER_REQUIRED: 403,
-  AI_CONSENT_VERSION_MISMATCH: 409,
-  AI_CONSENT_NOT_READY: 409,
+  NOTES_HUMAN_MANAGED: 409,
+  ACCESS_TOKEN_LIMIT_REACHED: 409,
+  ACCESS_TOKEN_NOT_FOUND: 404,
+  OAUTH_REQUEST_GONE: 410,
+  EXPENSE_MEMBER_IN_USE: 409,
+  EXPENSE_MEMBER_USER_TAKEN: 409,
+  EXPENSE_CURRENCY_IN_USE: 409,
 };
 
 export class AppError extends Error {
   readonly code: ErrorCodeType;
   readonly status: number;
   readonly detail?: string;
-  /** 4xx 才會輸出的額外欄位（與 code／message／detail 並列在 error 物件內），讓 client 依欄位分流。 */
+  /** 額外欄位（與 code／message／detail 並列在 error 物件內），讓 client 依欄位分流；由程式明確組成，5xx 也輸出。 */
   readonly extra?: Record<string, unknown>;
 
-  constructor(code: ErrorCodeType, detail?: string, extra?: Record<string, unknown>) {
-    super(ERROR_MESSAGES[code] || code);
+  constructor(code: ErrorCodeType, detail?: string, extra?: Record<string, unknown>, message?: string) {
+    super(message ?? (ERROR_MESSAGES[code] || code));
     this.code = code;
     this.status = STATUS_MAP[code] ?? 500;
     this.detail = detail;
@@ -89,11 +89,10 @@ export class AppError extends Error {
 
 const JSON_HEADERS = { 'content-type': 'application/json' } as const;
 
-/** AppError → 巢狀錯誤回應。detail 只給 4xx（5xx 的 detail 可能含 SQL、路徑）。 */
+/** AppError → 巢狀錯誤回應。detail 只給 4xx（5xx 的 detail 可能含 SQL、路徑）；extra 不限。 */
 export function errorResponse(err: AppError): Response {
   const detail = err.status < 500 && err.detail ? err.detail : undefined;
-  const extra = err.status < 500 ? err.extra : undefined;
-  return new Response(JSON.stringify({ error: { ...extra, code: err.code, message: err.message, detail } }), {
+  return new Response(JSON.stringify({ error: { ...err.extra, code: err.code, message: err.message, detail } }), {
     status: err.status,
     headers: JSON_HEADERS,
   });

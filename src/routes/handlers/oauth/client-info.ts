@@ -17,6 +17,8 @@
 import { AppError } from '../../../errors';
 import { rawJson } from '../../../lib/utils';
 import type { Env } from '../../../env';
+import { isCimdClientId, readCachedCimdClient } from '../../../lib/oauth-server/cimd';
+import { cimdEnabled } from '../../../lib/oauth-server/authorization-server-metadata';
 
 interface ClientAppRow {
   app_name: string;
@@ -28,6 +30,13 @@ interface ClientAppRow {
 export const onRequestGet: PagesFunction<Env> = async (context) => {
   const clientId = (new URL(context.request.url).searchParams.get('client_id') ?? '').trim();
   if (!clientId) throw new AppError('DATA_VALIDATION', 'client_id 必填');
+
+  // CIMD client（#113）：只讀快取（/authorize 抓過、驗證過的 metadata document），公開端點不對外連線（避免 SSRF 放大）
+  if (isCimdClientId(clientId)) {
+    const cimd = cimdEnabled(context.env) ? await readCachedCimdClient(context.env.DB, clientId) : null;
+    if (!cimd) throw new AppError('DATA_NOT_FOUND', 'client 不存在或未啟用');
+    return rawJson({ app_name: cimd.client_name, app_description: null, app_logo_url: cimd.logo_uri, homepage_url: cimd.client_uri });
+  }
 
   const row = await context.env.DB.prepare(
     `SELECT app_name, app_description, app_logo_url, homepage_url

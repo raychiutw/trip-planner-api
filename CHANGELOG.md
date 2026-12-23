@@ -2,6 +2,16 @@
 
 格式依 [Keep a Changelog](https://keepachangelog.com/zh-TW/1.1.0/)。每一版寫對 api 使用者（Web、App、Bot）的影響，版號規則見 [docs/versioning.md](docs/versioning.md)。
 
+## [0.5.0] - 2026-12-24
+
+### 變更
+
+- 登入用的 access token、refresh token、授權碼，以及密碼重設與 email 驗證連結，伺服器改為只存雜湊值。更新後所有人都要重新登入一次，Claude.ai 等 MCP 連線要重新授權，尚未使用的密碼重設與 email 驗證連結會失效；個人存取權杖不受影響（#114）。
+
+### 維護
+
+- 更新相依套件：hono 4.13.28、MCP SDK 2.6、wrangler 4.176 等，以及 GitHub Actions（#169、#170、#100、#101、#133）。
+
 ## [0.4.0] - 2026-12-24
 
 ### 修正

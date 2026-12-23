@@ -2,6 +2,12 @@
 
 格式依 [Keep a Changelog](https://keepachangelog.com/zh-TW/1.1.0/)。每一版寫對 api 使用者（Web、App、Bot）的影響，版號規則見 [docs/versioning.md](docs/versioning.md)。
 
+## [0.2.1] - 2026-12-23
+
+### 變更
+
+- stage 的 `/api/health` 改為回報自己的測試版號，正式環境照舊回報正式版號（#147）。
+
 ## [0.2.0] - 2026-12-23
 
 ### 新增

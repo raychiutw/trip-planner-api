@@ -52,7 +52,7 @@ export async function checkHealth(env: Env) {
     googleMapsKey: (env.GOOGLE_MAPS_API_KEY ?? '').length > 10 ? ('ok' as const) : ('missing' as const),
     oauthSigningKey: await checkSigningKey(env),
   };
-  const meta = { ts: new Date().toISOString(), version: API_VERSION, ...(env.GIT_SHA ? { sha: env.GIT_SHA } : {}) };
+  const meta = { ts: new Date().toISOString(), version: env.APP_VERSION || API_VERSION, ...(env.GIT_SHA ? { sha: env.GIT_SHA } : {}) };
   // D1 掛掉是關鍵故障 → 503；缺 key 或簽章金鑰無效只算 degraded。D1 先判：兩者都壞時必須是 unhealthy。
   if (checks.d1 === 'fail') return { code: 503 as const, body: { status: 'unhealthy' as const, checks, ...meta } };
   const status = checks.googleMapsKey === 'missing' || checks.oauthSigningKey !== 'ok' ? ('degraded' as const) : ('healthy' as const);

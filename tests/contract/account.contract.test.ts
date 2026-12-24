@@ -364,6 +364,27 @@ describe('/api/account/sessions（以 OAuth grant 為單位）', () => {
     expect((await api.get('/api/account/sessions', { bearer: me.bearer })).status).toBe(200);
   });
 
+  it.each([
+    ['/api/account/sessions', '/api/account/sessions'],
+    ['/api/account/sessions/{sid}', '/api/account/sessions/nope'],
+  ])('DELETE %s 帶密碼：requestBody 為選填；400／403／429 符合文件', async (route, path) => {
+    const spec = (await (await createApp().request('/openapi.json')).json()) as { paths: Record<string, Record<string, { requestBody?: { required?: boolean; content: Record<string, { schema: unknown }> } }>> };
+    const requestBody = spec.paths[route]?.delete?.requestBody;
+    expect(requestBody?.required).toBe(false);
+    expect(requestBody?.content['application/json']?.schema).toEqual({ $ref: '#/components/schemas/Account_SessionRevokeBody' });
+
+    const email = `acct-sess-pw-${route.length}@test.com`;
+    const me = await sessionFor(db, email);
+    const del = (json: unknown) => hit(route, 'delete', path, { bearer: me.bearer, json });
+    await expectApiError(await del(valid(S.Account_SessionRevokeBody, { password: 'wrong' })), 403, 'SESSION_REVOKE_NO_PASSWORD');
+    await db.prepare(
+      `INSERT INTO auth_identities (user_id, provider, provider_user_id, password_hash, password_algo) VALUES (?, 'local', ?, ?, 'pbkdf2')`,
+    ).bind(me.userId, email, await hashPassword('correct-horse-1')).run();
+    await expectApiError(await del(invalid(S.Account_SessionRevokeBody, { password: 123 })), 400, 'DATA_VALIDATION');
+    for (let i = 0; i < 5; i++) await expectApiError(await del({ password: 'wrong' }), 403, 'SESSION_REVOKE_PASSWORD_INVALID');
+    await expectApiError(await del({ password: 'wrong' }), 429, 'SESSION_REVOKE_RATE_LIMITED');
+  });
+
   it('未登入 → 401；第三方 client → 403', async () => {
     await expectApiError(await hit('/api/account/sessions', 'get', '/api/account/sessions'), 401);
     await expectApiError(await hit('/api/account/sessions', 'get', '/api/account/sessions', { bearer: thirdPartyBearer }), 403);

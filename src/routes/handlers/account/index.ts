@@ -24,23 +24,12 @@ import { requireAccountUser } from '../../../lib/account-user';
 import { AppError } from '../../../errors';
 import { rawJson } from '../../../lib/utils';
 import { verifyPassword } from '../../../lib/password';
+import { findLocalPasswordHash } from '../../../lib/current-password';
 import { eraseUserAccount } from '../../../lib/erasure';
 import type { Env } from '../../../env';
 
 interface DeleteAccountBody {
   password?: unknown;
-}
-
-/** 該帳號的 local 密碼 hash（沒有則 null）。GET 與 DELETE 共用，避免兩處判斷漂移。 */
-async function findLocalPasswordHash(env: Env, userId: string): Promise<string | null> {
-  const row = await env.DB
-    .prepare(
-      `SELECT password_hash FROM auth_identities
-        WHERE user_id = ? AND provider = 'local' AND password_hash IS NOT NULL`,
-    )
-    .bind(userId)
-    .first<{ password_hash: string }>();
-  return row?.password_hash ?? null;
 }
 
 /**
@@ -58,7 +47,7 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
 
   // 三個查詢互不相依：一次發出，不循序等三趟往返
   const [passwordHash, owned, collab] = await Promise.all([
-    findLocalPasswordHash(context.env, userId),
+    findLocalPasswordHash(context.env.DB, userId),
     context.env.DB
       .prepare('SELECT count(*) AS n FROM trips WHERE owner_user_id = ?')
       .bind(userId)
@@ -97,7 +86,7 @@ export const onRequestDelete: PagesFunction<Env> = async (context) => {
     // 空 body / 非 JSON —— 當作沒帶確認，交給下方統一擋。
   }
 
-  const passwordHash = await findLocalPasswordHash(context.env, userId);
+  const passwordHash = await findLocalPasswordHash(context.env.DB, userId);
   // fail-closed：沒有密碼就沒有任何可用的重新驗證方式，不得退回「免驗證可刪」。
   if (!passwordHash) throw new AppError('ACCOUNT_DELETE_REAUTH_REQUIRED');
 

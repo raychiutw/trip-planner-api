@@ -91,7 +91,7 @@ const shareFields = {
   label: z.string().max(80).optional(),
   visibleSections: z.array(z.enum(SHARE_SECTIONS)).max(SHARE_SECTIONS.length).optional()
     .describe('除了行程本身之外，公開哪些筆記區塊；建立時預設 flights、lodgings、pretrip'),
-  expiresAt: z.number().int().positive().nullable().optional().describe('到期時間（epoch 毫秒，一年內）；null＝不過期'),
+  expiresAt: z.number().int().positive().nullable().optional().describe('到期時間（epoch 毫秒，必須在現在之後、一年內，否則會被拒絕）；null＝不過期'),
   anonymous: z.boolean().optional().describe('true＝分享頁不顯示建立者'),
 };
 const hhmm = z.string().regex(/^\d{2}:\d{2}$/).describe('HH:MM');

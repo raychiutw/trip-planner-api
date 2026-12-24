@@ -333,6 +333,8 @@ describe('分享', () => {
     expect(((await check('POST /api/trips/:id/shares', filtered, 200, S.Signup_ShareCreated)) as { visibleSections: string[] }).visibleSections).toEqual(['flights']);
     const defaults = await api.request('POST', base, { as: ownerEmail, json: sent(S.Signup_ShareCreateBody, {}) });
     await check('POST /api/trips/:id/shares', defaults, 200, S.Signup_ShareCreated);
+    const expired = await api.request('POST', base, { as: ownerEmail, json: sent(S.Signup_ShareCreateBody, { expiresAt: 1 }) });
+    await check('POST /api/trips/:id/shares', expired, 400, ApiError);
 
     const list = await api.get(base, { as: ownerEmail });
     const l = (await check('GET /api/trips/:id/shares', list, 200, S.Signup_ShareList)) as { shares: unknown[] };

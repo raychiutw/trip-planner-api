@@ -515,16 +515,48 @@ describe('過期與無效輸入', () => {
     expect((await patchShare(id, created.id, { action: 'update', label: 'x' })).status).toBe(404);
   });
 
-  it('尚未過期的連結仍可讀；expiresAt 在過去或超過一年 → 視為永久（null）', async () => {
+  it('尚未過期的連結仍可讀；不傳或傳 null → 永久', async () => {
     const { id } = await seedTrip(db, { id: 's15-expiry-trip', owner, days: 1 });
     const future = Date.now() + 3600_000;
     const ok = (await (await createShareFor(id, owner, { expiresAt: future })).json()) as { token: string; expiresAt: number | null };
     expect(ok.expiresAt).toBe(future);
     expect((await publicView(ok.token)).status).toBe(200);
-    const past = (await (await createShareFor(id, owner, { expiresAt: Date.now() - 1000 })).json()) as { expiresAt: number | null };
-    expect(past.expiresAt).toBeNull();
-    const tooFar = (await (await createShareFor(id, owner, { expiresAt: Date.now() + 400 * 86400_000 })).json()) as { expiresAt: number | null };
-    expect(tooFar.expiresAt).toBeNull();
+    for (const extra of [{}, { expiresAt: null }]) {
+      const forever = (await (await createShareFor(id, owner, extra)).json()) as { expiresAt: number | null };
+      expect(forever.expiresAt).toBeNull();
+    }
+  });
+
+  it('選滿一年且用戶端時鐘快一小時：照選的日期存', async () => {
+    const { id } = await seedTrip(db, { id: 's15-expiry-year', owner, days: 1 });
+    const year = Date.now() + 365 * 86400_000 + 3600_000;
+    const res = await createShareFor(id, owner, { expiresAt: year });
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { expiresAt: number | null }).expiresAt).toBe(year);
+  });
+
+  it.each([
+    ['已過去', () => Date.now() - 1000],
+    ['超過一年', () => Date.now() + 400 * 86400_000],
+    ['字串', () => '2027-01-01'],
+  ])('expiresAt %s：建立與修改都 400，不寫入連結與異動紀錄', async (_name, value) => {
+    const { id } = await seedTrip(db, { id: `s15-expiry-bad-${typeof value()}-${Number(value()) > Date.now()}`, owner, days: 1 });
+    const keep = Date.now() + 3600_000;
+    const created = (await (await createShareFor(id, owner, { expiresAt: keep })).json()) as { id: number };
+    const audits = async () => (await db.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE trip_id = ? AND table_name = 'trip_shares'").bind(id).first<{ n: number }>())?.n;
+    const before = await audits();
+    for (const res of [
+      await createShareFor(id, owner, { expiresAt: value() }),
+      await patchShare(id, created.id, { action: 'update', label: '新名稱', expiresAt: value() }),
+    ]) {
+      expect(res.status).toBe(400);
+      expect(((await res.json()) as { error: { code: string } }).error.code).toBe('SHARE_EXPIRY_INVALID');
+    }
+    const { shares } = (await (await listShares(id)).json()) as { shares: { id: number; expiresAt: number; label: string }[] };
+    expect(shares).toHaveLength(1);
+    expect(shares[0]).toMatchObject({ id: created.id, expiresAt: keep });
+    expect(shares[0]!.label).not.toBe('新名稱');
+    expect(await audits()).toBe(before);
   });
 
   it('格式不合的 token 與沒有內容的 update → 404／400', async () => {

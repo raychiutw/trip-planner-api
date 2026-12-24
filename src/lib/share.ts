@@ -12,6 +12,7 @@
  *  - The trip body (days/timeline/POIs) is always public; only the 5 note sections
  *    are gated. The payload carries NO owner PII (no email/user_id).
  */
+import { AppError } from '../errors';
 import { buildAllDays } from './day-merge';
 import { generateOpaqueToken } from './utils';
 
@@ -61,16 +62,19 @@ export function sanitizeVisibleSections(input: unknown): ShareSection[] {
   return SHARE_SECTIONS.filter((s) => a.includes(s));
 }
 
-const ONE_YEAR_MS = 365 * 24 * 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const MAX_EXPIRY_MS = 366 * DAY_MS;
 
 /**
- * Owner-supplied expires_at (epoch ms): must be a future time within 1 year, else
- * null (= never). Bounds the horizon + rejects past/garbage. `nowMs` is injectable
+ * Owner-supplied expires_at (epoch ms). Omitted / null = never. Anything else must be a
+ * future time within 1 year (plus a day for client clock skew), otherwise 400. `nowMs` is injectable
  * for deterministic tests (Date.now() is unavailable in some sandboxes).
  */
 export function validateExpiresAt(input: unknown, nowMs: number = Date.now()): number | null {
-  if (typeof input !== 'number' || !Number.isFinite(input)) return null;
-  if (input <= nowMs || input > nowMs + ONE_YEAR_MS) return null;
+  if (input === undefined || input === null) return null;
+  if (typeof input !== 'number' || !Number.isFinite(input) || input <= nowMs || input > nowMs + MAX_EXPIRY_MS) {
+    throw new AppError('SHARE_EXPIRY_INVALID');
+  }
   return Math.floor(input);
 }
 

@@ -113,7 +113,7 @@ export function registerSignupRoutes(app: OpenAPIHono<AppEnv>): void {
     method: 'post', path: '/api/trips/:id/shares', auth: 'required', handler: sharesPost, summary: '建立分享連結',
     docs: {
       body: S.Signup_ShareCreateBody,
-      responses: { 200: { description: '注意是 200 不是 201；原始 token 只回這一次', schema: S.Signup_ShareCreated }, ...authErrors },
+      responses: { 200: { description: '注意是 200 不是 201；原始 token 只回這一次', schema: S.Signup_ShareCreated }, 400: { description: 'SHARE_EXPIRY_INVALID：到期日已過去、超過一年或格式不對', schema: ApiError }, ...authErrors },
     },
   });
   legacyRoute(app, {
@@ -122,7 +122,7 @@ export function registerSignupRoutes(app: OpenAPIHono<AppEnv>): void {
       body: S.Signup_SharePatchBody,
       responses: {
         200: { description: '依 action 回 { ok, revoked } / { ok, token, url } / { ok, updated } 其一', schema: S.Signup_SharePatchResult },
-        400: { description: 'DATA_VALIDATION：action 未知，或 update 沒有任何可更新欄位', schema: ApiError },
+        400: { description: 'DATA_VALIDATION：action 未知，或 update 沒有任何可更新欄位；SHARE_EXPIRY_INVALID：到期日已過去、超過一年或格式不對', schema: ApiError },
         ...authErrors,
         404: { description: 'DATA_NOT_FOUND：連結不屬於此行程、已撤銷（revoke 重複／rotate／update）或已過期', schema: ApiError },
       },

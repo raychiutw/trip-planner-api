@@ -94,7 +94,7 @@ export const Signup_ShareList = z.object({ shares: z.array(Signup_ShareListItem)
 export const Signup_ShareCreateBody = z.object({
   visibleSections: ShareSections.optional().openapi({ description: '省略時預設 flights／lodgings／pretrip；未知值會被濾掉' }),
   label: z.string().max(80).optional().openapi({ description: '會 trim 並截成 80 字' }),
-  expiresAt: z.number().optional().openapi({ description: 'epoch ms；必須是未來且一年內，否則視為永不過期（不報錯）' }),
+  expiresAt: z.number().nullable().optional().openapi({ description: 'epoch ms；必須是未來且一年內，否則 400 SHARE_EXPIRY_INVALID；省略或 null＝永不過期' }),
   anonymous: z.boolean().optional().openapi({ description: '只有 true 才算匿名' }),
 }).openapi('Signup_ShareCreateBody');
 
@@ -113,7 +113,7 @@ export const Signup_SharePatchBody = z.object({
   action: z.enum(['revoke', 'rotate', 'update']),
   visibleSections: ShareSections.optional().openapi({ description: '僅 action=update' }),
   label: z.string().optional().openapi({ description: '僅 action=update' }),
-  expiresAt: z.number().nullable().optional().openapi({ description: '僅 action=update；有此鍵就會寫入，非法值／null＝清除（永不過期）' }),
+  expiresAt: z.number().nullable().optional().openapi({ description: '僅 action=update；必須是未來且一年內，否則 400 SHARE_EXPIRY_INVALID；null＝清除（永不過期）' }),
   anonymous: z.boolean().optional().openapi({ description: '僅 action=update' }),
 }).openapi('Signup_SharePatchBody');
 

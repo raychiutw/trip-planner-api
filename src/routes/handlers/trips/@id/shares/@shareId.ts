@@ -79,7 +79,7 @@ export const onRequestPatch: PagesFunction<Env> = async (context) => {
     }
     if ('expiresAt' in body) {
       sets.push('expires_at = ?');
-      binds.push(validateExpiresAt(body.expiresAt)); // null clears (= never)
+      binds.push(validateExpiresAt(body.expiresAt)); // null clears (= never); invalid → 400
     }
     if (typeof body.anonymous === 'boolean') {
       sets.push('anonymous = ?');

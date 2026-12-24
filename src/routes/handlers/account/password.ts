@@ -14,8 +14,9 @@
  */
 import { requireAccountUser } from '../../../lib/account-user';
 import { AppError, buildRateLimitResponse } from '../../../errors';
-import { hashPassword, verifyPassword, MIN_PASSWORD_LEN } from '../../../lib/password';
-import { bumpRateLimit, checkRateLimit, resetRateLimit, RATE_LIMITS } from '../../../lib/rate-limit';
+import { hashPassword, MIN_PASSWORD_LEN } from '../../../lib/password';
+import { resetRateLimit } from '../../../lib/rate-limit';
+import { checkCurrentPassword, currentPasswordLockout } from '../../../lib/current-password';
 import { D1Adapter } from '../../../lib/oauth-d1-adapter';
 import { accessTokenClientId, revokeAllAccessTokens } from '../../../lib/access-token';
 import { recordAuthEvent } from '../../../lib/auth-audit';
@@ -46,10 +47,10 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       error: { code: 'CHANGE_PASSWORD_RATE_LIMITED', message: '嘗試次數過多，請稍後再試' },
     });
 
-  const check = await checkRateLimit(env.DB, limitKey, RATE_LIMITS.LOGIN);
-  if (!check.ok) {
+  const lockedFor = await currentPasswordLockout(env.DB, limitKey);
+  if (lockedFor !== null) {
     await audit('failure', 'rate_limited');
-    return limited(check.retryAfter ?? 60);
+    return limited(lockedFor);
   }
 
   const body = (await parseJsonBody<Body>(request)) ?? {};
@@ -61,19 +62,14 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   }
   const revokeAccessTokens = body.revoke_access_tokens === true;
 
-  const identity = await env.DB
-    .prepare(`SELECT password_hash FROM auth_identities WHERE user_id = ? AND provider = 'local' AND password_hash IS NOT NULL`)
-    .bind(user.uid)
-    .first<{ password_hash: string }>();
-  if (!identity) {
-    await audit('failure', 'no_password');
-    throw new AppError('CHANGE_PASSWORD_NO_PASSWORD');
-  }
-
-  if (!current || !(await verifyPassword(current, identity.password_hash))) {
+  const checked = await checkCurrentPassword(env.DB, user.uid, current, limitKey);
+  if (!checked.ok) {
+    if (checked.reason === 'no_password') {
+      await audit('failure', 'no_password');
+      throw new AppError('CHANGE_PASSWORD_NO_PASSWORD');
+    }
     await audit('failure', 'current_invalid');
-    const bumped = await bumpRateLimit(env.DB, limitKey, RATE_LIMITS.LOGIN);
-    if (!bumped.ok) return limited(bumped.retryAfter ?? 60);
+    if (checked.retryAfter !== null) return limited(checked.retryAfter);
     throw new AppError('CHANGE_PASSWORD_CURRENT_INVALID');
   }
 

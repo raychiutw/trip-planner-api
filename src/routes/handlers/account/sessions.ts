@@ -22,6 +22,7 @@ import { requireAccountUser } from '../../../lib/account-user';
 import { D1Adapter } from '../../../lib/oauth-d1-adapter';
 import { REFRESH_TOKEN_TTL_SEC, USER_ACCESS_TOKEN_TTL_SEC } from '../../../lib/token-lifecycle';
 import { rawJson } from '../../../lib/utils';
+import { openSessionRevoke } from '../../../lib/session-revoke';
 import type { Env } from '../../../env';
 
 // 回推簽發時間用的有效期：與 token-lifecycle 簽發時同一來源，避免兩邊漂移。
@@ -114,15 +115,24 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
 
 export const onRequestDelete: PagesFunction<Env> = async (context) => {
   const user = await requireAccountUser(context);
+  const gate = await openSessionRevoke(context.env, context.request, user.uid, 'others');
+  if (gate instanceof Response) return gate;
+
   const currentSid = await currentGrantId(context.request, context.env);
   const grants = await listUserGrants(context.env, user.uid);
   const adapter = new D1Adapter(context.env.DB, 'AccessToken');
   let revoked = 0;
-  for (const g of grants) {
-    // MCP OAuth 授權在「已連結的應用」管理，不算登入裝置（改密碼仍會一併撤銷，見 password.ts）
-    if (g.grantId === currentSid || g.mcp) continue;
-    await adapter.revokeByGrantId(g.grantId);
-    revoked++;
+  try {
+    for (const g of grants) {
+      // MCP OAuth 授權在「已連結的應用」管理，不算登入裝置（改密碼仍會一併撤銷，見 password.ts）
+      if (g.grantId === currentSid || g.mcp) continue;
+      await adapter.revokeByGrantId(g.grantId);
+      revoked++;
+    }
+  } catch (err) {
+    await gate.failed('revoke_failed', { revoked });
+    throw err;
   }
+  await gate.succeeded({ revoked });
   return rawJson({ ok: true, revoked });
 };

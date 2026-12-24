@@ -118,6 +118,10 @@ export const Account_SessionsList = z.object({
   sessions: z.array(Account_Session).openapi({ description: '最多 100 筆，依簽發時間新到舊' }),
 }).openapi('Account_SessionsList');
 
+export const Account_SessionRevokeBody = z.object({
+  password: z.string().optional().openapi({ description: '目前密碼；有帶就先核對，錯誤或空字串回 403 SESSION_REVOKE_PASSWORD_INVALID 且不撤銷；沒帶則不核對、直接撤銷' }),
+}).openapi('Account_SessionRevokeBody');
+
 export const Account_SessionsRevokedOthers = z.object({
   ok: z.literal(true),
   revoked: z.number().int().openapi({ description: '被撤銷的 grant 數（不含目前這個）' }),

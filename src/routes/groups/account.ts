@@ -35,6 +35,9 @@ const E403_ACCOUNT = err('token 屬於非第一方的 client（code: PERM_DENIED
 const E403_OWNER = err('不是該行程的擁有者（PERM_ADMIN_ONLY；service token 也是此碼；訊息文字提到「管理者」但全域 admin 已移除）');
 const E404_TRIP = err('找不到該行程（DATA_NOT_FOUND）');
 const E400 = (what: string) => err(`${what}（code: DATA_VALIDATION）`);
+const E400_SESSION_REVOKE = E400('password 不是字串，或 body 不是合法的 JSON 物件；沒有撤銷任何連線');
+const E403_SESSION_REVOKE = err('密碼錯誤或空字串（SESSION_REVOKE_PASSWORD_INVALID，刻意不用 401，避免 client 當成登入過期）；帶了密碼但帳號沒有設定密碼（SESSION_REVOKE_NO_PASSWORD）；或非第一方 client（PERM_DENIED）。都沒有撤銷任何連線');
+const E429_SESSION_REVOKE = err('密碼輸錯過多被暫時鎖定，Retry-After 為等待秒數；兩個撤銷端點共用計次，與變更密碼分開（SESSION_REVOKE_RATE_LIMITED）');
 
 /**
  * 帳號／權限／邀請／開發者應用程式。
@@ -135,14 +138,18 @@ export function registerAccountRoutes(app: OpenAPIHono<AppEnv>): void {
   });
   legacyRoute(app, {
     method: 'delete', path: '/api/account/sessions', auth: 'required', handler: accountSessionsDelete, summary: '撤銷其他所有連線',
-    docs: { responses: { 200: { description: '已撤銷除目前這個以外的所有 grant', schema: S.Account_SessionsRevokedOthers }, 401: E401, 403: E403_ACCOUNT } },
+    docs: { body: S.Account_SessionRevokeBody, bodyRequired: false, responses: {
+      200: { description: '已撤銷除目前這個以外的所有 grant（不含 MCP 連結的應用）', schema: S.Account_SessionsRevokedOthers },
+      400: E400_SESSION_REVOKE, 401: E401, 403: E403_SESSION_REVOKE, 429: E429_SESSION_REVOKE,
+    } },
   });
   legacyRoute(app, {
     method: 'delete', path: '/api/account/sessions/:sid', auth: 'required', handler: accountSessionsSidDelete, summary: '撤銷指定連線',
-    docs: { responses: {
+    docs: { body: S.Account_SessionRevokeBody, bodyRequired: false, responses: {
       200: { description: '該 grant 的 access／refresh token 已刪除（撤銷自己目前的連線也允許，等同登出）', schema: S.Account_SessionRevoked },
-      401: E401, 403: E403_ACCOUNT,
-      404: err('grantId 不存在、已撤銷或不屬於自己；一律同一個回應，不洩漏存在與否（code: SESSION_NOT_FOUND）'),
+      400: E400_SESSION_REVOKE, 401: E401, 403: E403_SESSION_REVOKE,
+      404: err('grantId 不存在、已撤銷或不屬於自己；一律同一個回應，不洩漏存在與否；有帶密碼時先核對密碼，通過才會回這個（code: SESSION_NOT_FOUND）'),
+      429: E429_SESSION_REVOKE,
     } },
   });
   legacyRoute(app, {

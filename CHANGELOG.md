@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-24
+
+### 新增
+
+- 登出單一或其他所有裝置（`DELETE /api/account/sessions`、`DELETE /api/account/sessions/{sid}`）可以帶選填的 `password`，密碼正確才登出；輸錯太多次會暫時鎖住。沒帶時行為不變（#179）。
+
 ## [0.6.0] - 2026-12-24
 
 ### 新增

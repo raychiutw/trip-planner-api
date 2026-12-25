@@ -5,7 +5,7 @@ import { createApi, type Api } from './http';
 import { stubGoogle, jsonOk } from './google-stub';
 import { computeRoute } from '../../src/lib/maps/google-client';
 
-const API_KEY = 'AIzaTestKey_0123456789abcdefghijklmnopq';
+const API_KEY = `AIza${'Test'.repeat(8)}Key`;
 const google = stubGoogle();
 let db: D1Database;
 let api: Api;

@@ -30,7 +30,7 @@ import {
   RATE_LIMITS,
 } from '../../../lib/rate-limit';
 import { sendEmail, EmailError } from '../../../lib/email';
-import { passwordReset } from '../../../lib/email-templates';
+import { passwordReset, passwordSetup } from '../../../lib/email-templates';
 import { recordAuthEvent } from '../../../lib/auth-audit';
 import { recordEmailEvent } from '../../../lib/audit';
 import { buildRateLimitResponse } from '../../../errors';
@@ -83,15 +83,15 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   await bumpRateLimit(context.env.DB, ipKey, RATE_LIMITS.FORGOT_PASSWORD);
   await bumpRateLimit(context.env.DB, emailKey, RATE_LIMITS.FORGOT_PASSWORD);
 
-  // Check if user exists with local provider
   const user = await context.env.DB
     .prepare(
-      `SELECT u.id AS user_id, u.display_name FROM users u
-       JOIN auth_identities ai ON ai.user_id = u.id
-       WHERE u.email = ? AND ai.provider = 'local' LIMIT 1`,
+      `SELECT u.id AS user_id, u.display_name,
+              EXISTS (SELECT 1 FROM auth_identities ai
+                       WHERE ai.user_id = u.id AND ai.provider = 'local' AND ai.password_hash IS NOT NULL) AS has_password
+         FROM users u WHERE u.email = ?`,
     )
     .bind(email)
-    .first<{ user_id: string; display_name: string | null }>();
+    .first<{ user_id: string; display_name: string | null; has_password: number }>();
 
   if (!user) {
     // Don't generate token, but return same generic response
@@ -110,7 +110,9 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   // v2.33.59 round 13: 改用 getPublicOrigin 避免信 Host header
   const origin = getPublicOrigin(context.env, context.request);
   const resetUrl = `${origin}/auth/password/reset?token=${encodeURIComponent(token)}`;
-  const tpl = passwordReset(resetUrl, user.display_name);
+  const tpl = user.has_password
+    ? passwordReset(resetUrl, user.display_name)
+    : passwordSetup(resetUrl, user.display_name);
 
   // v2.33.59 round 13: 改 background send via waitUntil — anti-enumeration
   // (known vs unknown email 同 timing ~20ms)。失敗 silent (audit + telegram alert)，

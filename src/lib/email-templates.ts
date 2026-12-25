@@ -11,6 +11,7 @@
  * Templates:
  *   - emailVerification(verifyUrl, displayName?) — 註冊後驗 email
  *   - passwordReset(resetUrl, displayName?) — 忘記密碼重設
+ *   - passwordSetup(resetUrl, displayName?) — 沒有密碼的帳號設定第一組密碼
  *   - passwordChangedConfirm(displayName?) — 密碼已更改通知
  *
  * 不放 user-controlled HTML 進 template — 全部 user input (displayName) 過
@@ -117,6 +118,29 @@ export function passwordReset(resetUrl: string, displayName?: string | null): Em
 </div>
 `),
     text: `重設密碼${displayName ? `，${displayName}` : ''}\n\n我們收到您重設密碼的請求。請點擊以下連結設定新密碼：\n${resetUrl}\n\n· 此連結 1 小時內有效\n· 連結只能使用一次\n· 重設後您所有裝置將被登出\n\n如果不是您本人申請，可忽略此信件。\n\n— Tripline`,
+  };
+}
+
+export function passwordSetup(resetUrl: string, displayName?: string | null): EmailTemplate {
+  return {
+    subject: '設定您的 Tripline 密碼',
+    html: shellHtml(`
+<div style="background:#fff; border:1px solid #EADFCF; border-radius:14px; padding:32px;">
+  <h2 style="margin:0 0 16px; font-size:22px; font-weight:800;">設定密碼${displayName ? `，${escapeHtml(displayName)}` : ''}</h2>
+  <p style="margin:0 0 16px; font-size:15px;">您的帳號還沒有密碼。點擊下方按鈕設定密碼，之後就能用信箱和密碼登入：</p>
+  ${ctaButton(resetUrl, '設定密碼')}
+  <p style="margin:0 0 8px; font-size:13px; color:${MUTED_COLOR};">或複製以下連結到瀏覽器：</p>
+  <p style="margin:0 0 16px; font-size:12px; color:${MUTED_COLOR}; word-break:break-all;"><a href="${escapeHtml(resetUrl)}" style="color:${BRAND_DEEP}; text-decoration:none;">${escapeHtml(resetUrl)}</a></p>
+  <p style="margin:0 0 8px; font-size:13px; color:${MUTED_COLOR};">為了您的帳號安全：</p>
+  <ul style="margin:0; padding-left:20px; font-size:12px; color:${MUTED_COLOR};">
+    <li>此連結 1 小時內有效</li>
+    <li>連結只能使用一次</li>
+    <li>設定後您所有裝置將被登出，需重新登入</li>
+  </ul>
+  <p style="margin:16px 0 0; font-size:12px; color:${MUTED_COLOR};">如果不是您本人申請，可忽略此信件。您的帳號不會變更。</p>
+</div>
+`),
+    text: `設定密碼${displayName ? `，${displayName}` : ''}\n\n您的帳號還沒有密碼。請點擊以下連結設定密碼，之後就能用信箱和密碼登入：\n${resetUrl}\n\n· 此連結 1 小時內有效\n· 連結只能使用一次\n· 設定後您所有裝置將被登出\n\n如果不是您本人申請，可忽略此信件。\n\n— Tripline`,
   };
 }
 

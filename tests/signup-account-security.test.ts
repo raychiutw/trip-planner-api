@@ -65,16 +65,16 @@ describe('forgot-password：帳號列舉面', () => {
     expect(a.body).not.toContain('example.com');
   });
 
-  it('只有 local 帳號會建 token 與寄信；不存在／Google-only 不建、不寄', async () => {
+  it('有帳號（含只有 Google 登入）才建 token 與寄信；不存在的 email 不建、不寄', async () => {
     addUser('u1', 'known@example.com');
     addUser('u2', 'g@example.com', 'google');
     await post('/api/oauth/forgot-password', { email: 'nobody@example.com' }, '9.9.2.1');
-    await post('/api/oauth/forgot-password', { email: 'g@example.com' }, '9.9.2.2');
     expect(models('PasswordReset')).toHaveLength(0);
     expect(mailCalls()).toHaveLength(0);
+    await post('/api/oauth/forgot-password', { email: 'g@example.com' }, '9.9.2.2');
     await post('/api/oauth/forgot-password', { email: 'known@example.com' }, '9.9.2.3');
-    expect(models('PasswordReset')).toHaveLength(1);
-    expect(mailCalls()).toHaveLength(1);
+    expect(models('PasswordReset')).toHaveLength(2);
+    expect(mailCalls()).toHaveLength(2);
   });
 
   it('不論 email 存不存在，IP 與 email 兩個 bucket 都各 +1（限流 key 與舊入口相同）', async () => {

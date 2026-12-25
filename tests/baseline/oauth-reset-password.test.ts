@@ -66,6 +66,17 @@ async function seedUser(name: string, opts: { displayName?: string | null } = {}
   return { id, email };
 }
 
+async function seedGoogleOnly(name: string) {
+  const id = `${PREFIX}-${name}-${++seq}`;
+  const email = `${PREFIX}-${name}-${seq}@x.com`;
+  await db.prepare('INSERT INTO users (id, email, display_name) VALUES (?, ?, ?)').bind(id, email, name).run();
+  await db
+    .prepare("INSERT INTO auth_identities (user_id, provider, provider_user_id) VALUES (?, 'google', ?)")
+    .bind(id, `sub-${id}`).run();
+  userIds.push(id);
+  return { id, email };
+}
+
 async function seedToken(u: { id: string; email: string }, opts: { expiresAt?: number; consumed?: number; used?: boolean } = {}) {
   const id = `${PREFIX}-token-${++seq}`;
   const payload = {
@@ -231,6 +242,53 @@ describe('POST /api/oauth/reset-password', () => {
     expect(res.status).toBe(200);
     expect(await storedHash(u.id, 'google')).toBe('google-sentinel');
     expect(await storedHash(u.id, 'local')).not.toBe(oldHash);
+  }, 30_000);
+
+  it('沒有密碼的帳號：設定第一組密碼後可核對，Google 登入保留，信箱視為已驗證', async () => {
+    const fetchMock = mailerStub(okMail());
+    const u = await seedGoogleOnly('first');
+    const token = await seedToken(u);
+    const res = await reset({ token, password: 'first-password-123' }, MAILER);
+    expect(res.status).toBe(200);
+    const rows = (await db.prepare('SELECT provider, provider_user_id, password_hash FROM auth_identities WHERE user_id = ? ORDER BY provider').bind(u.id)
+      .all<{ provider: string; provider_user_id: string; password_hash: string | null }>()).results!;
+    expect(rows.map((r) => [r.provider, r.provider_user_id])).toEqual([['google', `sub-${u.id}`], ['local', u.email]]);
+    expect(await verifyPassword('first-password-123', rows[1]!.password_hash!)).toBe(true);
+    const user = await db.prepare('SELECT email_verified_at FROM users WHERE id = ?').bind(u.id).first<{ email_verified_at: string | null }>();
+    expect(user!.email_verified_at).not.toBeNull();
+    expect(mailerCalls(fetchMock)).toHaveLength(1);
+    expect((await tokenPayload(token)).consumed).toBeDefined();
+  }, 30_000);
+
+  it('沒有密碼的帳號：兩個連結同時使用也只有一份密碼', async () => {
+    mailerStub(okMail());
+    const u = await seedGoogleOnly('race');
+    const [a, b] = [await seedToken(u), await seedToken(u)];
+    const results = await Promise.all([reset({ token: a, password: 'password-aaa-1' }), reset({ token: b, password: 'password-bbb-2' })]);
+    expect(results.map((r) => r.status)).toEqual([200, 200]);
+    const { n } = (await db.prepare("SELECT COUNT(*) AS n FROM auth_identities WHERE user_id = ? AND provider = 'local'").bind(u.id).first<{ n: number }>())!;
+    expect(n).toBe(1);
+  }, 30_000);
+
+  it('帳號在設定前已刪除 → 400 RESET_TOKEN_INVALID，不建立資料也不寄信', async () => {
+    const fetchMock = mailerStub(okMail());
+    const u = await seedGoogleOnly('deleted');
+    const token = await seedToken(u);
+    await db.prepare('DELETE FROM auth_identities WHERE user_id = ?').bind(u.id).run();
+    await db.prepare('DELETE FROM users WHERE id = ?').bind(u.id).run();
+    const res = await reset({ token, password: 'first-password-123' }, MAILER);
+    expect(res.status).toBe(400);
+    expect(await errorCode(res)).toBe('RESET_TOKEN_INVALID');
+    expect(await db.prepare('SELECT 1 FROM auth_identities WHERE provider_user_id = ?').bind(u.email).first()).toBeNull();
+    expect(mailerCalls(fetchMock)).toHaveLength(0);
+  }, 30_000);
+
+  it('有密碼的帳號重設後，信箱驗證狀態不變', async () => {
+    mailerStub(okMail());
+    const u = await seedUser('unverified');
+    expect((await reset({ token: await seedToken(u), password: 'newpass1234' })).status).toBe(200);
+    const user = await db.prepare('SELECT email_verified_at FROM users WHERE id = ?').bind(u.id).first<{ email_verified_at: string | null }>();
+    expect(user!.email_verified_at).toBeNull();
   }, 30_000);
 
   it('sends confirmation email via Apps Script', async () => {

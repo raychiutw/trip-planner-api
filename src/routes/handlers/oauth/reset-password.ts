@@ -102,14 +102,43 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     throw new AppError('RESET_PASSWORD_FORMAT');
   }
 
-  await context.env.DB
+  const now = new Date().toISOString();
+  const updated = await context.env.DB
     .prepare(
       `UPDATE auth_identities
        SET password_hash = ?, password_algo = ?, last_used_at = ?
        WHERE user_id = ? AND provider = 'local'`,
     )
-    .bind(passwordHash, 'pbkdf2', new Date().toISOString(), tokenRow.userId)
+    .bind(passwordHash, 'pbkdf2', now, tokenRow.userId)
     .run();
+
+  if (!updated.meta.changes) {
+    const [created] = await context.env.DB.batch([
+      context.env.DB
+        .prepare(
+          `INSERT INTO auth_identities
+             (user_id, provider, provider_user_id, password_hash, password_algo, last_used_at)
+           SELECT id, 'local', email, ?, 'pbkdf2', ? FROM users WHERE id = ? AND email = ?
+           ON CONFLICT (provider, provider_user_id) DO UPDATE
+             SET password_hash = excluded.password_hash,
+                 password_algo = excluded.password_algo,
+                 last_used_at = excluded.last_used_at
+             WHERE auth_identities.user_id = excluded.user_id`,
+        )
+        .bind(passwordHash, now, tokenRow.userId, tokenRow.email),
+      context.env.DB
+        .prepare('UPDATE users SET email_verified_at = COALESCE(email_verified_at, ?) WHERE id = ? AND email = ?')
+        .bind(now, tokenRow.userId, tokenRow.email),
+    ]);
+    if (!created!.meta.changes) {
+      await recordAuthEvent(context.env.DB, context.request, {
+        eventType: 'password_reset_complete',
+        outcome: 'failure',
+        failureReason: 'account_missing',
+      }, context.env);
+      throw new AppError('RESET_TOKEN_INVALID', '重設連結已過期或無效');
+    }
+  }
 
   // Mark token consumed (kept until expires_at so re-clicks return 'used')
   // v2.33.58 round 12 C4: consume 改 boolean 返值，這裡無 race detect 需求

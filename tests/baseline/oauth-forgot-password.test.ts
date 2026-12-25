@@ -140,13 +140,20 @@ describe('POST /api/oauth/forgot-password', () => {
     expect(token!.expires_at).toBeLessThanOrEqual(after + 3600 * 1000);
   });
 
-  it('Local provider lookup filter: WHERE provider = "local" (not Google-only user)', async () => {
+  it('只有 Google 登入、沒有密碼的帳號 → 寄出設定第一組密碼的信，回應與信箱不存在時相同', async () => {
     const fetchMock = mailerStub(okMail());
     const googleOnly = await seedUser('google-only', { provider: 'google' });
     const res = await forgot({ email: googleOnly.email }, MAILER);
+    const unknown = await forgot({ email: emailOf('nobody') }, MAILER);
     expect(res.status).toBe(200);
-    expect(await resetTokensFor(googleOnly.id)).toHaveLength(0);
-    expect(mailerCalls(fetchMock)).toHaveLength(0);
+    expect(await res.text()).toBe(await unknown.text());
+    const tokens = await resetTokensFor(googleOnly.id);
+    expect(tokens).toHaveLength(1);
+    expect(JSON.parse(tokens[0]!.payload)).toMatchObject({ userId: googleOnly.id, email: googleOnly.email });
+    expect(mailerCalls(fetchMock)).toHaveLength(1);
+    const mail = String(mailerCalls(fetchMock)[0]![1].body);
+    expect(mail).toContain('設定您的 Tripline 密碼');
+    expect(mail).not.toContain('重設');
   });
 
   it('429 FORGOT_PASSWORD_RATE_LIMITED when IP bucket locked', async () => {

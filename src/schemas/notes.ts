@@ -145,6 +145,10 @@ export const Notes_EmergencyContactPatch = patchOf(Notes_EmergencyContactInput, 
  * reorder：items 非空；id 為正整數且不可重複；sortOrder 為非負整數（後兩者 handler 驗證）。
  * 重複 id 無法用純結構表達，以 refine 寫進文件 schema（文件不在執行期驗證）。
  */
+export const Notes_DeleteQuery = z.object({
+  expectedVersion: z.string().optional().openapi({ description: '該筆的 version；帶了且與目前不符 → 409 STALE_ENTRY，不刪除' }),
+});
+
 export const Notes_ReorderInput = z.object({
   items: z.array(z.object({
     id: z.number().int().positive(),

@@ -196,6 +196,34 @@ describe('DELETE /flights/:rowId', () => {
     expect(check).toBeNull();
   });
 
+  describe('帶 expectedVersion', () => {
+    const create = async () => (await (await call(postFlights, tripB, { airline: 'V' })).json()) as { id: number };
+    const remove = (id: number, version: string) => api.request('DELETE', `/api/trips/${tripB}/notes/flights/${id}?expectedVersion=${version}`, { as: ownerEmail });
+    const exists = async (id: number) => (await db.prepare('SELECT id FROM trip_flights WHERE id = ?').bind(id).first()) !== null;
+
+    it('版本相同（從 0 開始）→ 200', async () => {
+      const { id } = await create();
+      expect((await remove(id, '0')).status).toBe(200);
+      expect(await exists(id)).toBe(false);
+    });
+
+    it('別人改過 → 409 STALE_ENTRY，不刪除；換成最新版本就能刪', async () => {
+      const { id } = await create();
+      await call(patchFlights, tripB, { note: '別人改的' }, { rowId: String(id) }, ownerEmail, 'PATCH');
+      const res = await remove(id, '0');
+      expect(res.status).toBe(409);
+      expect(((await res.json()) as any).error.code).toBe('STALE_ENTRY');
+      expect(await exists(id)).toBe(true);
+      expect((await remove(id, '1')).status).toBe(200);
+    });
+
+    it.each(['-1', 'abc', '1.5', ''])('不是非負整數（%s）→ 400，不刪除', async (version) => {
+      const { id } = await create();
+      expect((await remove(id, version)).status).toBe(400);
+      expect(await exists(id)).toBe(true);
+    });
+  });
+
   // S13 補（mutation 驗證發現缺口）
   it('DELETE 非授權 user → 403 且 row 仍在', async () => {
     const createRes = await call(postFlights, tripB, { airline: 'KEEP' });

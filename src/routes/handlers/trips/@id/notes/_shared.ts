@@ -8,6 +8,7 @@
 import { hasPermission, requireAuth, requireTripRoleWrite, requireTripWrite } from '../../../../../lib/permissions';
 import { logAudit, computeDiff, auditActor } from '../../../../../lib/audit';
 import { AppError } from '../../../../../errors';
+import { parseExpectedVersion } from '../../../../../lib/occ';
 import {
   semanticKeyForEmergency,
   semanticKeyForPretrip,
@@ -420,6 +421,9 @@ export async function deleteNotesRow(
   const id = parseIntParam(params.rowId as string);
   if (!id) throw new AppError('DATA_VALIDATION', 'rowId 必須是正整數');
 
+  const rawExpected = new URL(context.request.url).searchParams.get('expectedVersion');
+  const expected = parseExpectedVersion(rawExpected === null ? null : rawExpected.trim() ? Number(rawExpected) : NaN);
+
   await requireTripRoleWrite(env.DB, auth, tripId, 'trips:delete');
 
   const oldRow = await env.DB
@@ -430,7 +434,15 @@ export async function deleteNotesRow(
   if (oldRow.trip_id !== tripId) throw new AppError('PERM_DENIED', '此 row 不屬於該 trip');
   botAllowedToModify(auth, oldRow);
 
-  await env.DB.prepare(`DELETE FROM ${table} WHERE id = ?`).bind(id).run();
+  const removed = await env.DB
+    .prepare(`DELETE FROM ${table} WHERE id = ?${expected === null ? '' : ' AND version = ?'} RETURNING *`)
+    .bind(id, ...(expected === null ? [] : [expected]))
+    .first<Record<string, unknown>>();
+  if (!removed && expected !== null) {
+    const current = await env.DB.prepare(`SELECT version FROM ${table} WHERE id = ?`).bind(id).first<{ version: number }>();
+    if (!current) throw new AppError('DATA_NOT_FOUND');
+    throw new AppError('STALE_ENTRY', `expected version ${expected}, current ${current.version}`);
+  }
 
   // PR26: audit log for delete
   await logAudit(env.DB, {
@@ -439,7 +451,7 @@ export async function deleteNotesRow(
     recordId: id,
     action: 'delete',
     changedBy: auditActor(auth),
-    diffJson: JSON.stringify(oldRow),
+    diffJson: JSON.stringify(removed ?? oldRow),
   });
 
   return json({ ok: true });

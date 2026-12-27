@@ -118,7 +118,10 @@ describe('權限', () => {
     await writer.close();
 
     const deleter = await bot(['trips:delete']);
-    const removed = await deleter.callTool({ name: 'deleteLodging', arguments: { tripId: TRIP, rowId } });
+    const outdated = await deleter.callTool({ name: 'deleteLodging', arguments: { tripId: TRIP, rowId, expectedVersion: 0 } });
+    expect(outdated.isError).toBe(true);
+    expect(text(outdated)).toContain('STALE_ENTRY');
+    const removed = await deleter.callTool({ name: 'deleteLodging', arguments: { tripId: TRIP, rowId, expectedVersion: 1 } });
     expect(removed.isError, text(removed)).toBeFalsy();
     expect(await db.prepare('SELECT 1 FROM trip_lodgings WHERE id = ?').bind(rowId).first()).toBeNull();
     await deleter.close();

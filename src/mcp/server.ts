@@ -206,9 +206,9 @@ function noteTools(s: NoteSection) {
     defineTool({
       name: `delete${s.name}`, title: `刪除${s.label}`, scope: 'trips:delete', destructive: true,
       description: `刪除一筆由 Bot 維護的${s.label}筆記。需要 trips:delete，且你在該行程是擁有者或成員。${NOTE_RULES}`,
-      input: z.object({ tripId, rowId: noteRowId }),
+      input: z.object({ tripId, rowId: noteRowId, expectedVersion: noteVersion }),
       handler: h(s.remove),
-      call: (a) => ({ method: 'DELETE', path: `${base(a)}/${a.rowId}`, params: { id: a.tripId, rowId: String(a.rowId) } }),
+      call: (a) => ({ method: 'DELETE', path: `${base(a)}/${a.rowId}`, params: { id: a.tripId, rowId: String(a.rowId) }, query: { expectedVersion: a.expectedVersion } }),
     }),
   ];
 }

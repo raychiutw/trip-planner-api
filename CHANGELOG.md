@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-27
+
+### 新增
+
+- 刪除行程筆記（`DELETE /api/trips/{id}/notes/{section}/{rowId}`）可以帶選填的 `expectedVersion`，和目前版本不符時回 409 `STALE_ENTRY`，不刪除。沒帶時行為不變。MCP 的刪除筆記工具也能帶（raychiutw/trip-planner#1965）。
+
 ## [0.8.0] - 2026-12-25
 
 ### 新增

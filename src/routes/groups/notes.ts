@@ -53,7 +53,7 @@ export function registerNotesRoutes(app: OpenAPIHono<AppEnv>): void {
     legacyRoute(app, { method: 'patch', path: `${p}/:rowId`, auth: 'required', handler: s.row.onRequestPatch, summary: `${s.label}：更新`,
       docs: { body: s.patch, responses: R({ 200: { description: '更新後的列', schema: s.row_ } }, 400, 401, 403, 404, 409) } });
     legacyRoute(app, { method: 'delete', path: `${p}/:rowId`, auth: 'required', handler: s.row.onRequestDelete, summary: `${s.label}：刪除`,
-      docs: { responses: R({ 200: { description: '刪除結果', schema: S.Notes_Ok } }, 400, 401, 403, 404) } });
+      docs: { query: S.Notes_DeleteQuery, responses: R({ 200: { description: '刪除結果', schema: S.Notes_Ok } }, 400, 401, 403, 404, 409) } });
   }
 
   legacyRoute(app, { method: 'patch', path: `${base}/:section/:rowId/maintenance`, auth: 'required', handler: maintenancePatch, summary: '行程筆記：切換 AI／人工維護',

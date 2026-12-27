@@ -134,6 +134,9 @@ describe('五個區段：list／create／patch／reorder／delete', () => {
         expect((await call('DELETE', `${t}/{rowId}`, `${url}/abc`)).status).toBe(400);
         expect((await call('DELETE', `${t}/{rowId}`, `${url}/999999`)).status).toBe(404);
         const mine = ((await (await call('GET', t, url)).json()) as { items: { id: number }[] }).items[0]!;
+        const stale = await call('DELETE', `${t}/{rowId}`, `${url}/${mine.id}?expectedVersion=999`);
+        expect(stale.status).toBe(409);
+        expectContract(ApiError, await stale.json());
         const d = await call('DELETE', `${t}/{rowId}`, `${url}/${mine.id}`);
         expect(d.status).toBe(200);
         expectContract(S.Notes_Ok, await d.json());

@@ -117,6 +117,27 @@ export class D1Adapter {
     return (result.meta?.changes ?? 0) === 1;
   }
 
+  /**
+   * 這顆 refresh token 是否剛輪替過（graceMs 內），而且由它換發的憑證都還沒再輪替過。
+   * 成立代表 client 很可能沒收到上次的回應（trip-planner#1983），不是被重複使用。
+   */
+  async isRotationUnconfirmed(id: string, graceMs: number): Promise<boolean> {
+    const key = await this.storageId(id);
+    if (key === null) return false;
+    const row = await this.db
+      .prepare(
+        `SELECT 1 AS ok FROM oauth_models AS source
+         WHERE source.name = ? AND source.id = ? AND json_extract(source.payload, '$.consumed') >= ?
+           AND NOT EXISTS (
+             SELECT 1 FROM json_each(source.payload, '$.issued') AS issued
+             JOIN oauth_models AS next ON next.name = source.name AND next.id = issued.value
+             WHERE json_extract(next.payload, '$.consumed') IS NOT NULL)`,
+      )
+      .bind(this.name, key, Date.now() - graceMs)
+      .first();
+    return row !== null;
+  }
+
   /** Store the complete issuance and its source link in one transaction.
    * The consumed source must still exist: refresh reuse may have revoked it.
    * Consumption commits separately and is never undone by issuance rollback.
@@ -145,10 +166,10 @@ export class D1Adapter {
          AND json_extract(payload, '$.consumed') IS NOT NULL`,
     ).bind(name, key, serialized, now + expiresIn * 1000, this.name, source, now));
     statements.push(this.db.prepare(
-      `UPDATE oauth_models SET payload = json_set(payload, ?, ?)
+      `UPDATE oauth_models SET payload = json_insert(json_set(payload, ?, ?), '$.issued', json('[]'), '$.issued[#]', ?)
        WHERE name = ? AND id = ? AND expires_at >= ?
          AND json_extract(payload, '$.consumed') IS NOT NULL`,
-    ).bind('$.grantId', payload.grantId, this.name, source, now));
+    ).bind('$.grantId', payload.grantId, refreshId, this.name, source, now));
     const result = await this.db.batch(statements);
     return result.every((item) => (item.meta?.changes ?? 0) === 1);
   }

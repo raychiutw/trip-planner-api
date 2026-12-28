@@ -77,17 +77,31 @@ async function sendRefresh() {
 }
 
 describe('安全語意不因併發／合批而改變', () => {
-  it('同一個 refresh token 並發使用：只有一個成功，另一個 invalid_grant 並撤銷整個 family', async () => {
+  const unbindRefresh = () => d1.raw.prepare("UPDATE oauth_models SET payload = json_remove(payload, '$.cnf') WHERE name='RefreshToken'").run();
+
+  it.each(['撤銷', '發行'])('綁定金鑰的 refresh token 由同一把金鑰並發使用（%s較慢）：兩邊都換發，不撤銷（trip-planner#1983）', async (slow) => {
+    if (slow === '撤銷') slowRevoke = true; else slowIssue = true;
+    const responses = await Promise.all([sendRefresh(), sendRefresh()]);
+    expect(responses.map((r) => r.status)).toEqual([200, 200]);
+    const live = d1.raw.prepare("SELECT payload FROM oauth_models WHERE name='RefreshToken' AND json_extract(payload, '$.consumed') IS NULL").all() as { payload: string }[];
+    expect(live).toHaveLength(2);
+    expect(new Set(live.map((r) => JSON.parse(r.payload).grantId)).size).toBe(1);
+  });
+
+  it('沒綁金鑰的 refresh token 並發使用：只有一個成功，另一個 invalid_grant 並撤銷整個 family', async () => {
+    unbindRefresh();
     slowRevoke = true;
     const [a, b] = await Promise.all([sendRefresh(), sendRefresh()]);
     expect([a.status, b.status].sort()).toEqual([200, 400]);
     const loser = a.status === 400 ? a : b;
     expect(((await loser.json()) as { error: string }).error).toBe('invalid_grant');
+    expect(d1.raw.prepare("SELECT failure_reason FROM auth_audit_log WHERE event_type='token_revoke'").all()).toMatchObject([{ failure_reason: 'refresh_token_concurrent_rotation' }]);
     // family 全撤銷：AccessToken 一個不剩（含種子與剛發的）
     expect((d1.raw.prepare("SELECT count(*) AS n FROM oauth_models WHERE name='AccessToken'").get() as { n: number }).n).toBe(0);
   });
 
-  it('同一個 refresh token 並發使用、撤銷早於發行：兩邊都 invalid_grant，沒有任何 token 可用', async () => {
+  it('沒綁金鑰的 refresh token 並發使用、撤銷早於發行：兩邊都 invalid_grant，沒有任何 token 可用', async () => {
+    unbindRefresh();
     slowIssue = true;
     const responses = await Promise.all([sendRefresh(), sendRefresh()]);
     expect(responses.map((r) => r.status)).toEqual([400, 400]);

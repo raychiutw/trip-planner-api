@@ -14,13 +14,13 @@
  *   is_current    = 此請求所用的 access token 是否屬於該 grant
  *   current_sid   = 目前憑證的 grantId
  *
- * 範圍：只列該使用者（payload.user_id）未過期、未被消耗的 AccessToken／RefreshToken；
+ * 範圍：只列該使用者（payload.user_id）未過期、未被消耗（或還在輪替寬限內）的 AccessToken／RefreshToken；
  * client_credentials（無 user_id）不在內。
  * Auth: requireAccountUser。
  */
 import { requireAccountUser } from '../../../lib/account-user';
 import { D1Adapter } from '../../../lib/oauth-d1-adapter';
-import { REFRESH_TOKEN_TTL_SEC, USER_ACCESS_TOKEN_TTL_SEC } from '../../../lib/token-lifecycle';
+import { REFRESH_RETRY_GRACE_MS, REFRESH_TOKEN_TTL_SEC, USER_ACCESS_TOKEN_TTL_SEC } from '../../../lib/token-lifecycle';
 import { rawJson } from '../../../lib/utils';
 import { openSessionRevoke } from '../../../lib/session-revoke';
 import type { Env } from '../../../env';
@@ -48,7 +48,7 @@ export async function currentGrantId(request: Request, env: Env): Promise<string
   return typeof row?.grantId === 'string' ? row.grantId : null;
 }
 
-/** 該使用者所有有效 grant（以 grantId 分組；同 grant 取最新簽發時間）。 */
+/** 該使用者所有有效 grant（以 grantId 分組；同 grant 取最新簽發時間）。剛輪替過、寬限內還能換發的也算，撤銷才不會漏。 */
 export async function listUserGrants(env: Env, userId: string): Promise<GrantInfo[]> {
   const { results } = await env.DB
     .prepare(
@@ -56,9 +56,9 @@ export async function listUserGrants(env: Env, userId: string): Promise<GrantInf
         WHERE name IN ('AccessToken', 'RefreshToken')
           AND json_extract(payload, '$.user_id') = ?
           AND expires_at > ?
-          AND json_extract(payload, '$.consumed') IS NULL`,
+          AND (json_extract(payload, '$.consumed') IS NULL OR json_extract(payload, '$.consumed') >= ?)`,
     )
-    .bind(userId, Date.now())
+    .bind(userId, Date.now(), Date.now() - REFRESH_RETRY_GRACE_MS)
     .all<{ name: string; payload: string; expires_at: number }>();
 
   const grants = new Map<string, GrantInfo>();

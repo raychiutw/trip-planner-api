@@ -15,6 +15,8 @@ export const USER_ACCESS_TOKEN_TTL_SEC = 15 * 60;
 export const SERVICE_ACCESS_TOKEN_TTL_SEC = 60 * 60;
 /** 使用者授權的 refresh token：30 天（輪替時沿用同一 grantId 重新起算）。 */
 export const REFRESH_TOKEN_TTL_SEC = 30 * 24 * 60 * 60;
+/** 輪替的回應沒收到（換頁、斷線）時，同一把 DPoP 金鑰可以再送舊 refresh token 的時間。 */
+export const REFRESH_RETRY_GRACE_MS = 60 * 1000;
 
 /**
  * 排到回應之後才做的工作（waitUntil）。只給「成功路徑的稽核」用：稽核寫入本來就是 best-effort（recordAuthEvent 不丟例外、
@@ -283,41 +285,28 @@ export async function rotateRefreshToken(
     finalScopes = requestedScopes;
   }
 
-  // Reuse detection (RFC 6749 §10.4 / OAuth 2.1 §6.1): if this row was already
-  // consumed by a prior rotation, the refresh token has been replayed →
+  // consume 是 atomic CAS：平行送同一顆時只有一個拿到 true（v2.33.58 round 12 C4）。
+  const won = !refreshRow.consumed && await refreshAdapter.consume(refreshTokenInput);
+  // 同一把金鑰短時間內再送、換發的憑證又沒用過 = 上次的回應沒收到，重新換發。沒綁金鑰的不給寬限：分不出是不是被偷走。
+  const retried = !won && typeof boundJkt === 'string'
+    && await refreshAdapter.isRotationUnconfirmed(refreshTokenInput, REFRESH_RETRY_GRACE_MS);
+  // Reuse detection (RFC 6749 §10.4 / OAuth 2.1 §6.1): the refresh token has been replayed →
   // attacker likely has a stolen token. Cascade-revoke the entire family.
-  if (refreshRow.consumed) {
+  if (!won && !retried) {
+    const reason = refreshRow.consumed ? 'refresh_token_reuse' : 'refresh_token_concurrent_rotation';
     await new D1Adapter(env.DB, 'AccessToken').revokeByGrantId(refreshRow.grantId);
     await recordAuthEvent(env.DB, request, {
       eventType: 'token_revoke',
       outcome: 'failure',
       userId: refreshRow.user_id,
       clientId,
-      failureReason: 'refresh_token_reuse',
+      failureReason: reason,
       metadata: { grantId: refreshRow.grantId },
     }, env);
-    await alertSecurityEvent(env, request, { kind: 'token_replay', reason: 'refresh_token_reuse', clientId });
-    return failure('invalid_grant', 'refresh_token reuse detected — token family revoked');
-  }
-
-  // v2.33.58 round 12 C4: 改 atomic CAS consume — 之前先 issue 再 consume，平行
-  // POST /token 兩個都過 .consumed 檢查、都 issue、都 consume，refresh family
-  // 分裂。現在先 atomic consume(returns boolean)，輸的 caller 收到 false 就 abort
-  // + revoke family (race lost = 雙重 rotation 試圖)。
-  const won = await refreshAdapter.consume(refreshTokenInput);
-  if (!won) {
-    // Race lost — 另一個 caller 同時 rotation 已贏走，cascade revoke 保護
-    await new D1Adapter(env.DB, 'AccessToken').revokeByGrantId(refreshRow.grantId);
-    await recordAuthEvent(env.DB, request, {
-      eventType: 'token_revoke',
-      outcome: 'failure',
-      userId: refreshRow.user_id,
-      clientId,
-      failureReason: 'refresh_token_concurrent_rotation',
-      metadata: { grantId: refreshRow.grantId },
-    }, env);
-    await alertSecurityEvent(env, request, { kind: 'token_replay', reason: 'refresh_token_concurrent_rotation', clientId });
-    return failure('invalid_grant', 'refresh_token concurrent rotation detected — token family revoked');
+    await alertSecurityEvent(env, request, { kind: 'token_replay', reason, clientId });
+    return failure('invalid_grant', refreshRow.consumed
+      ? 'refresh_token reuse detected — token family revoked'
+      : 'refresh_token concurrent rotation detected — token family revoked');
   }
   const shape = grantShape(refreshRow);
   const tokens = await issueTokenPair(
@@ -335,7 +324,7 @@ export async function rotateRefreshToken(
     outcome: 'success',
     userId: refreshRow.user_id,
     clientId,
-    metadata: { grant_type: 'refresh_token', scopes: finalScopes },
+    metadata: { grant_type: 'refresh_token', scopes: finalScopes, ...(retried ? { retried } : {}) },
   }, env);
   if (opts.defer) opts.defer(successAudit); else await successAudit();
   return { ok: true, tokens, userId: refreshRow.user_id, scopes: finalScopes, expiresIn: shape.accessTtl, dpopBound: shape.dpop && !!opts.dpopJkt };

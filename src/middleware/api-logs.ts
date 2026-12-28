@@ -6,6 +6,7 @@
  * 寫入走 waitUntil，不拖慢回應；沒有 executionCtx（測試）時由呼叫端的 harness 收尾。
  */
 import type { Context, MiddlewareHandler } from 'hono';
+import { matchedRoutes } from 'hono/route';
 import { AppError } from '../errors';
 import type { AppEnv } from '../env';
 import { alertAdminTelegramThrottled } from '../lib/alert';
@@ -80,7 +81,8 @@ export const apiLogs: MiddlewareHandler<AppEnv> = async (c, next) => {
 
   // 非預期例外（不是 AppError）→ 即時 Telegram 告警（舊 v2.33.129 G5）。訊息只含 method/path/source/錯誤摘要。
   if (err && !(err instanceof AppError)) {
-    const kind = `${c.req.method} ${c.req.routePath}`;
+    const route = matchedRoutes(c).find((r) => !r.path.endsWith('*'))?.path ?? '(no route)';
+    const kind = `${c.req.method} ${route}`;
     defer(c, () =>
       alertAdminTelegramThrottled(
         c.env,

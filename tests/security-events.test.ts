@@ -193,3 +193,30 @@ describe('告警管道本身', () => {
     expect(logged).not.toContain(BOT.slice(0, 10));
   });
 });
+
+describe('未預期的 5xx 告警', () => {
+  const failing = (pattern: RegExp) => ({
+    ...env,
+    DB: new Proxy(d1.db, {
+      get(target, key) {
+        if (key === 'prepare') return (sql: string) => { if (pattern.test(sql)) throw new Error('boom'); return target.prepare(sql); };
+        const value = Reflect.get(target, key) as unknown;
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    }),
+  }) as Env;
+  const kinds = async (expected: number) => {
+    await vi.waitFor(() => expect(alerts()).toHaveLength(expected));
+    return alerts().map((m) => m.split('\n')[1]);
+  };
+
+  it('以端點的路由樣式節流：同端點不同 id 只發一次，不同端點各自發', async () => {
+    const broken = failing(/\btrips\b|trip_permissions/);
+    const send = async (path: string) => expect((await app.request(path, { headers: { Authorization: 'Bearer tok-stranger', 'CF-Connecting-IP': '1.1.1.1' } }, broken)).status).toBe(500);
+    await send('/api/trips/t1/days');
+    await send('/api/trips/t2/days');
+    await send('/api/trips/t1/notes');
+    await send('/api/my-trips');
+    expect((await kinds(3)).sort()).toEqual(['GET /api/my-trips', 'GET /api/trips/:id/days', 'GET /api/trips/:id/notes']);
+  });
+});

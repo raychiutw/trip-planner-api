@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+## [0.9.5] - 2026-12-29
+
+### 修正
+
+- `POST /api/trips/import` 的文字欄位是物件或陣列時，回 400 `DATA_VALIDATION` 並指出欄位位置（例如 `days[0].timeline[0].note`），不再回 500，也不再存成 `[object Object]`。現有匯出檔照常可以匯入（#198）。
+
 ## [0.9.4] - 2026-12-28
 
 ### 修正

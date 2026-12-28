@@ -248,6 +248,18 @@ describe('輪替的回應沒收到：短暫寬限 (trip-planner#1983)', () => {
     expect((await refresh(first.refresh_token, null)).status).toBe(400);
     expect((await refresh(second.refresh_token)).status).toBe(200);
   });
+  it('換發沒寫成、還在寬限內時登出其他裝置：一併撤銷，不能再換發', async () => {
+    d1.raw.prepare("UPDATE client_apps SET first_party = 1 WHERE client_id = 'web'").run();
+    const first = await login();
+    const cur = { client_id: 'web', user_id: 'u1', scopes: ['openid'], grantId: 'current' };
+    d1.raw.prepare("INSERT INTO oauth_models (name, id, payload, expires_at) VALUES ('AccessToken', ?, ?, ?)").run(tokenId('cur'), JSON.stringify(cur), NOW + 3600_000);
+    await refresh(first.refresh_token);
+    d1.raw.prepare("DELETE FROM oauth_models WHERE json_extract(payload, '$.grantId') <> 'current' AND json_extract(payload, '$.consumed') IS NULL").run();
+    const res = await createApp().request('/api/account/sessions', { method: 'DELETE', headers: { Authorization: 'Bearer cur' } }, env);
+    expect(await res.json()).toMatchObject({ ok: true, revoked: 1 });
+    expect((await refresh(first.refresh_token)).status).toBe(400);
+    expect(rows('AccessToken')).toHaveLength(1);
+  });
   it('寬限內已經登出：不會換發', async () => {
     const first = await login();
     await refresh(first.refresh_token);

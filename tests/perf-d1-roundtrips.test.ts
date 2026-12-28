@@ -95,6 +95,7 @@ describe('安全語意不因併發／合批而改變', () => {
     expect([a.status, b.status].sort()).toEqual([200, 400]);
     const loser = a.status === 400 ? a : b;
     expect(((await loser.json()) as { error: string }).error).toBe('invalid_grant');
+    expect(d1.raw.prepare("SELECT failure_reason FROM auth_audit_log WHERE event_type='token_revoke'").all()).toMatchObject([{ failure_reason: 'refresh_token_concurrent_rotation' }]);
     // family 全撤銷：AccessToken 一個不剩（含種子與剛發的）
     expect((d1.raw.prepare("SELECT count(*) AS n FROM oauth_models WHERE name='AccessToken'").get() as { n: number }).n).toBe(0);
   });

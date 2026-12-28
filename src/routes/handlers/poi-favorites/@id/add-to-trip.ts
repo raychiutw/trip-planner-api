@@ -60,7 +60,7 @@ export const onRequestPost: PagesFunction<Env, 'id'> = async (context) => {
   if (preGate) return preGate;
 
   const body = await parseJsonBody<Body>(context.request);
-  assertStringFields(body, ['tripId']);
+  assertStringFields(body, ['tripId', 'startTime', 'endTime']);
 
   // 廢除欄位 reject — 防止 client/skill 送 stale schema（design D14）
   if (body.position !== undefined || body.anchorEntryId !== undefined) {

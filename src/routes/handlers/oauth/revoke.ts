@@ -67,6 +67,9 @@ function silent200(): Response {
 
 export const onRequestPost: PagesFunction<Env> = async (context) => {
   const body = await parseFormOrJson<Record<string, string>>(context.request);
+  for (const f of ['token', 'client_id', 'client_secret']) {
+    if (body[f] != null && typeof body[f] !== 'string') return oauthErrorResponse('invalid_request', `${f} must be a string`);
+  }
   const token = body.token;
   // Per RFC 7009 §2.1: missing token = invalid_request (only error case)
   if (!token) {

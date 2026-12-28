@@ -60,7 +60,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     throw new AppError('DATA_VALIDATION', '行程 ID 由伺服器產生，請勿指定；請改用回應中的 tripId');
   }
 
-  assertStringFields(body, ['name']);
+  assertStringFields(body, ['name', 'startDate', 'endDate']);
   const name = body.name as string | undefined;
   const startDate = body.startDate as string | undefined;
   const endDate = body.endDate as string | undefined;

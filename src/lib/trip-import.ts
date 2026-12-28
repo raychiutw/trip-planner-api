@@ -13,6 +13,7 @@
 import { normalizeReservation } from './reservation';
 import { destinationCountry } from './trip-countries';
 import { MAX_SEGMENT_DESCRIPTION_LEN } from './travelMode';
+import { assertScalarFields } from './utils';
 
 export const MAX_IMPORT_BYTES = 512 * 1024;
 export const MAX_DAYS = 366;
@@ -107,9 +108,11 @@ export type ImportResult =
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 
-function str(v: unknown, max = 2000): string {
-  if (v == null) return '';
-  return String(v).slice(0, max);
+type Raw = Record<string, unknown>;
+
+function str(o: Raw, field: string, max: number, at: string): string {
+  assertScalarFields(o, [field], at);
+  return o[field] == null ? '' : String(o[field]).slice(0, max);
 }
 /**
  * 淨化匯入的交通方式細分（submode，非 transit → null）。攻擊者控制 JSON → 去
@@ -134,9 +137,8 @@ function cleanSubmode(v: unknown, mode: string): string | null {
   const s = [...out.trim()].slice(0, IMPORT_MAX_SUBMODE_LEN).join('');
   return s.length > 0 ? s : null;
 }
-function strOrNull(v: unknown, max = 2000): string | null {
-  if (v == null || v === '') return null;
-  return String(v).slice(0, max);
+function strOrNull(o: Raw, field: string, max: number, at: string): string | null {
+  return str(o, field, max, at) || null;
 }
 function numOrNull(v: unknown): number | null {
   return typeof v === 'number' && Number.isFinite(v) ? v : null;
@@ -174,33 +176,33 @@ export function hasDangerousKey(v: unknown, depth = 0): boolean {
 
 /* ===== normalizers ===== */
 
-function normPoi(raw: unknown): NImportPoi | null {
+function normPoi(raw: unknown, at: string): NImportPoi | null {
   if (!isObj(raw)) return null;
-  const name = str(raw.name, 200).trim();
+  const name = str(raw, 'name', 200, at).trim();
   if (!name) return null; // pois.name is NOT NULL — skip nameless
   return {
     sortOrder: Math.max(1, intOrNull(raw.sortOrder) ?? 1),
     name,
     type: oneOf(raw.type, POI_TYPES, 'other'),
-    category: strOrNull(raw.category, 100),
+    category: strOrNull(raw, 'category', 100, at),
     lat: numOrNull(raw.lat),
     lng: numOrNull(raw.lng),
-    hours: strOrNull(raw.hours, 500),
+    hours: strOrNull(raw, 'hours', 500, at),
     rating: numOrNull(raw.rating ?? raw.googleRating),
-    price: strOrNull(raw.price, 50),
-    address: strOrNull(raw.address, 500),
-    placeId: strOrNull(raw.placeId ?? raw.place_id, 200),
+    price: strOrNull(raw, 'price', 50, at),
+    address: strOrNull(raw, 'address', 500, at),
+    placeId: strOrNull(raw, raw.placeId == null ? 'place_id' : 'placeId', 200, at),
     // D 寫入防堵：匯入檔是 attacker-controlled JSON，被誤存成 JSON 的訂位狀態 → 人話文字。
-    reservation: normalizeReservation(strOrNull(raw.reservation, 500)),
-    reservationUrl: strOrNull(raw.reservationUrl, 500),
-    description: strOrNull(raw.description, 2000),
-    note: strOrNull(raw.note, 2000),
+    reservation: normalizeReservation(strOrNull(raw, 'reservation', 500, at)),
+    reservationUrl: strOrNull(raw, 'reservationUrl', 500, at),
+    description: strOrNull(raw, 'description', 2000, at),
+    note: strOrNull(raw, 'note', 2000, at),
   };
 }
 
-function normEntry(raw: unknown, entryPosition: number): NImportEntry {
+function normEntry(raw: unknown, entryPosition: number, at: string): NImportEntry {
   const o = isObj(raw) ? raw : {};
-  const rawPois = arr(o.stopPois).slice(0, MAX_POIS_PER_ENTRY).map(normPoi).filter((p): p is NImportPoi => p !== null);
+  const rawPois = arr(o.stopPois).slice(0, MAX_POIS_PER_ENTRY).map((p, i) => normPoi(p, `${at}stopPois[${i}].`)).filter((p): p is NImportPoi => p !== null);
   // Preserve master-first order, then RENUMBER sort_order to 1..N so the
   // trip_entry_pois UNIQUE(entry_id, sort_order) constraint can't be violated by
   // duplicate / gappy sort_order in an untrusted payload.
@@ -215,27 +217,27 @@ function normEntry(raw: unknown, entryPosition: number): NImportEntry {
   // 繼承 entry note）。與 import.ts orchestration 的 `p.note ?? e.note` 一致（import 是建立全新
   // 行程，非既有資料 backfill，故採 master 優先而非 migration D5 的換行串接）。備選（sort_order>1）
   // 維持各自 note，entry note 不外洩。entry 完全沒有 POI → entry note 無處可掛而丟棄（罕見純佔位 entry）。
-  const entryNote = strOrNull(o.note, 4000);
+  const entryNote = strOrNull(o, 'note', 4000, at);
   if (entryNote && master) {
     master.note = master.note ?? entryNote;
   }
 
   return {
     sortOrder: intOrNull(o.sortOrder) ?? entryPosition,
-    startTime: strOrNull(o.startTime, 20),
-    endTime: strOrNull(o.endTime, 20),
-    description: strOrNull(o.description, 4000),
+    startTime: strOrNull(o, 'startTime', 20, at),
+    endTime: strOrNull(o, 'endTime', 20, at),
+    description: strOrNull(o, 'description', 4000, at),
     // 保留原始 entry-level note 供向後相容（import.ts orchestration 的 `p.note ?? e.note`
     // fallback 仍引用此欄）；實際 master 已於上方 fold，故 orchestration fallback 不會重複寫入。
     note: entryNote,
-    source: str(o.source, 30) || 'imported',
+    source: str(o, 'source', 30, at) || 'imported',
     pois,
     entryPosition,
   };
 }
 
-function normHotel(raw: unknown): NImportPoi | null {
-  const poi = normPoi(raw);
+function normHotel(raw: unknown, at: string): NImportPoi | null {
+  const poi = normPoi(raw, at);
   return poi && { ...poi, type: 'hotel', sortOrder: 1 };
 }
 
@@ -275,7 +277,7 @@ export function parseAndValidateImport(raw: unknown): ImportResult {
   if (arr(raw.segments).length > MAX_SEGMENTS) return { ok: false, error: `交通段超過上限（${MAX_SEGMENTS}）` };
 
   const meta = isObj(raw.meta) ? raw.meta : {};
-  const metaName = str(meta.name, 200).trim() || str(meta.title, 200).trim();
+  const metaName = str(meta, 'name', 200, 'meta.').trim() || str(meta, 'title', 200, 'meta.').trim();
   if (!metaName) return { ok: false, error: '行程缺少名稱' };
 
   let pos = 0;
@@ -283,19 +285,20 @@ export function parseAndValidateImport(raw: unknown): ImportResult {
   const legacyHotels: Array<NImportPoi | null> = [];
   for (let i = 0; i < rawDays.length; i++) {
     const d = isObj(rawDays[i]) ? (rawDays[i] as Record<string, unknown>) : {};
+    const at = `days[${i}].`;
     const rawTimeline = arr(d.timeline);
     if (rawTimeline.length > MAX_ENTRIES_PER_DAY) {
       return { ok: false, error: `Day ${i + 1} 景點數超過上限（${MAX_ENTRIES_PER_DAY}）` };
     }
-    const entries = rawTimeline.map((e) => normEntry(e, pos++));
+    const entries = rawTimeline.map((e, j) => normEntry(e, pos++, `${at}timeline[${j}].`));
     days.push({
       dayNum: intOrNull(d.dayNum) ?? i + 1,
-      date: str(d.date, 20),
-      dayOfWeek: str(d.dayOfWeek, 20),
-      label: str(d.label, 200),
+      date: str(d, 'date', 20, at),
+      dayOfWeek: str(d, 'dayOfWeek', 20, at),
+      label: str(d, 'label', 200, at),
       entries,
     });
-    legacyHotels.push(normHotel(d.hotel));
+    legacyHotels.push(normHotel(d.hotel, `${at}hotel.`));
   }
   const totalEntries = pos;
   days.forEach((day, i) => {
@@ -309,11 +312,12 @@ export function parseAndValidateImport(raw: unknown): ImportResult {
   for (const d of days) for (const e of d.entries) totalPois += e.pois.length;
   if (totalPois > MAX_TOTAL_POIS) return { ok: false, error: `POI 總數超過上限（${MAX_TOTAL_POIS}）` };
 
-  const destinations: NImportDest[] = arr(meta.destinations).slice(0, MAX_DESTINATIONS).map((dd) => {
+  const destinations: NImportDest[] = arr(meta.destinations).slice(0, MAX_DESTINATIONS).map((dd, i) => {
     const o = isObj(dd) ? dd : {};
-    const subAreas = arr(o.subAreas).map((s) => str(s, 100)).filter(Boolean);
+    const at = `meta.destinations[${i}].`;
+    const subAreas = arr(o.subAreas).map((area, j) => str({ [`subAreas[${j}]`]: area }, `subAreas[${j}]`, 100, at)).filter(Boolean);
     return {
-      name: str(o.name, 200),
+      name: str(o, 'name', 200, at),
       lat: numOrNull(o.lat),
       lng: numOrNull(o.lng),
       dayQuota: intOrNull(o.dayQuota),
@@ -324,8 +328,9 @@ export function parseAndValidateImport(raw: unknown): ImportResult {
 
   // segments — drop any whose positional idx is out of range (defensive; export
   // already filters orphans, but the payload is untrusted).
-  const segments: NImportSegment[] = arr(raw.segments).map((s) => {
+  const segments: NImportSegment[] = arr(raw.segments).map((s, i) => {
     const o = isObj(s) ? s : {};
+    const at = `segments[${i}].`;
     const noTravel = o.noTravel === 1 || o.noTravel === true ? 1 : null;
     return {
       fromEntryIdx: intOrNull(o.fromEntryIdx) ?? -1,
@@ -338,7 +343,7 @@ export function parseAndValidateImport(raw: unknown): ImportResult {
       distanceM: noTravel ? null : intOrNull(o.distanceM),
       source: noTravel ? null : oneOfOrNull(o.source, SEG_SOURCES),
       noTravel,
-      description: strOrNull(o.description, MAX_SEGMENT_DESCRIPTION_LEN),
+      description: strOrNull(o, 'description', MAX_SEGMENT_DESCRIPTION_LEN, at),
     };
   }).filter((s) =>
     s.fromEntryIdx >= 0 && s.fromEntryIdx < totalEntries &&
@@ -360,11 +365,11 @@ export function parseAndValidateImport(raw: unknown): ImportResult {
   const notes: NImportNotes = {
     flights: capNotes(rawNotes.flights).map((r, i) => ({
       sort_order: i,
-      ...camelNoteRow(r, { airline: 'airline', flightNo: 'flight_no', cabinClass: 'cabin_class', departAirport: 'depart_airport', arriveAirport: 'arrive_airport', departAt: 'depart_at', arriveAt: 'arrive_at', note: 'note' }),
+      ...camelNoteRow(r, { airline: 'airline', flightNo: 'flight_no', cabinClass: 'cabin_class', departAirport: 'depart_airport', arriveAirport: 'arrive_airport', departAt: 'depart_at', arriveAt: 'arrive_at', note: 'note' }, `notes.flights[${i}].`),
     })),
     lodgings: capNotes(rawNotes.lodgings).map((r, i) => ({
       sort_order: i,
-      ...camelNoteRow(r, { name: 'name', address: 'address', checkInAt: 'check_in_at', checkOutAt: 'check_out_at', bookingNo: 'booking_no', phone: 'phone', note: 'note' }),
+      ...camelNoteRow(r, { name: 'name', address: 'address', checkInAt: 'check_in_at', checkOutAt: 'check_out_at', bookingNo: 'booking_no', phone: 'phone', note: 'note' }, `notes.lodgings[${i}].`),
     })),
     reservations: capNotes(rawNotes.reservations).map((r, i) => {
       const o = isObj(r) ? r : {};
@@ -372,19 +377,19 @@ export function parseAndValidateImport(raw: unknown): ImportResult {
         sort_order: i,
         kind: oneOf(o.kind, RESV_KINDS, 'restaurant'),
         party_size: intOrNull(o.partySize) ?? 0,
-        ...camelNoteRow(r, { title: 'title', reservedAt: 'reserved_at', reservationNo: 'reservation_no', phone: 'phone', note: 'note' }),
+        ...camelNoteRow(r, { title: 'title', reservedAt: 'reserved_at', reservationNo: 'reservation_no', phone: 'phone', note: 'note' }, `notes.reservations[${i}].`),
       };
     }),
     pretripNotes: capNotes(rawNotes.pretripNotes).map((r, i) => ({
       sort_order: i,
-      ...camelNoteRow(r, { section: 'section', title: 'title', content: 'content' }),
+      ...camelNoteRow(r, { section: 'section', title: 'title', content: 'content' }, `notes.pretripNotes[${i}].`),
     })),
     emergencyContacts: capNotes(rawNotes.emergencyContacts).map((r, i) => {
       const o = isObj(r) ? r : {};
       return {
         sort_order: i,
         kind: oneOf(o.kind, EMERGENCY_KINDS, 'other'), // CHECK constraint
-        ...camelNoteRow(r, { name: 'name', relationship: 'relationship', phone: 'phone', email: 'email' }),
+        ...camelNoteRow(r, { name: 'name', relationship: 'relationship', phone: 'phone', email: 'email' }, `notes.emergencyContacts[${i}].`),
       };
     }),
   };
@@ -393,10 +398,10 @@ export function parseAndValidateImport(raw: unknown): ImportResult {
     ok: true,
     data: {
       name: metaName,
-      title: strOrNull(meta.title, 200),
-      description: strOrNull(meta.description, 4000),
-      countries: strOrNull(meta.countries, 200),
-      destinationCountries: strOrNull(meta.destinationCountries, 200),
+      title: strOrNull(meta, 'title', 200, 'meta.'),
+      description: strOrNull(meta, 'description', 4000, 'meta.'),
+      countries: strOrNull(meta, 'countries', 200, 'meta.'),
+      destinationCountries: strOrNull(meta, 'destinationCountries', 200, 'meta.'),
       lang: oneOf(meta.lang, ['zh-TW', 'en', 'ja'] as const, 'zh-TW'),
       days,
       destinations,
@@ -407,9 +412,9 @@ export function parseAndValidateImport(raw: unknown): ImportResult {
 }
 
 /** Map camelCase source keys → snake_case columns, string-clamped. */
-function camelNoteRow(raw: unknown, map: Record<string, string>): Record<string, string> {
+function camelNoteRow(raw: unknown, map: Record<string, string>, at: string): Record<string, string> {
   const o = isObj(raw) ? raw : {};
   const out: Record<string, string> = {};
-  for (const [camel, snake] of Object.entries(map)) out[snake] = str(o[camel], 2000);
+  for (const [camel, snake] of Object.entries(map)) out[snake] = str(o, camel, 2000, at);
   return out;
 }

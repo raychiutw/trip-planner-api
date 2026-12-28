@@ -10,7 +10,7 @@ const email = 'trip-creation@test.com';
 
 beforeAll(async () => { db = await createTestDb(); await seedUser(db, email); });
 afterAll(async () => {
-  await cleanupImportedTrips(db, email, ['大型匯入%', '匯入故障%', '匯入補償%', '匯入受限%', '匯入共用 POI%', '同名匯入%', '匯入住宿轉換%']);
+  await cleanupImportedTrips(db, email, ['大型匯入%', '匯入故障%', '匯入補償%', '匯入受限%', '匯入共用 POI%', '同名匯入%', '匯入住宿轉換%', '匯入型別%']);
   await disposeMiniflare();
 });
 
@@ -202,4 +202,55 @@ it('舊檔的每日住宿與當天飯店相鄰但 placeId 不同，視為兩間�
   const { tripId } = await response.json() as { tripId: string };
   const n = await db.prepare('SELECT COUNT(*) AS n FROM trip_entries e JOIN trip_days d ON d.id = e.day_id WHERE d.trip_id = ? AND d.day_num = 1').bind(tripId).first();
   expect(n).toEqual({ n: 2 });
+});
+
+const TEXT_FIELDS = [
+  'meta.name', 'meta.title', 'meta.description', 'meta.countries', 'meta.destinationCountries',
+  'meta.destinations[0].name', 'meta.destinations[0].subAreas[0]',
+  'days[0].date', 'days[0].dayOfWeek', 'days[0].label',
+  ...['startTime', 'endTime', 'description', 'note', 'source'].map((f) => `days[0].timeline[0].${f}`),
+  ...['name', 'category', 'hours', 'price', 'address', 'placeId', 'place_id', 'reservation', 'reservationUrl', 'description', 'note']
+    .map((f) => `days[0].timeline[0].stopPois[0].${f}`),
+  'days[0].hotel.name', 'days[0].hotel.address',
+  'segments[0].description',
+  ...['airline', 'flightNo', 'cabinClass', 'departAirport', 'arriveAirport', 'departAt', 'arriveAt', 'note'].map((f) => `notes.flights[0].${f}`),
+  ...['name', 'address', 'checkInAt', 'checkOutAt', 'bookingNo', 'phone', 'note'].map((f) => `notes.lodgings[0].${f}`),
+  ...['title', 'reservedAt', 'reservationNo', 'phone', 'note'].map((f) => `notes.reservations[0].${f}`),
+  ...['section', 'title', 'content'].map((f) => `notes.pretripNotes[0].${f}`),
+  ...['name', 'relationship', 'phone', 'email'].map((f) => `notes.emergencyContacts[0].${f}`),
+];
+
+const clearLimits = () => db.prepare("DELETE FROM rate_limit_buckets WHERE bucket_key LIKE 'trip-import:%'").run();
+
+function withValue(path: string, value: unknown) {
+  const body = payload('匯入型別', 2);
+  Object.assign(body.meta.destinations[0]!, { subAreas: ['那霸'] });
+  const keys = path.split(/[.[\]]+/).filter(Boolean);
+  const last = keys.pop()!;
+  let target = body as unknown as Record<string, unknown>;
+  for (const key of keys) target = target[key] as Record<string, unknown>;
+  target[last] = value;
+  return body;
+}
+
+it('文字欄位是物件或陣列時回 400 並指出欄位，不建立行程', async () => {
+  for (const path of TEXT_FIELDS) {
+    for (const value of [{ toString: 1 }, { a: 1 }, ['x']]) {
+      await clearLimits();
+      const response = await importTrip(withValue(path, value));
+      const { error } = await response.json() as { error: { code: string; detail?: string } };
+      expect([path, response.status, error.code]).toEqual([path, 400, 'DATA_VALIDATION']);
+      expect(error.detail).toContain(path);
+    }
+  }
+  const left = await db.prepare("SELECT COUNT(*) AS n FROM trips WHERE name LIKE '匯入型別%'").first<{ n: number }>();
+  expect(left?.n).toBe(0);
+});
+
+it('文字欄位是數字、布林或 null 時照樣匯入', async () => {
+  for (const value of [123, true, null]) {
+    await clearLimits();
+    const response = await importTrip(withValue('days[0].timeline[0].stopPois[0].note', value));
+    expect(response.status).toBe(201);
+  }
 });

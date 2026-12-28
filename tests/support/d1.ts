@@ -32,7 +32,13 @@ export function createD1(opts: { through?: number } = {}): { db: D1Database; raw
       return { results: [] as Row[], success: true, meta: { changes: Number(r.changes), last_row_id: Number(r.lastInsertRowid), rows_read: 0, rows_written: Number(r.changes), duration: 0 } };
     };
     const stmt = {
-      bind(...p: unknown[]) { params = p; return stmt; },
+      bind(...p: unknown[]) {
+        // node:sqlite 會把第一個物件當成具名參數而不報錯；真實 D1 對物件、陣列與 undefined 丟 D1_TYPE_ERROR。
+        const bad = p.find((v) => v === undefined || (v !== null && typeof v === 'object' && !(v instanceof ArrayBuffer) && !ArrayBuffer.isView(v)));
+        if (bad !== undefined || p.includes(undefined)) throw new Error(`D1_TYPE_ERROR: Type '${typeof bad}' not supported for value '${String(JSON.stringify(bad))}'`);
+        params = p;
+        return stmt;
+      },
       async first<T = Row>(col?: string): Promise<T | null> {
         const row = raw.prepare(sql).get(...(params as never[])) as Row | undefined;
         if (!row) return null;

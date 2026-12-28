@@ -22,7 +22,7 @@
  * Reset URL: {origin}/auth/password/reset?token={token}
  */
 import { D1Adapter } from '../../../lib/oauth-d1-adapter';
-import { parseJsonBody, generateOpaqueToken, getPublicOrigin } from '../../../lib/utils';
+import { parseJsonBody, generateOpaqueToken, getPublicOrigin, assertStringFields } from '../../../lib/utils';
 import {
   checkRateLimit,
   bumpRateLimit,
@@ -47,6 +47,7 @@ const RESET_TOKEN_TTL_SEC = 60 * 60; // 1h per spec
 
 export const onRequestPost: PagesFunction<Env> = async (context) => {
   const body = await parseJsonBody<ForgotBody>(context.request);
+  assertStringFields(body, ['email']);
   const email = normalizeEmail(body.email ?? '');
 
   // Generic message regardless of outcome (anti-enumeration)

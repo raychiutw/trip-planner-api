@@ -19,7 +19,7 @@
  *   500 SYS_INTERNAL
  */
 import { AppError, buildRateLimitResponse } from '../../../errors';
-import { parseJsonBody } from '../../../lib/utils';
+import { parseJsonBody, assertStringFields } from '../../../lib/utils';
 import { hashPassword, MIN_PASSWORD_LEN } from '../../../lib/password';
 import { recordAuthEvent } from '../../../lib/auth-audit';
 import { tryAcceptInvitation } from '../../../lib/invitation-accept';
@@ -52,6 +52,7 @@ const PRIVACY_POLICY_VERSION = '2026-07-20';
 
 export const onRequestPost: PagesFunction<Env> = async (context) => {
   const body = await parseJsonBody<SignupBody>(context.request);
+  assertStringFields(body, ['email', 'password', 'displayName', 'invitationToken']);
   const email = normalizeEmail(body.email ?? '');
   const password = body.password ?? '';
   const displayName = body.displayName?.trim() || null;

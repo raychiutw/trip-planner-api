@@ -17,7 +17,7 @@
  *   - 新 app status='pending_review'，ops 手動核可才 active
  *   - owner_user_id 用 session uid，不接受 body 指定（防 ownership 偽造）
  */
-import { parseJsonBody, rawJson } from '../../../lib/utils';
+import { parseJsonBody, rawJson, assertStringFields } from '../../../lib/utils';
 import { requireAccountUser } from '../../../lib/account-user';
 import { hashPassword } from '../../../lib/password';
 import { AppError } from '../../../errors';
@@ -123,6 +123,7 @@ export function validateHomepageUrl(value: unknown): string | null {
 export const onRequestPost: PagesFunction<Env> = async (context) => {
   const session = await requireAccountUser(context);
   const body = await parseJsonBody<CreateAppBody>(context.request);
+  assertStringFields(body, ['app_name', 'app_description']);
 
   const appName = (body.app_name ?? '').trim();
   if (!appName || appName.length < APP_NAME_MIN || appName.length > APP_NAME_MAX) {

@@ -17,7 +17,7 @@
  * Verify link: {origin}/api/oauth/verify?token={token}
  */
 import { D1Adapter } from '../../../lib/oauth-d1-adapter';
-import { parseJsonBody, generateOpaqueToken, getPublicOrigin } from '../../../lib/utils';
+import { parseJsonBody, generateOpaqueToken, getPublicOrigin, assertStringFields } from '../../../lib/utils';
 import { bumpRateLimit, checkRateLimit, clientIp, RATE_LIMITS } from '../../../lib/rate-limit';
 import { sendEmail, EmailError } from '../../../lib/email';
 import { emailVerification } from '../../../lib/email-templates';
@@ -47,6 +47,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   }
 
   const body = await parseJsonBody<SendVerificationBody>(context.request);
+  assertStringFields(body, ['email']);
   const email = normalizeEmail(body.email ?? '');
 
   const genericResponse = new Response(

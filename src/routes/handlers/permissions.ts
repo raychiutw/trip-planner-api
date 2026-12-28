@@ -20,7 +20,7 @@ import { alertAdminTelegram } from '../../lib/alert';
 import { maskEmail } from '../../lib/pii';
 import { AppError } from '../../errors';
 import type { AuthData } from '../../types';
-import { json, parseJsonBody, getPublicOrigin } from '../../lib/utils';
+import { json, parseJsonBody, getPublicOrigin, assertStringFields } from '../../lib/utils';
 import { sendEmail, EmailError } from '../../lib/email';
 import { consumeUserBucket, RATE_LIMITS } from '../../lib/rate-limit';
 import { tripInvitation } from '../../lib/email-templates';
@@ -153,6 +153,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   const body = await parseJsonBody<{ email?: string; tripId?: string; role?: string }>(
     context.request,
   );
+  assertStringFields(body, ['email', 'tripId']);
 
   const { email, tripId, role = 'member' } = body;
   if (!email || !tripId) {

@@ -20,7 +20,7 @@ import { auditActor } from '../../../../lib/audit';
 import { createEntry } from '../../../../lib/entry-write';
 import { AppError, buildRateLimitResponse } from '../../../../errors';
 import { detectGarbledText } from '../../../../lib/validate';
-import { json, parseIntParam, parseJsonBody } from '../../../../lib/utils';
+import { json, parseIntParam, parseJsonBody, assertStringFields } from '../../../../lib/utils';
 // v2.26.0: TIME_RE canonical 在 _time.ts（migration 0056 後 entry-time helpers 統一住處）。
 import { TIME_RE } from '../../../../lib/time';
 import {
@@ -60,6 +60,7 @@ export const onRequestPost: PagesFunction<Env, 'id'> = async (context) => {
   if (preGate) return preGate;
 
   const body = await parseJsonBody<Body>(context.request);
+  assertStringFields(body, ['tripId', 'startTime', 'endTime']);
 
   // 廢除欄位 reject — 防止 client/skill 送 stale schema（design D14）
   if (body.position !== undefined || body.anchorEntryId !== undefined) {

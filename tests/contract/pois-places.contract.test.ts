@@ -302,7 +302,7 @@ describe('pois', () => {
     const ops = await req('PATCH', POI, `/api/pois/${id}`, { bearer: await serviceToken(db, ['ops:poi'], 'poi-cli'), json: { hours: '09:00-18:00' } });
     expect(ops.status).toBe(200); expectContract(S.Pois_PoiRow, await ops.json());
   });
-  it('PATCH 400／401／403／404', async () => {
+  it('PATCH 400／401／403／404／409', async () => {
     const id = await seedTripPoi('patch2');
     await apiErr(await req('PATCH', POI, '/api/pois/abc', { as: owner, json: { tripId: TRIP, note: 'x' } }), 'DATA_VALIDATION');
     await apiErr(await req('PATCH', POI, `/api/pois/${id}`, { as: owner, json: { tripId: TRIP, bogus: 1 } }), 'DATA_VALIDATION');
@@ -310,6 +310,8 @@ describe('pois', () => {
     expect(anon.status).toBe(401); await apiErr(anon, 'AUTH_REQUIRED');
     const denied = await req('PATCH', POI, `/api/pois/${id}`, { as: stranger, json: { tripId: TRIP, note: 'x' } });
     expect(denied.status).toBe(403); await apiErr(denied, 'PERM_DENIED');
+    await seedPoi(db, { name: '改名撞名' });
+    await apiErr(await req('PATCH', POI, `/api/pois/${await seedPoi(db, { name: '改名前' })}`, { bearer: await serviceToken(db, ['ops:poi'], 'poi-cli'), json: { name: '改名撞名' } }), 'DATA_CONFLICT');
     const nf = await req('PATCH', POI, '/api/pois/987654', { as: owner, json: { tripId: TRIP, note: 'x' } });
     expect(nf.status).toBe(404); await apiErr(nf, 'DATA_NOT_FOUND');
   });

@@ -17,7 +17,7 @@ import { AppError } from '../../../errors';
 import { requireAccountUser } from '../../../lib/account-user';
 import { tryAcceptInvitation } from '../../../lib/invitation-accept';
 import { normalizeEmail } from '../../../lib/email-utils';
-import { parseJsonBody } from '../../../lib/utils';
+import { parseJsonBody, assertStringFields } from '../../../lib/utils';
 import { logAudit } from '../../../lib/audit';
 import type { Env } from '../../../env';
 
@@ -60,6 +60,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
 
   // 2. Body
   const body = await parseJsonBody<AcceptBody>(context.request);
+  assertStringFields(body, ['token']);
   const rawToken = (body.token ?? '').trim();
   if (!rawToken) {
     return errorResponse('INVITATION_TOKEN_MISSING', '缺少 token', 400);

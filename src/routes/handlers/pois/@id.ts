@@ -9,7 +9,7 @@
 import { logAudit, computeDiff, auditActor } from '../../../lib/audit';
 import { requireAuth, hasOpsScope, requirePoiWrite } from '../../../lib/permissions';
 import { AppError } from '../../../errors';
-import { json, parseJsonBody, buildUpdateClause, parseIntParam } from '../../../lib/utils';
+import { json, parseJsonBody, buildUpdateClause, parseIntParam, assertStringFields, rethrowInvalidValue } from '../../../lib/utils';
 import type { Env } from '../../../env';
 
 // Migration 0045: rename google_rating → rating; drop maps (use mapsUrl helper).
@@ -40,6 +40,7 @@ export const onRequestPatch: PagesFunction<Env> = async (context) => {
   const body = await parseJsonBody<Record<string, unknown>>(context.request);
 
   // --- 權限檢查 ---
+  assertStringFields(body, ['tripId']);
   const tripId = body.tripId as string | undefined;
   delete body.tripId; // tripId 不是 POI 欄位，從 update payload 移除
 
@@ -61,7 +62,10 @@ export const onRequestPatch: PagesFunction<Env> = async (context) => {
   if (!update) throw new AppError('DATA_VALIDATION', '無有效欄位可更新');
 
   const newRow = await db.prepare(`UPDATE pois SET ${update.setClauses} WHERE id = ? RETURNING *`)
-    .bind(...update.values, poiId).first();
+    .bind(...update.values, poiId).first().catch((err: unknown) => {
+      if (/UNIQUE constraint/i.test(err instanceof Error ? err.message : '')) throw new AppError('DATA_CONFLICT', '已有相同名稱與類型的 POI');
+      return rethrowInvalidValue(err);
+    });
   if (!newRow) throw new AppError('SYS_INTERNAL', 'UPDATE RETURNING 未回傳資料');
   const diffJson = computeDiff(oldRow as Record<string, unknown>, newRow as Record<string, unknown>);
 

@@ -15,7 +15,7 @@
  *   require: session + ownership
  *   soft-delete: UPDATE status='suspended'（保留 audit trail；authorize.ts 會擋 status != 'active'）
  */
-import { parseJsonBody, rawJson } from '../../../../lib/utils';
+import { parseJsonBody, rawJson, assertScalarFields } from '../../../../lib/utils';
 import { requireAccountUser } from '../../../../lib/account-user';
 import { AppError } from '../../../../errors';
 import { validateRedirectUris } from '../../../../lib/oauth-server/validate-redirect-uris';
@@ -105,6 +105,7 @@ export const onRequestPatch: PagesFunction<Env> = async (context) => {
   }
 
   const body = await parseJsonBody<PatchAppBody>(context.request);
+  assertScalarFields(body, ['app_description']);
 
   // Build dynamic UPDATE based on provided fields
   const updates: string[] = [];

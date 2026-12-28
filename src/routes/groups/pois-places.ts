@@ -132,6 +132,7 @@ export function registerPoisPlacesRoutes(app: OpenAPIHono<AppEnv>): void {
         401: E401,
         403: err('沒有該行程的寫入權限，或 POI 不屬於該行程（PERM_DENIED）'),
         404: err('找不到此 POI（DATA_NOT_FOUND）'),
+        409: err('已有相同名稱與類型的 POI（DATA_CONFLICT）'),
       },
     },
   });

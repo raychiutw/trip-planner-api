@@ -15,7 +15,7 @@
 import { ensureCanManageTripPerms } from '../permissions';
 import { requireAuth } from '../../../lib/permissions';
 import { logAudit, auditActor } from '../../../lib/audit';
-import {  parseJsonBody } from '../../../lib/utils';
+import { parseJsonBody, assertStringFields } from '../../../lib/utils';
 import { normalizeEmail } from '../../../lib/email-utils';
 import type { Env } from '../../../env';
 
@@ -28,6 +28,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   const auth = requireAuth(context);
 
   const body = await parseJsonBody<RevokeBody>(context.request);
+  assertStringFields(body, ['tripId', 'email']);
   const tripId = body.tripId?.trim();
   const email = body.email ? normalizeEmail(body.email) : undefined;
 

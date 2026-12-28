@@ -10,9 +10,9 @@
 import { logAudit, auditActor } from '../../../../../../lib/audit';
 import { hasWritePermission, verifyEntryBelongsToTrip, requireAuth} from '../../../../../../lib/permissions';
 import { AppError } from '../../../../../../errors';
-import { findOrCreatePoi } from '../../../../../../lib/poi';
+import { findOrCreatePoi, normalizePoiType } from '../../../../../../lib/poi';
 import { normalizeReservation } from '../../../../../../lib/reservation';
-import { json, parseJsonBody, parseIntParam } from '../../../../../../lib/utils';
+import { json, parseJsonBody, parseIntParam, assertStringFields, assertScalarFields } from '../../../../../../lib/utils';
 import type { Env } from '../../../../../../env';
 
 export const onRequestPost: PagesFunction<Env> = async (context) => {
@@ -50,11 +50,14 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   if (!body.name || !body.type) {
     throw new AppError('DATA_VALIDATION', '缺少必要欄位：name, type');
   }
+  assertStringFields(body, ['name', 'type']);
+  assertScalarFields(body, ['description', 'note', 'hours', 'rating', 'category', 'lat', 'lng', 'price', 'reservation_url']);
+  const type = normalizePoiType(body.type);
 
   // Find or create POI master
   // pois.{price, hours} 是客觀屬性，由 findOrCreatePoi 寫入。
   const poiId = await findOrCreatePoi(db, {
-    name: body.name, type: body.type,
+    name: body.name, type,
     description: body.description as string, hours: body.hours as string,
     rating: body.rating as number, category: body.category as string,
     lat: body.lat as number, lng: body.lng as number, source: 'ai',

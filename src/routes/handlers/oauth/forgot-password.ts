@@ -46,7 +46,7 @@ interface ForgotBody {
 const RESET_TOKEN_TTL_SEC = 60 * 60; // 1h per spec
 
 export const onRequestPost: PagesFunction<Env> = async (context) => {
-  const body = (await parseJsonBody<ForgotBody>(context.request)) ?? {};
+  const body = await parseJsonBody<ForgotBody>(context.request);
   const email = normalizeEmail(body.email ?? '');
 
   // Generic message regardless of outcome (anti-enumeration)

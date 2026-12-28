@@ -49,13 +49,25 @@ export function getAuth(context: { data: unknown }): AuthData | null {
   return ((context.data as Record<string, unknown>)?.auth as AuthData) ?? null;
 }
 
-/** 解析 JSON body，失敗 throw AppError('DATA_VALIDATION') */
+const isJsonObject = (v: unknown): boolean => v !== null && typeof v === 'object' && !Array.isArray(v);
+
+/** 解析 JSON 物件 body；不是 JSON、或不是物件（null、純值、陣列）都 throw AppError('DATA_VALIDATION') */
 export async function parseJsonBody<T = Record<string, unknown>>(request: Request): Promise<T> {
+  let body: unknown;
   try {
-    return await request.json() as T;
+    body = await request.json();
   } catch {
     throw new AppError('DATA_VALIDATION', 'JSON 格式無效');
   }
+  if (!isJsonObject(body)) throw new AppError('DATA_VALIDATION', 'JSON body 必須是 object');
+  return body as T;
+}
+
+/** body 可省略的端點用：沒帶或不是 JSON 當成空物件；是 JSON 但不是物件一樣 throw。 */
+export async function parseOptionalJsonBody<T = Record<string, unknown>>(request: Request): Promise<T> {
+  const body: unknown = await request.json().catch(() => ({}));
+  if (!isJsonObject(body)) throw new AppError('DATA_VALIDATION', 'JSON body 必須是 object');
+  return body as T;
 }
 
 /** 驗證數值 URL 參數，回傳正整數或 null */
@@ -155,7 +167,8 @@ export async function parseFormOrJson<T = Record<string, string>>(
     return out as unknown as T;
   }
   if (ct.includes('application/json')) {
-    return (await request.json()) as T;
+    const body: unknown = await request.json().catch(() => null);
+    return (isJsonObject(body) ? body : {}) as T;
   }
   return {} as T;
 }

@@ -22,7 +22,7 @@
  */
 import { requireAccountUser } from '../../../lib/account-user';
 import { AppError } from '../../../errors';
-import { rawJson } from '../../../lib/utils';
+import { rawJson, parseOptionalJsonBody } from '../../../lib/utils';
 import { verifyPassword } from '../../../lib/password';
 import { findLocalPasswordHash } from '../../../lib/current-password';
 import { eraseUserAccount } from '../../../lib/erasure';
@@ -79,12 +79,8 @@ export const onRequestDelete: PagesFunction<Env> = async (context) => {
   const actor = await requireAccountUser(context);
   const userId = actor.uid;
 
-  let body: DeleteAccountBody = {};
-  try {
-    body = (await context.request.json()) as DeleteAccountBody;
-  } catch {
-    // 空 body / 非 JSON —— 當作沒帶確認，交給下方統一擋。
-  }
+  // 空 body / 非 JSON —— 當作沒帶確認，交給下方統一擋。
+  const body = await parseOptionalJsonBody<DeleteAccountBody>(context.request);
 
   const passwordHash = await findLocalPasswordHash(context.env.DB, userId);
   // fail-closed：沒有密碼就沒有任何可用的重新驗證方式，不得退回「免驗證可刪」。

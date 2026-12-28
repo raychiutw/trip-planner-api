@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+## [0.9.3] - 2026-12-28
+
+### 修正
+
+- 請求內容是合法 JSON 但不是物件（`null`、數字、字串、陣列）時，一律回 400，不再回 500。多數端點回 `DATA_VALIDATION`；`POST /api/oauth/revoke` 維持 OAuth 格式的 `invalid_request`（#194）。
+
 ## [0.9.2] - 2026-12-28
 
 ### 變更

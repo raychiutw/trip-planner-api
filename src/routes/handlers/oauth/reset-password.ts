@@ -57,7 +57,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     });
   }
 
-  const body = (await parseJsonBody<ResetBody>(context.request)) ?? {};
+  const body = await parseJsonBody<ResetBody>(context.request);
   const token = (body.token ?? '').trim();
   const password = body.password ?? '';
 

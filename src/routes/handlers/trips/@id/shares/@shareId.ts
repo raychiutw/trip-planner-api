@@ -15,7 +15,7 @@
 import { requireAuth, requireTripRoleWrite } from '../../../../../lib/permissions';
 import { logAudit, auditActor } from '../../../../../lib/audit';
 import { AppError } from '../../../../../errors';
-import { json } from '../../../../../lib/utils';
+import { json, parseOptionalJsonBody } from '../../../../../lib/utils';
 import { generateShareToken, hashToken, sanitizeVisibleSections, validateExpiresAt } from '../../../../../lib/share';
 import type { Env } from '../../../../../env';
 
@@ -27,7 +27,7 @@ export const onRequestPatch: PagesFunction<Env> = async (context) => {
   const audit = (action: 'update' | 'delete', diff: Record<string, unknown>) => logAudit(db, {
     tripId: id, tableName: 'trip_shares', recordId: Number(shareId) || null, action, changedBy: auditActor(auth), diffJson: JSON.stringify(diff),
   });
-  const body = (await context.request.json().catch(() => ({}))) as Record<string, unknown>;
+  const body = await parseOptionalJsonBody<Record<string, unknown>>(context.request);
 
   if (body.action === 'revoke') {
     const res = await db

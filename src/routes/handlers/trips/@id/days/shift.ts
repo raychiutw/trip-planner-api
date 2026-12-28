@@ -15,7 +15,7 @@
 import { requireAuth, requireTripWrite } from '../../../../../lib/permissions';
 import { logAudit, auditActor } from '../../../../../lib/audit';
 import { AppError } from '../../../../../errors';
-import { json } from '../../../../../lib/utils';
+import { json, parseOptionalJsonBody } from '../../../../../lib/utils';
 import { assertTripVersion, batchWithTripVersion, parseExpectedVersion } from '../../../../../lib/occ';
 import type { Env } from '../../../../../env';
 
@@ -34,7 +34,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   const trip = await db.prepare('SELECT id FROM trips WHERE id = ?').bind(tripId).first();
   if (!trip) throw new AppError('DATA_NOT_FOUND', '找不到該行程');
 
-  const body = (await context.request.json().catch(() => ({}))) as { startDate?: string; expectedVersion?: unknown };
+  const body = await parseOptionalJsonBody<{ startDate?: string; expectedVersion?: unknown }>(context.request);
   if (typeof body.startDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(body.startDate)) {
     throw new AppError('DATA_VALIDATION', 'startDate 必須為 YYYY-MM-DD 格式');
   }

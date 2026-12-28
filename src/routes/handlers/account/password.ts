@@ -53,7 +53,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     return limited(lockedFor);
   }
 
-  const body = (await parseJsonBody<Body>(request)) ?? {};
+  const body = await parseJsonBody<Body>(request);
   const current = typeof body.current_password === 'string' ? body.current_password : '';
   const next = typeof body.new_password === 'string' ? body.new_password : '';
   if (body.revoke_access_tokens !== undefined && typeof body.revoke_access_tokens !== 'boolean') {

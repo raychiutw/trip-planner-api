@@ -59,7 +59,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   }
 
   // 2. Body
-  const body = (await parseJsonBody<AcceptBody>(context.request)) ?? {};
+  const body = await parseJsonBody<AcceptBody>(context.request);
   const rawToken = (body.token ?? '').trim();
   if (!rawToken) {
     return errorResponse('INVITATION_TOKEN_MISSING', '缺少 token', 400);

@@ -104,7 +104,7 @@ export const onRequestPatch: PagesFunction<Env> = async (context) => {
     return rawJson({ error: { code: 'APP_NOT_FOUND', message: '找不到此應用' } }, 404);
   }
 
-  const body = (await parseJsonBody<PatchAppBody>(context.request)) ?? {};
+  const body = await parseJsonBody<PatchAppBody>(context.request);
 
   // Build dynamic UPDATE based on provided fields
   const updates: string[] = [];

@@ -122,7 +122,7 @@ export function validateHomepageUrl(value: unknown): string | null {
 
 export const onRequestPost: PagesFunction<Env> = async (context) => {
   const session = await requireAccountUser(context);
-  const body = (await parseJsonBody<CreateAppBody>(context.request)) ?? {};
+  const body = await parseJsonBody<CreateAppBody>(context.request);
 
   const appName = (body.app_name ?? '').trim();
   if (!appName || appName.length < APP_NAME_MIN || appName.length > APP_NAME_MAX) {

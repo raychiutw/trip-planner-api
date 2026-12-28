@@ -12,7 +12,7 @@
 import { requireAuth, requireTripRoleWrite } from '../../../../lib/permissions';
 import { logAudit, auditActor } from '../../../../lib/audit';
 import { AppError } from '../../../../errors';
-import { json } from '../../../../lib/utils';
+import { json, parseOptionalJsonBody } from '../../../../lib/utils';
 import {
   generateShareToken,
   hashToken,
@@ -51,7 +51,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   const auth = requireAuth(context);
   await requireTripRoleWrite(db, auth, id, 'trips:manage');
 
-  const body = (await context.request.json().catch(() => ({}))) as Record<string, unknown>;
+  const body = await parseOptionalJsonBody<Record<string, unknown>>(context.request);
   const visible = sanitizeVisibleSections(
     Array.isArray(body.visibleSections) ? body.visibleSections : DEFAULT_SHARE_SECTIONS,
   );

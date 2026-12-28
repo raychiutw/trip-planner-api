@@ -6,6 +6,7 @@
  * Response: { "locked": true, "reason": string, "locked_at": ISO timestamp }
  */
 
+import { parseOptionalJsonBody } from '../../../lib/utils';
 import { requireScope } from '../../../lib/permissions';
 import { setLockState } from '../../../lib/maps-lock';
 import { logAudit, auditActor } from '../../../lib/audit';
@@ -17,7 +18,7 @@ interface LockBody {
 
 export const onRequestPost: PagesFunction<Env> = async (context) => {
   const auth = requireScope(context, 'ops:maps');
-  const body = (await context.request.json().catch(() => ({}))) as LockBody;
+  const body = await parseOptionalJsonBody<LockBody>(context.request);
   const reason = body.reason || 'manual lock by admin';
 
   const { at } = await setLockState(context.env.DB, true, { actor: auth.email, reason });

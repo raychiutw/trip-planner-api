@@ -1,7 +1,7 @@
 import { requireAuth, requireTripReadAccess, requireTripWrite } from '../../../../lib/permissions';
 import { logAudit, auditActor } from '../../../../lib/audit';
 import { AppError } from '../../../../errors';
-import { json, getAuth, publicIfAnonymous } from '../../../../lib/utils';
+import { json, getAuth, publicIfAnonymous, parseOptionalJsonBody } from '../../../../lib/utils';
 import { batchWithTripVersion, nextDayVersion, parseExpectedVersion } from '../../../../lib/occ';
 import type { Env } from '../../../../env';
 import { buildAllDays } from '../../../../lib/day-merge';
@@ -67,7 +67,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   const trip = await db.prepare('SELECT id FROM trips WHERE id = ?').bind(tripId).first();
   if (!trip) throw new AppError('DATA_NOT_FOUND', '找不到該行程');
 
-  const body = (await context.request.json().catch(() => ({}))) as { position?: string; date?: string; expectedVersion?: unknown };
+  const body = await parseOptionalJsonBody<{ position?: string; date?: string; expectedVersion?: unknown }>(context.request);
   const position =
     body.position === 'start' ? 'start' :
     body.position === 'end' ? 'end' :

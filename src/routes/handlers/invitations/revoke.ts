@@ -27,7 +27,7 @@ interface RevokeBody {
 export const onRequestPost: PagesFunction<Env> = async (context) => {
   const auth = requireAuth(context);
 
-  const body = (await parseJsonBody<RevokeBody>(context.request)) ?? {};
+  const body = await parseJsonBody<RevokeBody>(context.request);
   const tripId = body.tripId?.trim();
   const email = body.email ? normalizeEmail(body.email) : undefined;
 

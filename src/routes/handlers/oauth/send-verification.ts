@@ -46,7 +46,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     });
   }
 
-  const body = (await parseJsonBody<SendVerificationBody>(context.request)) ?? {};
+  const body = await parseJsonBody<SendVerificationBody>(context.request);
   const email = normalizeEmail(body.email ?? '');
 
   const genericResponse = new Response(

@@ -51,7 +51,7 @@ const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PRIVACY_POLICY_VERSION = '2026-07-20';
 
 export const onRequestPost: PagesFunction<Env> = async (context) => {
-  const body = (await parseJsonBody<SignupBody>(context.request)) ?? {};
+  const body = await parseJsonBody<SignupBody>(context.request);
   const email = normalizeEmail(body.email ?? '');
   const password = body.password ?? '';
   const displayName = body.displayName?.trim() || null;

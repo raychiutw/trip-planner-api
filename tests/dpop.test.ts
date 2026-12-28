@@ -2,7 +2,7 @@
  * DPoP（RFC 9449，拆分 T9）：token 綁定 client 金鑰。
  * 走 HTTP 邊界：token endpoint 收 DPoP header 並綁定；資源端點以 `Authorization: DPoP` + proof 驗證。
  */
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { createHash } from 'node:crypto';
 import { createApp } from '../src/app';
 import { bearerAuth, requireAuth } from '../src/auth';
@@ -182,6 +182,78 @@ describe('refresh token 綁定', () => {
     const res = await token(rt(first.refresh_token), await proof(key));
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ token_type: 'DPoP' });
+  });
+});
+
+describe('輪替的回應沒收到：短暫寬限 (trip-planner#1983)', () => {
+  type Pair = { access_token: string; refresh_token: string };
+  const pair = async (res: Response) => (await res.json()) as Pair;
+  const refresh = async (t: string, k: DpopKey | null = key) => token({ grant_type: 'refresh_token', client_id: 'web', refresh_token: t }, k ? await proof(k) : undefined);
+  const audits = () => d1.raw.prepare('SELECT event_type, outcome, failure_reason, metadata FROM auth_audit_log').all() as { event_type: string; outcome: string; failure_reason: string | null; metadata: string | null }[];
+  async function login(k: DpopKey | null = key) {
+    seedCode('c1');
+    return pair(await token(codeBody(), k ? await proof(k) : undefined));
+  }
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('同一把金鑰再送一次：重新換發、沿用同一個登入，新憑證可以接著輪替，並留下稽核', async () => {
+    const first = await login();
+    const lost = await pair(await refresh(first.refresh_token));
+    const res = await refresh(first.refresh_token);
+    expect(res.status).toBe(200);
+    const again = await pair(res);
+    expect(again.refresh_token).not.toBe(lost.refresh_token);
+    expect(new Set(rows('RefreshToken').map((r) => JSON.parse(r.payload).grantId)).size).toBe(1);
+    expect(JSON.parse(rows('RefreshToken').at(-1)!.payload).cnf).toEqual({ jkt: key.jkt });
+    expect((await refresh(again.refresh_token)).status).toBe(200);
+    expect(audits().some((e) => e.event_type === 'token_issue' && e.outcome === 'success' && JSON.parse(e.metadata!).retried === true)).toBe(true);
+    expect(audits().some((e) => e.event_type === 'token_revoke')).toBe(false);
+  });
+  it('回應連續遺失兩次仍可以換發', async () => {
+    const first = await login();
+    for (let i = 0; i < 3; i++) expect((await refresh(first.refresh_token)).status).toBe(200);
+  });
+  it('兩個請求同時送同一顆：都換發，不撤銷', async () => {
+    const first = await login();
+    const results = await Promise.all([refresh(first.refresh_token), refresh(first.refresh_token)]);
+    expect(results.map((r) => r.status)).toEqual([200, 200]);
+  });
+  it.each([0, 1])('換發的憑證（第 %i 次的）已經用過：視為重複使用，整個登入撤銷', async (used) => {
+    const first = await login();
+    const issued = [await pair(await refresh(first.refresh_token)), await pair(await refresh(first.refresh_token))];
+    expect((await refresh(issued[used]!.refresh_token)).status).toBe(200);
+    expect((await refresh(first.refresh_token)).status).toBe(400);
+    expect(rows('RefreshToken')).toEqual([]);
+    expect(rows('AccessToken')).toEqual([]);
+    expect(audits().some((e) => e.failure_reason === 'refresh_token_reuse')).toBe(true);
+  });
+  it.each([[59_000, 200], [61_000, 400]])('輪替後 %i 毫秒再送：%i', async (wait, status) => {
+    const first = await login();
+    vi.useFakeTimers({ toFake: ['Date'] });
+    await refresh(first.refresh_token);
+    vi.setSystemTime(Date.now() + wait);
+    expect((await refresh(first.refresh_token)).status).toBe(status);
+    expect(rows('RefreshToken').length > 0).toBe(status === 200);
+  });
+  it('沒有綁定金鑰的登入：不給寬限，照舊撤銷', async () => {
+    const first = await login(null);
+    await refresh(first.refresh_token, null);
+    expect((await refresh(first.refresh_token, null)).status).toBe(400);
+    expect(rows('RefreshToken')).toEqual([]);
+  });
+  it('寬限內換一把金鑰或不帶 proof：拒絕，且不影響原持有者', async () => {
+    const first = await login();
+    const second = await pair(await refresh(first.refresh_token));
+    expect((await refresh(first.refresh_token, other)).status).toBe(400);
+    expect((await refresh(first.refresh_token, null)).status).toBe(400);
+    expect((await refresh(second.refresh_token)).status).toBe(200);
+  });
+  it('寬限內已經登出：不會換發', async () => {
+    const first = await login();
+    await refresh(first.refresh_token);
+    d1.raw.prepare("DELETE FROM oauth_models WHERE name IN ('AccessToken', 'RefreshToken')").run();
+    expect((await refresh(first.refresh_token)).status).toBe(400);
+    expect(rows('RefreshToken')).toEqual([]);
   });
 });
 

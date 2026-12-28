@@ -5,7 +5,7 @@ import { AppError } from '../../../../../errors';
 import { batchFindOrCreatePois, type FindOrCreatePoiData } from '../../../../../lib/poi';
 import { resolveEntryTimes } from '../../../../../lib/time';
 import { MAX_DAY_LABEL_LEN, validateDayBody, detectGarbledText } from '../../../../../lib/validate';
-import { json, parseJsonBody, parseIntParam, getAuth, publicIfAnonymous } from '../../../../../lib/utils';
+import { json, parseJsonBody, parseIntParam, getAuth, publicIfAnonymous, assertScalarFields } from '../../../../../lib/utils';
 import { normalizeReservation } from '../../../../../lib/reservation';
 import { batchWithTripVersion, nextDayVersion, parseExpectedVersion } from '../../../../../lib/occ';
 import type { Env } from '../../../../../env';
@@ -112,6 +112,7 @@ function validateReplacementShape(body: Record<string, unknown>): void {
         throw new AppError('DATA_VALIDATION', `${path}.${field} 必須為文字`);
       }
     }
+    assertScalarFields(result, ['lat', 'lng', 'rating', 'price'], `${path}.`);
     for (const field of ['poiId', 'poi_id']) {
       if (result[field] != null && positiveInt(result[field]) === null) {
         throw new AppError('DATA_VALIDATION', `${path}.${field} 必須為正整數`);

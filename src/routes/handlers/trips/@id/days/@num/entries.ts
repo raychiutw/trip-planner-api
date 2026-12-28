@@ -4,7 +4,7 @@ import { AppError } from '../../../../../../errors';
 import { createEntry } from '../../../../../../lib/entry-write';
 import { resolveEntryTimes } from '../../../../../../lib/time';
 import { validateEntryBody, detectGarbledText } from '../../../../../../lib/validate';
-import { json, parseJsonBody } from '../../../../../../lib/utils';
+import { json, parseJsonBody, assertScalarFields } from '../../../../../../lib/utils';
 import type { Env } from '../../../../../../env';
 
 /**
@@ -36,6 +36,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
 
   const validation = validateEntryBody(body);
   if (!validation.ok) throw new AppError('DATA_VALIDATION', validation.error);
+  assertScalarFields(body, ['description', 'rating']);
 
   // 亂碼偵測
   for (const f of ['name', 'description', 'note']) {

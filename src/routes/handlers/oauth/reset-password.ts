@@ -19,7 +19,7 @@
 import { D1Adapter } from '../../../lib/oauth-d1-adapter';
 import { AppError, buildRateLimitResponse } from '../../../errors';
 import { hashPassword, MIN_PASSWORD_LEN } from '../../../lib/password';
-import { parseJsonBody } from '../../../lib/utils';
+import { parseJsonBody, assertStringFields } from '../../../lib/utils';
 import { bumpRateLimit, checkRateLimit, clientIp, RATE_LIMITS } from '../../../lib/rate-limit';
 import { sendEmail, EmailError } from '../../../lib/email';
 import { recordEmailEvent } from '../../../lib/audit';
@@ -58,6 +58,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   }
 
   const body = await parseJsonBody<ResetBody>(context.request);
+  assertStringFields(body, ['token', 'password']);
   const token = (body.token ?? '').trim();
   const password = body.password ?? '';
 

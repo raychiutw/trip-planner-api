@@ -4,6 +4,14 @@
 
 ## [Unreleased]
 
+## [0.9.4] - 2026-12-28
+
+### 修正
+
+- 請求內容的欄位型別不對（例如 `email` 是數字、`name` 是物件），或把不可清空的欄位設成 `null` 時，一律回 400 `DATA_VALIDATION` 並指出欄位，不再回 500 或 503。原本可接受的型別不變，例如以字串送出的數字（#196）。
+- `PATCH /api/pois/{id}` 改名後和同類型的既有景點重複時，回 409 `DATA_CONFLICT`，不再回 500（#196）。
+- `POST /api/pois/find-or-create` 與 `POST /api/trips/{id}/entries/{eid}/trip-pois` 的 `type` 不在支援清單時，回 400，不再回 500 或 503（#196）。
+
 ## [0.9.3] - 2026-12-28
 
 ### 修正

@@ -8,8 +8,8 @@
  */
 import { AppError } from '../../../errors';
 import { requireAuth } from '../../../lib/permissions';
-import { json, parseJsonBody } from '../../../lib/utils';
-import { findOrCreatePoi, type FindOrCreatePoiData } from '../../../lib/poi';
+import { json, parseJsonBody, assertScalarFields } from '../../../lib/utils';
+import { findOrCreatePoi, normalizePoiType, type FindOrCreatePoiData } from '../../../lib/poi';
 import type { Env } from '../../../env';
 
 export const onRequestPost: PagesFunction<Env> = async (context) => {
@@ -23,10 +23,11 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   if (!body.type || typeof body.type !== 'string') {
     throw new AppError('DATA_VALIDATION', '缺少或無效的 type');
   }
+  assertScalarFields(body, ['description', 'lat', 'lng', 'address', 'category', 'source', 'country']);
 
   const data: FindOrCreatePoiData = {
     name: body.name.trim(),
-    type: body.type.trim(),
+    type: normalizePoiType(body.type),
     description: body.description ?? null,
     lat: body.lat ?? null,
     lng: body.lng ?? null,

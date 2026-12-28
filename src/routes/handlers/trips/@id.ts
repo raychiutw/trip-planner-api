@@ -1,7 +1,7 @@
 import { logAudit, computeDiff, auditActor } from '../../../lib/audit';
 import { assertDelegatedScopeAllowed, hasWritePermission, requireAuth, requireTripReadAccess, requireTripRoleWrite } from '../../../lib/permissions';
 import { AppError } from '../../../errors';
-import { json, parseJsonBody, buildUpdateClause, getAuth, publicIfAnonymous } from '../../../lib/utils';
+import { json, parseJsonBody, buildUpdateClause, getAuth, publicIfAnonymous, assertScalarFields, rethrowInvalidValue } from '../../../lib/utils';
 import { batchWithTripVersion, parseExpectedVersion } from '../../../lib/occ';
 import type { Env } from '../../../env';
 import { destinationCountry, parseTripCountries } from '../../../lib/trip-countries';
@@ -199,6 +199,7 @@ export const onRequestPut: PagesFunction<Env> = async (context) => {
     const inputs = (body.destinations as unknown[]).filter(isValidDestination);
     stmts.push(db.prepare('DELETE FROM trip_destinations WHERE trip_id = ?').bind(id));
     inputs.forEach((d, idx) => {
+      assertScalarFields(d, ['lat', 'lng', 'day_quota'], `destinations[${idx}].`);
       stmts.push(
         db.prepare(
           `INSERT INTO trip_destinations
@@ -218,7 +219,7 @@ export const onRequestPut: PagesFunction<Env> = async (context) => {
     });
   }
 
-  const { version } = await batchWithTripVersion(db, id, expected, stmts);
+  const { version } = await batchWithTripVersion(db, id, expected, stmts).catch(rethrowInvalidValue);
 
   const newFields: Record<string, unknown> = update
     ? Object.fromEntries(update.fields.map(f => [f, body[f]]))

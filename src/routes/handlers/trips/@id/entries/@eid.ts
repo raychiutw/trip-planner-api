@@ -3,7 +3,7 @@ import { hasWritePermission, verifyEntryBelongsToTrip, requireAuth, requireTripR
 import { AppError } from '../../../../../errors';
 import { TIME_RE, parseTime } from '../../../../../lib/time';
 import { detectGarbledText } from '../../../../../lib/validate';
-import { json, parseJsonBody, parseIntParam, buildUpdateClause, getAuth, publicIfAnonymous } from '../../../../../lib/utils';
+import { json, parseJsonBody, parseIntParam, buildUpdateClause, getAuth, publicIfAnonymous, rethrowInvalidValue } from '../../../../../lib/utils';
 import type { Env } from '../../../../../env';
 import { fetchEntryPoisByEntries } from '../../../../../lib/day-merge';
 import { resortDayByArrival } from '../../../../../lib/entry-sort';
@@ -198,6 +198,7 @@ export const onRequestPatch: PagesFunction<Env> = async (context) => {
     if (/FOREIGN KEY constraint/i.test(msg) || /SQLITE_CONSTRAINT_FOREIGNKEY/i.test(msg)) {
       throw new AppError('DATA_VALIDATION', '欄位參考的資料不存在');
     }
+    if (/(?:NOT NULL|CHECK) constraint/i.test(msg)) rethrowInvalidValue(err);
     throw new AppError('SYS_DB_ERROR', 'DB 暫時無法處理，請稍後重試');
   }
 

@@ -9,7 +9,7 @@
  */
 import { AppError } from '../../errors';
 import { buildRateLimitResponse } from '../../errors';
-import { json, parseJsonBody } from '../../lib/utils';
+import { json, parseJsonBody, assertScalarFields } from '../../lib/utils';
 import { bumpRateLimit, RATE_LIMITS } from '../../lib/rate-limit';
 import { assertFavoritesScope, isTripInDelegatedRange } from '../../lib/permissions';
 import {
@@ -98,6 +98,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
 
   // 解析 body。malformed body 直接 400。
   const body = await parseJsonBody<PoiFavoritePostBody>(context.request);
+  assertScalarFields(body, ['note']);
 
   // 先驗 poiId 早 reject 不浪費 actor resolve
   if (!body.poiId || !Number.isInteger(body.poiId) || body.poiId <= 0) {

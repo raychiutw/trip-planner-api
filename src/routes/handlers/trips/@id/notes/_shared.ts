@@ -16,7 +16,7 @@ import {
 } from '../../../../../lib/note-ai';
 import { botSourceFromAuth, type BotSource } from '../../../../../lib/bot-source';
 import { isBotManaged, isDuplicateNote, noteSemanticKey, type NotesTable } from '../../../../../lib/note-bot';
-import { buildUpdateClause, json, parseIntParam, parseJsonBody } from '../../../../../lib/utils';
+import { buildUpdateClause, json, parseIntParam, parseJsonBody, assertScalarFields, rethrowInvalidValue } from '../../../../../lib/utils';
 import type { AuthData, Env } from '../../../../../env';
 
 export function getNoteAiIdentity(
@@ -172,6 +172,7 @@ export async function createNotesRow(
   const fields = Object.keys(body).filter((k) => (allowed as readonly string[]).includes(k));
   // trip_id 永遠由 path param 提供，不從 body
   const cols = ['trip_id', ...fields];
+  assertScalarFields(body, fields);
   const values = [tripId, ...fields.map((f) => body[f])];
   const semanticKey = getHumanNoteSemanticKey(table, body);
   if (semanticKey) {
@@ -183,7 +184,8 @@ export async function createNotesRow(
   const row = await env.DB
     .prepare(`INSERT INTO ${table} (${cols.join(', ')}) VALUES (${placeholders}) RETURNING *`)
     .bind(...values)
-    .first<Record<string, unknown>>();
+    .first<Record<string, unknown>>()
+    .catch(rethrowInvalidValue);
 
   // PR26: audit log for create
   if (row) {
@@ -210,6 +212,7 @@ async function createBotNotesRow(
 ): Promise<Response> {
   const allowed = ALLOWED_FIELDS[table] as readonly string[];
   const fields = Object.keys(body).filter((k) => allowed.includes(k));
+  assertScalarFields(body, fields);
   const cols = ['trip_id', ...fields, 'origin', 'managed_by', 'bot_name'];
   const values: unknown[] = [tripId, ...fields.map((f) => body[f]), 'ai', 'ai', bot.name];
   const candidate: Record<string, unknown> = Object.fromEntries(fields.map((f) => [f, body[f]]));
@@ -248,7 +251,8 @@ async function createBotNotesRow(
        RETURNING *`,
     )
     .bind(...values, semanticKey, tripId, semanticKey)
-    .first<Record<string, unknown>>();
+    .first<Record<string, unknown>>()
+    .catch(rethrowInvalidValue);
   if (!row) {
     const raced = await findDuplicate();
     if (raced) return json({ ...raced, duplicate: true });
@@ -376,13 +380,10 @@ export async function updateNotesRow(
   } catch (err: unknown) {
     if (err instanceof AppError) throw err;
     const msg = err instanceof Error ? err.message : String(err);
-    if (/CHECK constraint/i.test(msg) || /SQLITE_CONSTRAINT_CHECK/i.test(msg)) {
-      throw new AppError('DATA_VALIDATION', 'CHECK constraint failed (enum 違反)');
-    }
     if (/FOREIGN KEY constraint/i.test(msg) || /SQLITE_CONSTRAINT_FOREIGNKEY/i.test(msg)) {
       throw new AppError('DATA_VALIDATION', '欄位參考的資料不存在');
     }
-    throw err;
+    rethrowInvalidValue(err);
   }
 
   if (!row) throw new AppError('DATA_NOT_FOUND');
@@ -479,6 +480,7 @@ export async function reorderNotesRows(
 
   // 驗 input 型別
   for (const it of items) {
+    if (it === null || typeof it !== 'object') throw new AppError('DATA_VALIDATION', 'items 的每一項必須是物件');
     if (typeof it.id !== 'number' || !Number.isInteger(it.id) || it.id <= 0) {
       throw new AppError('DATA_VALIDATION', `id 必須是正整數，得到 ${JSON.stringify(it.id)}`);
     }

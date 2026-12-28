@@ -70,6 +70,27 @@ export async function parseOptionalJsonBody<T = Record<string, unknown>>(request
   return body as T;
 }
 
+/** 欄位有值時必須是字串，否則 throw DATA_VALIDATION；沒帶或 null 視為沒有值。 */
+export function assertStringFields<T extends object>(body: T, fields: readonly (keyof T & string)[]): void {
+  for (const f of fields) {
+    if (body[f] != null && typeof body[f] !== 'string') throw new AppError('DATA_VALIDATION', `${f} 必須是字串`);
+  }
+}
+
+/** 物件與陣列不能寫進資料庫欄位；數字、布林、字串與 null 維持可接受。 */
+export function assertScalarFields<T extends object>(body: T, fields: readonly (keyof T & string)[], prefix = ''): void {
+  for (const f of fields) {
+    if (body[f] !== null && typeof body[f] === 'object') throw new AppError('DATA_VALIDATION', `${prefix}${f} 不能是物件或陣列`);
+  }
+}
+
+/** 資料庫因欄位值不合規則而拒絕（NOT NULL／CHECK）→ DATA_VALIDATION；其他錯誤原樣拋出。 */
+export function rethrowInvalidValue(err: unknown): never {
+  const m = /(?:NOT NULL|CHECK) constraint failed: (?:\w+\.)?(\w+)/i.exec(err instanceof Error ? err.message : '');
+  if (m) throw new AppError('DATA_VALIDATION', `${m[1]} 的值不正確`);
+  throw err;
+}
+
 /** 驗證數值 URL 參數，回傳正整數或 null */
 export function parseIntParam(s: string): number | null {
   if (!/^\d+$/.test(s)) return null;
@@ -197,6 +218,7 @@ export function buildUpdateClause(
 ): { fields: string[]; setClauses: string; values: unknown[] } | null {
   const fields = Object.keys(body).filter(k => (allowedFields as readonly string[]).includes(k));
   if (fields.length === 0) return null;
+  assertScalarFields(body, fields);
   const setClauses = [...fields.map(f => `${f} = ?`), 'updated_at = CURRENT_TIMESTAMP'].join(', ');
   const values = fields.map(f => body[f]);
   return { fields, setClauses, values };

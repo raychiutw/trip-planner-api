@@ -82,4 +82,5 @@ jobs:
       - name: 事後健康檢查
         env:
           APP_VERSION: ${{ steps.version.outputs.value }}
+          HEALTH_ATTEMPTS: 13
         run: sh scripts/check-health.sh "$(sh scripts/worker-origin.sh staging)/api/health" --sha "$GITHUB_SHA" --version "$APP_VERSION"

@@ -71,8 +71,8 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     countries: keepKnownTripCountries(data.countries), destinationCountries: keepKnownTripCountries(data.destinationCountries), published: 0, dataSource: 'imported', lang: data.lang,
     destinations: data.destinations.map((d) => ({ ...d, subAreas: d.subAreas ? JSON.stringify(d.subAreas) : null })),
     notes: noteStatements(db, tripId, data.notes),
-    days: data.days.map((d, i) => ({
-      dayNum: d.dayNum || i + 1, date: d.date, dayOfWeek: d.dayOfWeek, label: d.label,
+    days: data.days.map((d) => ({
+      dayNum: d.dayNum, date: d.date, dayOfWeek: d.dayOfWeek, label: d.label,
       entries: d.entries.map((e) => ({
         key: e.entryPosition, sortOrder: e.sortOrder, startTime: e.startTime, endTime: e.endTime,
         description: e.description, source: e.source,

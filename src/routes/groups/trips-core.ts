@@ -58,7 +58,7 @@ export function registerTripsCoreRoutes(app: OpenAPIHono<AppEnv>): void {
     method: 'post', path: '/api/trips/import', auth: 'required', handler: importPost, summary: '匯入行程',
     docs: { body: S.Trips_ImportBody, responses: {
       201: { description: '匯入成功，建立一個新行程', schema: S.Trips_ImportResult },
-      400: { description: '檔案過大（512KB）、不是 JSON、格式版本不符、文字欄位是物件或陣列、內容超過上限、缺名稱，或行程數已達上限', schema: ApiError },
+      400: { description: '檔案過大（512KB）、不是 JSON、格式版本不符、文字欄位是物件或陣列、天數重複、內容超過上限、缺名稱，或行程數已達上限', schema: ApiError },
       401: E.unauthorized,
       429: { description: 'SYS_RATE_LIMIT：per-IP（經 MCP 時為 per-credential）／per-user 額度用盡（附 Retry-After），與新建行程同數值、額度分開計', schema: ApiError },
     } },

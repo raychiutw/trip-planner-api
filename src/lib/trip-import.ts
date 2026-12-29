@@ -283,6 +283,7 @@ export function parseAndValidateImport(raw: unknown): ImportResult {
   let pos = 0;
   const days: NImportDay[] = [];
   const legacyHotels: Array<NImportPoi | null> = [];
+  const dayIdxByNum = new Map<number, number>();
   for (let i = 0; i < rawDays.length; i++) {
     const d = isObj(rawDays[i]) ? (rawDays[i] as Record<string, unknown>) : {};
     const at = `days[${i}].`;
@@ -290,9 +291,15 @@ export function parseAndValidateImport(raw: unknown): ImportResult {
     if (rawTimeline.length > MAX_ENTRIES_PER_DAY) {
       return { ok: false, error: `Day ${i + 1} 景點數超過上限（${MAX_ENTRIES_PER_DAY}）` };
     }
+    const dayNum = intOrNull(d.dayNum) || i + 1;
+    const sameDay = dayIdxByNum.get(dayNum);
+    if (sameDay !== undefined) {
+      return { ok: false, error: `days[${i}].dayNum 與 days[${sameDay}] 重複（第 ${dayNum} 天）` };
+    }
+    dayIdxByNum.set(dayNum, i);
     const entries = rawTimeline.map((e, j) => normEntry(e, pos++, `${at}timeline[${j}].`));
     days.push({
-      dayNum: intOrNull(d.dayNum) ?? i + 1,
+      dayNum,
       date: str(d, 'date', 20, at),
       dayOfWeek: str(d, 'dayOfWeek', 20, at),
       label: str(d, 'label', 200, at),

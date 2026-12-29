@@ -10,7 +10,7 @@ const email = 'trip-creation@test.com';
 
 beforeAll(async () => { db = await createTestDb(); await seedUser(db, email); });
 afterAll(async () => {
-  await cleanupImportedTrips(db, email, ['大型匯入%', '匯入故障%', '匯入補償%', '匯入受限%', '匯入共用 POI%', '同名匯入%', '匯入住宿轉換%', '匯入型別%']);
+  await cleanupImportedTrips(db, email, ['大型匯入%', '匯入故障%', '匯入補償%', '匯入受限%', '匯入共用 POI%', '同名匯入%', '匯入住宿轉換%', '匯入型別%', '匯入天數%']);
   await disposeMiniflare();
 });
 
@@ -252,5 +252,33 @@ it('文字欄位是數字、布林或 null 時照樣匯入', async () => {
     await clearLimits();
     const response = await importTrip(withValue('days[0].timeline[0].stopPois[0].note', value));
     expect(response.status).toBe(201);
+  }
+});
+
+it.each([
+  ['相同', 1, 1], ['小數截成整數', 1, 1.5], ['第二天沒填', 2, undefined], ['第二天是 0', 2, 0],
+])('兩天的 dayNum 重複（%s）時回 400 並指出是哪一天，不建立行程', async (_, first, second) => {
+  await clearLimits();
+  const body = payload('匯入天數重複', 2);
+  Object.assign(body.days[0]!, { dayNum: first });
+  Object.assign(body.days[1]!, { dayNum: second });
+  const response = await importTrip(body);
+  const { error } = await response.json() as { error: { code: string; detail?: string } };
+  expect([response.status, error.code]).toEqual([400, 'DATA_VALIDATION']);
+  expect(error.detail).toContain('days[1].dayNum');
+  expect(await db.prepare("SELECT id FROM trips WHERE name LIKE '匯入天數重複%'").first()).toBeNull();
+});
+
+it('dayNum 不照順序、從中間開始或都沒填時照樣匯入', async () => {
+  for (const [first, second, expected] of [[2, 1, [1, 2]], [5, 6, [5, 6]], [undefined, undefined, [1, 2]]] as const) {
+    await clearLimits();
+    const body = payload('匯入天數順序', 2);
+    Object.assign(body.days[0]!, { dayNum: first });
+    Object.assign(body.days[1]!, { dayNum: second });
+    const response = await importTrip(body);
+    expect(response.status).toBe(201);
+    const { tripId } = await response.json() as { tripId: string };
+    const rows = await db.prepare('SELECT day_num FROM trip_days WHERE trip_id = ? ORDER BY day_num').bind(tripId).all<{ day_num: number }>();
+    expect(rows.results.map((r) => r.day_num)).toEqual(expected);
   }
 });

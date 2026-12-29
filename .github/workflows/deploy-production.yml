@@ -178,6 +178,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: production 的 /api/health 要 healthy,且 sha 與版本是剛部署的
+        env:
+          HEALTH_ATTEMPTS: 13
         run: |
           set -eu
           version="$(node -p "require('./package.json').version")"

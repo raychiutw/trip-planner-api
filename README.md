@@ -21,6 +21,16 @@ API_BASE_URL=http://127.0.0.1:8787 npm test
 `tests/ci-hardening.test.ts` 守住 `.github/` 的形狀：Action 一律以 commit SHA 釘版本、每個 workflow 宣告最小權限、
 CI 有 `npm audit --audit-level=high` 與 PR 的 dependency review、CodeQL 靜態分析、dependabot 涵蓋 npm 與 Actions。
 
+### 合併後不重跑 PR 測過的內容
+
+PR 的 CI 測完後會上傳名為 `ci-tree-<tree sha>` 的 artifact，記下實際測過的 tree（GitHub 試合併的結果）。合併進 `master` 時，
+`scripts/verified-tree.sh` 比對合併 commit 的 tree；與整個 run 成功的那次 PR CI 完全相同，就略過 `ci.yml` 的兩個 job 與
+`deploy-staging.yml` 的測試。
+
+- 照常跑完整驗證：直接 push 的一般 commit、squash 合併、內容不同、紀錄過期（7 天）、API 查不到或失敗。
+- 一律執行：migration 閘門、CodeQL（更新警示的基準）、production 部署前的 CI 檢查與測試。
+- `scripts/check-ci-workflow.sh` 守住略過的條件；改 `ci.yml` 的步驟時要同步改 `scripts/ci-workflow-required.rb`。
+
 ### GitHub 端設定（不在 repo 內，需留意是否仍成立）
 
 - Secret scanning 與 push protection：啟用（public repo）。
@@ -50,7 +60,7 @@ Cloudflare 的 API token 只能限定到「帳號」這一層，**無法限定�
   每個階段是獨立 job，部署途中網路逾時時按 Re-run failed jobs 只會重跑失敗的那段。
 - **發版 PR**：依 [docs/versioning.md](docs/versioning.md) 遞增 `package.json` 的 `version`，並在 `CHANGELOG.md` 寫 `## [x.y.z] - 日期` 段落（白話寫對 api 使用者的影響）；版本必須大於最近的 `v<x.y.z>` tag。
   發版後 production 的 `/api/health` 會回報 `version` 與 `sha`。
-- **守門**：`scripts/check-staging-workflow.sh`、`scripts/check-production-workflow.sh` 守兩支 workflow 的結構，`scripts/tests/*-test.sh` 以 mutation 證明守門有效，CI 的 `release-guards` job 會跑。
+- **守門**：`scripts/check-staging-workflow.sh`、`scripts/check-production-workflow.sh` 守兩支部署 workflow 的結構，`scripts/tests/*-test.sh` 以 mutation 證明守門有效，CI 的 `release-guards` job 會跑。
 
 ## Migration（T15）
 
@@ -62,7 +72,7 @@ migration 歸本 repo 管理，`migrations/` 的 0001～0096 是從舊入口（t
   - **例外（已於 trip-planner#1866 完成）**：ADR-0018 對 `trip_requests`、`requests`、`companion_request_actions`（及 `trip_note_ai_jobs`、`trip_note_ai_exclusions`、兩個 `request_id` 欄位）的 DROP 已由 0119 完成；gate 邏輯沒改，是以 `--write-baseline` 人工審查後把基準線推進到 0119 放行。
   - **例外（trip-planner#1899）**：0123 刪除已停用的每日住宿欄位 `trip_days.hotel_poi_id` 與飯店停車場關聯，同樣以 `--write-baseline` 人工審查後放行。
 - **fail closed**：目錄或基準線檔讀不到、沒有任何 migration，結束碼是 2（沒檢查），不是通過。
-- **部署順序**：stage 與 production 都是 閘門 → 測試 → `wrangler d1 migrations apply DB --remote` → `wrangler deploy`，
+- **部署順序**：stage 與 production 都是 閘門 → 測試（stage 在 tree 已由 PR 驗證時略過）→ `wrangler d1 migrations apply DB --remote` → `wrangler deploy`，
   migration 一定先於程式碼；migration 失敗不自動重試。細節見「發版與部署」。
 - 新增 migration：下一個編號（目前是 0124）、`NNNN_name.sql`、純加法。舊入口那邊尚未合併的 0097（#1458，只是資料更新）
   合併後，需要把它同步成本 repo 的 0097。

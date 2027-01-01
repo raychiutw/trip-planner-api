@@ -26,16 +26,30 @@ jobs:
     if: ${{ vars.DEPLOY_ENABLED == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # 合併後 master 的 tree 若與 PR 通過的 CI 測過的完全相同，就不再測一次；判斷不了時照常全跑
+      - name: 這個 tree 是否已由 PR 驗證
+        id: verified
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: sh scripts/verified-tree.sh
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
-          cache: npm
-      - run: npm ci
+          # 略過 npm ci 時不用 cache，否則會以同一個 key 存下空的 cache，害後面的 job 都重新下載
+          cache: ${{ steps.verified.outputs.verified != 'true' && 'npm' || '' }}
+      # 閘門一律執行（不需要 npm ci）；只有測試可以因為 tree 已驗證而略過
       - name: Migration 閘門
         run: node scripts/migration-gate.ts
+      - name: 安裝相依套件
+        if: steps.verified.outputs.verified != 'true'
+        run: npm ci
       - name: 測試
+        if: steps.verified.outputs.verified != 'true'
         run: npm test
 
   deploy:

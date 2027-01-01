@@ -14,39 +14,87 @@ jobs:
   ci:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # actions: read 供 verified-tree.sh 查 PR 的 CI；deploy-production.yml 的 test job 要給同樣的權限
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # 合併後 master 的 tree 若與 PR 通過的 CI 測過的完全相同，下面的步驟就略過；判斷不了時照常全跑
+      - name: 這個 tree 是否已由 PR 驗證
+        id: verified
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: sh scripts/verified-tree.sh
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.verified.outputs.verified != 'true'
         with:
           node-version: 26
           cache: npm
       - run: npm ci
+        if: steps.verified.outputs.verified != 'true'
       # 相依漏洞：high 以上直接擋 CI
       - run: npm audit --audit-level=high
+        if: steps.verified.outputs.verified != 'true'
       - run: npm run typecheck
+        if: steps.verified.outputs.verified != 'true'
       - run: npm run typecheck:split-core
+        if: steps.verified.outputs.verified != 'true'
       - run: npm test
+        if: steps.verified.outputs.verified != 'true'
+      # 給合併後的 master 比對用：PR 測的是試合併的結果，記下它的 tree（整個 run 成功才算數）
+      - name: 記下測過的 tree
+        id: tree
+        if: github.event_name == 'pull_request'
+        run: |
+          git rev-parse 'HEAD^{tree}' > "$RUNNER_TEMP/ci-tree.txt"
+          echo "sha=$(cat "$RUNNER_TEMP/ci-tree.txt")" >> "$GITHUB_OUTPUT"
+      - name: 上傳紀錄
+        if: github.event_name == 'pull_request'
+        # 沒有紀錄只會讓 master 照常跑完整驗證，不該擋 PR
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-tree-${{ steps.tree.outputs.sha }}
+          path: ${{ runner.temp }}/ci-tree.txt
+          retention-days: 7
+          overwrite: true
 
   # 發版流程的守門腳本與它們的 mutation 測試（見 README「發版與部署」）
   release-guards:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+      # 合併後 master 的 tree 若與 PR 通過的 CI 測過的完全相同，下面的步驟就略過；判斷不了時照常全跑
+      - name: 這個 tree 是否已由 PR 驗證
+        id: verified
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: sh scripts/verified-tree.sh
       # ruby 與 jq 是 ubuntu-latest 預裝的;守門以 Psych 解析 YAML 語法樹
-      - name: 守門腳本（stage 與 production workflow 的結構式不變式與必要項）
+      - name: 守門腳本（CI、stage 與 production workflow 的結構式不變式與必要項）
+        if: steps.verified.outputs.verified != 'true'
         run: |
+          sh scripts/check-ci-workflow.sh
           sh scripts/check-staging-workflow.sh
           sh scripts/check-production-workflow.sh
       - name: 腳本測試（含 mutation）
+        if: steps.verified.outputs.verified != 'true'
         run: |
           for t in scripts/tests/*-test.sh; do
             echo "== $t"
             bash "$t"
           done
       - name: production preflight 的環境設定檢查（對目前的 wrangler.toml）
+        if: steps.verified.outputs.verified != 'true'
         run: PREFLIGHT_ONLY=wrangler sh scripts/production-preflight.sh
 
   dependency-review:

@@ -145,17 +145,23 @@ permissions:/'
           echo hi >> "$GITHUB_STATE"'
 
   # 5. 步驟與 job 的 if 只有允許清單放行。只跑守門,確保是 if 規則本身擋下。
-  mutate_guard "關鍵步驟加 if: false" 's/^      - name: 測試$/&\
+  # 步驟原本就有 if 時先刪掉再加,否則會變成重複的 key、解析時由原本的值勝出。
+  drop_if='/^      - name: 測試$/,/^        run:/{/^        if:/d;}'
+  mutate_guard "關鍵步驟加 if: false" "$drop_if"'
+    s/^      - name: 測試$/&\
         if: false/'
-  mutate_guard '關鍵步驟加 if: 運算式 false' 's/^      - name: 測試$/&\
+  mutate_guard '關鍵步驟加 if: 運算式 false' "$drop_if"'
+    s/^      - name: 測試$/&\
         if: ${{ false }}/'
-  mutate_guard "關鍵步驟加 if: 任何條件" "s/^      - name: 測試\$/&\\
+  mutate_guard "關鍵步驟加 if: 任何條件" "$drop_if
+    s/^      - name: 測試\$/&\\
         if: github.event_name != 'x'/"
   mutate_guard "job 層加 if: false" 's/^    timeout-minutes: 15$/&\
     if: false/'
   mutate_guard "憑證步驟(migration／部署)加 if: false" 's/^      - name: 套用 migration$/&\
         if: false/'
-  mutate_reindented "關鍵步驟加 if: false" 's/^      - name: 測試$/&\
+  mutate_reindented "關鍵步驟加 if: false" "$drop_if"'
+    s/^      - name: 測試$/&\
         if: false/'
 
   # 6. 必要指令只認「實際會執行的指令」:行尾註解不算,引號內與 $#、${#x} 的 # 不是註解。

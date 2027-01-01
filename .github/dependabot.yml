@@ -8,13 +8,26 @@ updates:
     groups:
       minor-and-patch:
         update-types: [minor, patch]
+      # 群組預設只管版本更新；沒有這一組，安全更新會一個套件開一個 PR
+      security-minor-and-patch:
+        applies-to: security-updates
+        update-types: [minor, patch]
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
     groups:
+      # 相依會進第一個符合的群組，所以 codeql-action 排前面（含 major）。
       # codeql-action 的 init 與 analyze 必須同版本，拆成兩個 PR 會讓 CodeQL 失敗
       codeql-action:
         patterns:
           - "github/codeql-action*"
+      # 其他 Action 的小改版併成一個 PR；major 仍各自開
+      actions-minor-and-patch:
+        patterns: ["*"]
+        update-types: [minor, patch]
+      # 安全更新也要讓 codeql-action 的兩個步驟一起升（含 major）
+      codeql-action-security:
+        applies-to: security-updates
+        patterns: ["github/codeql-action*"]

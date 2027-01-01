@@ -76,6 +76,8 @@ mutate "CI 查詢沒限定 pull_request 事件" 's/&event=pull_request//g'
 mutate "不取合併 commit 的第二個 parent" 's/parents\[1\]\.sha/parents[0].sha/'
 mutate "CI 未通過時不再重跑(拿掉退路)" "s/needs\.check\.outputs\.tested != 'true'/false/"
 mutate "test 不呼叫 ci.yml" 's/uses: \.\/\.github\/workflows\/ci\.yml/uses: .\/.github\/workflows\/x.yml/'
+mutate "test 沒有給 ci.yml 需要的權限(整個部署會無法啟動)" '/^  test:/,/^  stage-health:/{/actions: read/d;}'
+mutate "test 給的權限比 ci.yml 需要的多" '/^  test:/,/^  stage-health:/s/actions: read/actions: write/'
 # 機密只在 migrate 與 deploy
 mutate "verify 也拿到 Cloudflare token" '/^  verify:/,/^  migrate:/s/^    steps:/    env:\
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}\

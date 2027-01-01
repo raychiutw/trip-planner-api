@@ -71,6 +71,10 @@ jobs:
   test:
     needs: [check]
     if: needs.check.outputs.tested != 'true'
+    # 被呼叫的 workflow 不能要求比呼叫端多的權限，所以要與 ci.yml 各 job 宣告的一致
+    permissions:
+      contents: read
+      actions: read
     uses: ./.github/workflows/ci.yml
 
   stage-health:

@@ -76,6 +76,19 @@ mutate "verify 的 job 層放 token" '/^  verify:/,/^  deploy:/s/^    steps:/   
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}\
     steps:/'
 mutate "migration 步驟沒有 token" '/name: 套用 migration/,/run: npx wrangler/{/CLOUDFLARE_API_TOKEN/d;}'
+# 略過重測:只有 verified-tree.sh 回報 true 才略過,migration 閘門不可略過
+mutate "判斷改成固定值" 's/run: sh scripts\/verified-tree\.sh/run: echo "verified=true" >> "$GITHUB_OUTPUT"/'
+mutate "判斷步驟改了 id(條件永遠讀到空值)" 's/id: verified$/id: other/'
+mutate "判斷步驟沒有 token" '/GH_TOKEN/d'
+mutate "略過條件反過來" "s/verified != 'true'/verified == 'true'/"
+mutate "測試永遠略過" "s/if: steps.verified.outputs.verified != 'true'/if: false/"
+mutate "測試沒有略過條件" "/if: steps.verified.outputs.verified != 'true'/d"
+mutate "migration 閘門也略過" "s/^      - name: Migration 閘門\$/&\\
+        if: steps.verified.outputs.verified != 'true'/"
+mutate "verify 多出別的步驟寫入 verified" 's/^      - name: 安裝相依套件$/      - run: echo "verified=true" >> "$GITHUB_OUTPUT"\
+&/'
+mutate "略過 npm ci 時仍存 npm cache(會存下空的 cache)" '/^  verify:/,/^  deploy:/s/^          cache: .*/          cache: npm/'
+mutate "verify 的權限放寬" 's/actions: read/actions: write/'
 # 共用結構式守門(scripts/workflow-guards.rb)的 mutation
 # 必要指令只認實際會執行的指令,且關鍵步驟不能被 if 跳過(#1396)。
 mutate "migration 只剩行尾註解" 's/^          npx wrangler d1 migrations apply DB --remote$/          true # npx wrangler d1 migrations apply DB --remote/'

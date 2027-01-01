@@ -1,3 +1,5 @@
 # 每行:理由<TAB>位置(job 或 job/步驟名稱)<TAB>完整 if 條件字串。不在這裡的 if 一律被 workflow-guards.rb 擋下。
 stage 部署開關:DEPLOY_ENABLED 為 true 才跑	verify	${{ vars.DEPLOY_ENABLED == 'true' }}
 stage 部署開關:DEPLOY_ENABLED 為 true 才跑	deploy	${{ vars.DEPLOY_ENABLED == 'true' }}
+tree 已由 PR 的完整 CI 驗證就不重測(verified-tree.sh 判斷不了時是 false)	verify/安裝相依套件	steps.verified.outputs.verified != 'true'
+tree 已由 PR 的完整 CI 驗證就不重測(verified-tree.sh 判斷不了時是 false)	verify/測試	steps.verified.outputs.verified != 'true'

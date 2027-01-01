@@ -72,6 +72,20 @@ if kind == "staging"
   err.("不可以用 paths 白名單") if push.key?("paths")
   err.("job 只能是 verify、deploy") unless jobs.keys == %w[verify deploy]
   %w[verify deploy].each { |j| err.("job #{j} 缺少 DEPLOY_ENABLED 開關") unless cond.(j).include?("vars.DEPLOY_ENABLED == 'true'") }
+  # 測試可以因為 tree 已由 PR 的 CI 驗證而略過;判斷只能來自 verified-tree.sh,migration 閘門一律執行
+  skip_if = "steps.verified.outputs.verified != 'true'"
+  vs = steps_of.("verify")
+  vi = vs.index { |s| s["id"] == "verified" }
+  err.("verify 要有 id 為 verified 的步驟,只執行 verified-tree.sh、帶 GH_TOKEN、沒有 if") unless vi && code.("verify", vi) == ["sh scripts/verified-tree.sh"] && vs[vi]["env"] == { "GH_TOKEN" => "${{ github.token }}" } && !vs[vi].key?("if")
+  vs.each_with_index do |s, i|
+    err.("verify 的 steps[#{i}] 不可以寫 GITHUB_OUTPUT(略過與否只由 verified-tree.sh 決定)") if code.("verify", i).any? { |l| l.include?("GITHUB_OUTPUT") }
+    skippable = (code.("verify", i) & ["npm ci", "npm test"]).any?
+    err.("verify 的 steps[#{i}] #{skippable ? "略過條件必須是 #{skip_if}" : "不可以有 if"}(目前:#{s["if"].inspect})") unless s["if"] == (skippable ? skip_if : nil)
+    err.("verify 的 verified 步驟要排在安裝與測試之前") if skippable && !(vi && vi < i)
+  end
+  node = vs.find { |s| s["uses"].to_s.start_with?("actions/setup-node@") }
+  err.("verify 的 setup-node 在略過 npm ci 時不可以用 cache(會存下空的 cache)") unless node&.dig("with", "cache") == "${{ #{skip_if} && 'npm' || '' }}"
+  err.("verify 的權限必須剛好是 contents: read 與 actions: read") unless jobs.dig("verify", "permissions") == { "contents" => "read", "actions" => "read" }
   err.("deploy 要等 verify") unless norm.(jobs.dig("deploy", "needs")) == ["verify"]
   jobs.each { |jn, j| err.("job #{jn} 不得用 environment production") if j["environment"].to_s == "production" }
   all_runs.each { |r| err.("stage 不得動 production:#{r.lines.grep(/--env production/).first}") if r =~ /--env\s+production/ || r =~ /-e\s+production/ }
@@ -115,6 +129,8 @@ else
   need.("check", /head_sha=\$head&event=pull_request&status=success/, "查 pull_request 事件的 ci.yml 成功 run")
   forbid_job.("check", /head_sha=\$SHA/, "用合併 commit 的 SHA 查 CI")
   err.("test 必須在 CI 未通過時才呼叫 ci.yml") unless jobs.dig("test", "uses") == "./.github/workflows/ci.yml" && cond.("test").include?("needs.check.outputs.tested != 'true'")
+  # ci.yml 的 job 宣告了 actions: read(ci-workflow-required.rb 守住);呼叫端給得比它少,整個部署會無法啟動
+  err.("test 的權限必須剛好是 contents: read 與 actions: read(與 ci.yml 一致)") unless jobs.dig("test", "permissions") == { "contents" => "read", "actions" => "read" }
   # stage
   need.("stage-health", /^sh scripts\/check-health\.sh "\$url"$/, "檢查 stage 的 health")
   need.("stage-health", /^body="\$\(curl -fsS "\$url"\)"$/, "取 stage 回應先存變數(curl 失敗要直接失敗)")

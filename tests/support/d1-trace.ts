@@ -2,10 +2,11 @@
  * D1 往返追蹤：包住測試用 D1，記錄每次 first/all/run/raw/batch 的 SQL、種類與「第幾波」。
  * 每次呼叫先睡 latencyMs（模擬網路往返），所以「回應回來時已完成的最大波數」＝關鍵路徑上的循序往返數；
  * 同一波 = 同時發出（Promise.all／同一個 batch）。回應之後才完成的呼叫（waitUntil）不計入關鍵路徑。
+ * slow 回傳數字＝多睡幾毫秒；回傳 promise＝等它完成才執行（要固定先後順序時用，不靠時間差）。
  */
 export interface TraceCall { op: string; sql: string; write: boolean; wave: number; endedAt: number }
 
-export function traceD1(real: D1Database, latencyMs = 25, slow?: (sql: string) => number) {
+export function traceD1(real: D1Database, latencyMs = 25, slow?: (sql: string) => number | Promise<void>) {
   const calls: TraceCall[] = [];
   let completedWave = 0;
   const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -14,7 +15,9 @@ export function traceD1(real: D1Database, latencyMs = 25, slow?: (sql: string) =
   async function record<T>(op: string, sql: string, write: boolean, fn: () => Promise<T>): Promise<T> {
     const call: TraceCall = { op, sql: sql.replace(/\s+/g, ' ').trim().slice(0, 90), write, wave: completedWave + 1, endedAt: 0 };
     calls.push(call);
-    await sleep(latencyMs + (slow?.(sql) ?? 0));
+    const extra = slow?.(sql) ?? 0;
+    await sleep(latencyMs + (typeof extra === 'number' ? extra : 0));
+    await extra;
     try { return await fn(); } finally { call.endedAt = performance.now(); completedWave = Math.max(completedWave, call.wave); }
   }
 

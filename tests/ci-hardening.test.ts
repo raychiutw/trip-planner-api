@@ -89,6 +89,21 @@ describe('相依更新與審查設定', () => {
     expect(d).toMatch(/package-ecosystem:\s*["']?github-actions["']?/);
   });
 
+  it('dependabot 把小改版併成一個 PR：npm 的版本更新與安全更新、Actions 也是', () => {
+    const [npm, actions] = read('.github/dependabot.yml').split(/^ {2}- package-ecosystem:.*$/m).slice(1);
+    const group = (block: string, name: string) =>
+      block.match(new RegExp(`^ {6}${name}:\\n((?: {8}.*\\n)+)`, 'm'))?.[1] ?? '';
+    expect(group(npm!, 'minor-and-patch')).toMatch(/update-types: \[minor, patch\]/);
+    expect(group(npm!, 'security-minor-and-patch')).toMatch(/applies-to: security-updates\n\s+update-types: \[minor, patch\]/);
+    expect(group(actions!, 'actions-minor-and-patch')).toMatch(/update-types: \[minor, patch\]/);
+    // 安全更新也要讓 codeql-action 的 init 與 analyze 一起升，所以這組不分改版幅度
+    expect(group(actions!, 'codeql-action-security')).toBe(
+      '        applies-to: security-updates\n        patterns: ["github/codeql-action*"]\n',
+    );
+    // 相依會進第一個符合的群組：codeql-action 要排在前面，init 與 analyze 的 major 才會一起升
+    expect(actions!.indexOf('codeql-action:')).toBeLessThan(actions!.indexOf('actions-minor-and-patch:'));
+  });
+
   it('CODEOWNERS 把所有路徑指派給擁有者', () => {
     expect(read('.github/CODEOWNERS')).toMatch(/^\*\s+@raychiutw\s*$/m);
   });

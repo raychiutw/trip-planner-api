@@ -80,7 +80,7 @@ describe('0112 tripline-mobile-uat 改名 tripline-mobile-beta', () => {
   });
 
   it('全新資料庫套完全部 migration：只有 beta、沒有 uat', () => {
-    d1 = createD1();
+    d1 = createD1({ through: Infinity });
     expect(client(UAT)).toBeUndefined();
     expect(JSON.parse(client(BETA)!.redirect_uris)).toEqual([BETA_CB]);
   });

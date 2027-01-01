@@ -24,7 +24,7 @@ describe('0124 清空明文 token', () => {
   });
 
   it('已雜湊（h1:）的列不刪：部署後重跑同一段 SQL 不會把新登入的人踢掉', () => {
-    d1 = createD1();
+    d1 = createD1({ through: Infinity });
     const ins = d1.raw.prepare("INSERT INTO oauth_models (name, id, payload, expires_at) VALUES (?, ?, '{}', 9e15)");
     ins.run('AccessToken', tokenId('new'));
     ins.run('RefreshToken', 'window-plain');

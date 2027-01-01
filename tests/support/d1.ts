@@ -1,24 +1,26 @@
 /**
- * 測試用 D1：node:sqlite（與 D1 同為 SQLite）套用 migrations/ 全部檔案（按編號）。
+ * 測試用 D1：node:sqlite（與 D1 同為 SQLite），內容等同套用 migrations/ 全部檔案（按編號）。
+ * 預設由快照還原，每次都是獨立的新資料庫；帶 through 時才逐一套用 migration（測 migration 本身用）。
  * 支援 prepare().bind().first()/all()/run() 與 batch()。
  * 取捨：同步執行，所以「併發」等同序列；真正的 D1 併發行為靠整合環境驗。
  */
 import { DatabaseSync } from 'node:sqlite';
-import * as fs from 'node:fs';
-import * as path from 'node:path';
+import { inject } from 'vitest';
+import { loadSnapshot, readMigrations } from './migrated-snapshot';
 
 type Row = Record<string, unknown>;
 
+/** 每個 worker（測試檔）只讀一次快照檔。 */
+let snapshot: Uint8Array | undefined;
+
 export function createD1(opts: { through?: number } = {}): { db: D1Database; raw: DatabaseSync; close: () => void; applyMigrationsAfter: (n: number) => void } {
   const raw = new DatabaseSync(':memory:');
-  const dir = path.join(__dirname, '../../migrations');
-  const files = fs.readdirSync(dir).filter((x) => /^\d{4}_.*\.sql$/.test(x)).sort();
-  const num = (f: string) => Number(f.slice(0, 4));
-  for (const f of files.filter((x) => opts.through === undefined || num(x) <= opts.through)) raw.exec(fs.readFileSync(path.join(dir, f), 'utf8'));
+  if (opts.through === undefined) raw.deserialize((snapshot ??= loadSnapshot(inject('migratedSnapshot'))));
+  else for (const m of readMigrations()) if (m.num <= opts.through) raw.exec(m.sql);
   /** 接著套用編號大於 n 的 migration（測試「套用當下資料庫裡已有資料」的情境）。 */
-  const applyMigrationsAfter = (n: number) => { for (const f of files.filter((x) => num(x) > n)) raw.exec(fs.readFileSync(path.join(dir, f), 'utf8')); };
+  const applyMigrationsAfter = (n: number) => { for (const m of readMigrations()) if (m.num > n) raw.exec(m.sql); };
   // 真實 D1 的 LIKE／GLOB pattern 上限是 50 bytes（超過報 `LIKE or GLOB pattern too complex`），node:sqlite 預設 50000，
-  // 不對齊的話測不出這類 500。migrations 內有較長的 pattern，所以套完 migrations 後才收緊。
+  // 不對齊的話測不出這類 500。migrations 內有較長的 pattern，所以套完 migrations 後才收緊；limits 屬於連線，快照不會帶著，還原後也要設。
   raw.limits.likePatternLength = 50;
   const prepare = (sql: string) => {
     let params: unknown[] = [];

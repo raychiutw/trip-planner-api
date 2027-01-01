@@ -1,6 +1,7 @@
 /**
  * 測試用 D1：node:sqlite（與 D1 同為 SQLite），內容等同套用 migrations/ 全部檔案（按編號）。
- * 預設由快照還原，每次都是獨立的新資料庫；帶 through 時才逐一套用 migration（測 migration 本身用）。
+ * 預設由快照還原，每次都是獨立的新資料庫；帶 through 時才逐一套用 migration。
+ * 專測 migration 的檔案要真的跑 migration 本身，套到最新時請傳 `through: Infinity`，不要省略。
  * 支援 prepare().bind().first()/all()/run() 與 batch()。
  * 取捨：同步執行，所以「併發」等同序列；真正的 D1 併發行為靠整合環境驗。
  */

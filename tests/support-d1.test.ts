@@ -23,11 +23,16 @@ afterEach(() => {
   while (opened.length) opened.pop()!();
 });
 
-/** 每張表的全部資料列；套用當下的時間兩邊必然不同，遮掉再比。 */
+/** 套用當下寫入的時間，兩邊必然不同，遮掉再比。 */
+const maskTime = (v: unknown) => (typeof v === 'string' ? v.replace(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/, '<時間>') : v);
+
+/** 每張表的全部資料列。 */
 function dump(raw: DatabaseSync) {
   const tables = raw.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name").all() as { name: string }[];
-  return Object.fromEntries(tables.map(({ name }) => [name, raw.prepare(`SELECT * FROM "${name}"`).all().map((row) =>
-    Object.fromEntries(Object.entries(row).map(([k, v]) => [k, typeof v === 'string' ? v.replace(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/, '<時間>') : v])))]));
+  return Object.fromEntries(tables.map(({ name }) => [
+    name,
+    raw.prepare(`SELECT * FROM "${name}"`).all().map((row) => Object.fromEntries(Object.entries(row).map(([k, v]) => [k, maskTime(v)]))),
+  ]));
 }
 
 /** 影響寫入與查詢語意的連線／檔案設定。 */
@@ -92,5 +97,11 @@ describe('快照不會過期', () => {
     const saved = saveSnapshot(path.join(dir, 'snapshot.sqlite'), readMigrations(dir));
     change();
     expect(tables(loadSnapshot(saved, readMigrations(dir)))).toEqual(expected);
+  });
+
+  it('migration 有錯時指出是哪個檔案', () => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'snapshot-'));
+    fs.writeFileSync(path.join(dir, '0001_bad.sql'), 'BROKEN;');
+    expect(() => saveSnapshot(path.join(dir, 'snapshot.sqlite'), readMigrations(dir))).toThrow(/0001_bad\.sql.*syntax error/);
   });
 });

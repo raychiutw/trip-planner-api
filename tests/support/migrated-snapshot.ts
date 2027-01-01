@@ -11,7 +11,7 @@ export type Migration = { num: number; name: string; sql: string };
 /** file：快照檔；fingerprint：建快照當下的 migrations 指紋。 */
 export type SavedSnapshot = { file: string; fingerprint: string };
 
-export const MIGRATIONS_DIR = path.join(__dirname, '../../migrations');
+const MIGRATIONS_DIR = path.join(__dirname, '../../migrations');
 
 /** 目錄內的 migrations，按編號排序。 */
 export function readMigrations(dir: string = MIGRATIONS_DIR): Migration[] {
@@ -19,10 +19,21 @@ export function readMigrations(dir: string = MIGRATIONS_DIR): Migration[] {
     .map((name) => ({ num: Number(name.slice(0, 4)), name, sql: fs.readFileSync(path.join(dir, name), 'utf8') }));
 }
 
-function build(migrations: Migration[]): Uint8Array {
+/** 依序套用；失敗時錯誤訊息帶檔名，否則 globalSetup 只會印出一句 SQL 錯誤。 */
+export function applyMigrations(raw: DatabaseSync, migrations: Migration[]): void {
+  for (const m of migrations) {
+    try {
+      raw.exec(m.sql);
+    } catch (e) {
+      throw new Error(`migration ${m.name} 套用失敗：${(e as Error).message}`, { cause: e });
+    }
+  }
+}
+
+function buildSnapshot(migrations: Migration[]): Uint8Array {
   const raw = new DatabaseSync(':memory:');
   try {
-    for (const m of migrations) raw.exec(m.sql);
+    applyMigrations(raw, migrations);
     return raw.serialize();
   } finally {
     raw.close();
@@ -35,7 +46,7 @@ function fingerprintOf(migrations: Migration[]): string {
 }
 
 export function saveSnapshot(file: string, migrations: Migration[] = readMigrations()): SavedSnapshot {
-  fs.writeFileSync(file, build(migrations));
+  fs.writeFileSync(file, buildSnapshot(migrations));
   return { file, fingerprint: fingerprintOf(migrations) };
 }
 
@@ -43,5 +54,5 @@ export function saveSnapshot(file: string, migrations: Migration[] = readMigrati
  * 讀回快照。migrations 在建快照之後變過（watch 模式不會重跑 globalSetup）就當場重建，不用過期的。
  */
 export function loadSnapshot(saved: SavedSnapshot, migrations: Migration[] = readMigrations()): Uint8Array {
-  return saved.fingerprint === fingerprintOf(migrations) ? fs.readFileSync(saved.file) : build(migrations);
+  return saved.fingerprint === fingerprintOf(migrations) ? fs.readFileSync(saved.file) : buildSnapshot(migrations);
 }

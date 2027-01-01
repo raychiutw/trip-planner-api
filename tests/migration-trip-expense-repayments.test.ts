@@ -17,7 +17,7 @@ describe('0116 還款', () => {
   });
 
   it('隨行程刪除；帳號刪除時建立者、修改者變成 NULL，資料列保留', () => {
-    d1 = createD1();
+    d1 = createD1({ through: Infinity });
     const raw = d1.raw;
     raw.prepare("INSERT INTO users (id, email) VALUES ('owner', 'o@example.com'), ('c', 'c@example.com')").run();
     raw.prepare("INSERT INTO trips (id, name, owner_user_id, title) VALUES ('t1', 't1', 'owner', 'T'), ('t2', 't2', 'owner', 'T')").run();

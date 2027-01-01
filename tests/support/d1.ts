@@ -6,7 +6,7 @@
  */
 import { DatabaseSync } from 'node:sqlite';
 import { inject } from 'vitest';
-import { loadSnapshot, readMigrations } from './migrated-snapshot';
+import { applyMigrations, loadSnapshot, readMigrations } from './migrated-snapshot';
 
 type Row = Record<string, unknown>;
 
@@ -15,10 +15,11 @@ let snapshot: Uint8Array | undefined;
 
 export function createD1(opts: { through?: number } = {}): { db: D1Database; raw: DatabaseSync; close: () => void; applyMigrationsAfter: (n: number) => void } {
   const raw = new DatabaseSync(':memory:');
-  if (opts.through === undefined) raw.deserialize((snapshot ??= loadSnapshot(inject('migratedSnapshot'))));
-  else for (const m of readMigrations()) if (m.num <= opts.through) raw.exec(m.sql);
+  const { through } = opts;
+  if (through === undefined) raw.deserialize((snapshot ??= loadSnapshot(inject('migratedSnapshot'))));
+  else applyMigrations(raw, readMigrations().filter((m) => m.num <= through));
   /** 接著套用編號大於 n 的 migration（測試「套用當下資料庫裡已有資料」的情境）。 */
-  const applyMigrationsAfter = (n: number) => { for (const m of readMigrations()) if (m.num > n) raw.exec(m.sql); };
+  const applyMigrationsAfter = (n: number) => applyMigrations(raw, readMigrations().filter((m) => m.num > n));
   // 真實 D1 的 LIKE／GLOB pattern 上限是 50 bytes（超過報 `LIKE or GLOB pattern too complex`），node:sqlite 預設 50000，
   // 不對齊的話測不出這類 500。migrations 內有較長的 pattern，所以套完 migrations 後才收緊；limits 屬於連線，快照不會帶著，還原後也要設。
   raw.limits.likePatternLength = 50;

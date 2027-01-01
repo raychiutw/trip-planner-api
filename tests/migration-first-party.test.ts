@@ -13,20 +13,20 @@ const clients = () => d1.raw.prepare('SELECT client_id, client_type, status, fir
 
 describe('0099 client_apps.first_party', () => {
   it('欄位存在、預設 0、不可為 NULL（新註冊的第三方 client 預設不是第一方）', () => {
-    d1 = createD1();
+    d1 = createD1({ through: Infinity });
     d1.raw.prepare("INSERT INTO client_apps (client_id, client_type, app_name, redirect_uris, allowed_scopes) VALUES ('third', 'public', 't', '[]', '[]')").run();
     expect((d1.raw.prepare("SELECT first_party FROM client_apps WHERE client_id = 'third'").get() as { first_party: number }).first_party).toBe(0);
     expect(() => d1.raw.prepare("UPDATE client_apps SET first_party = NULL WHERE client_id = 'third'").run()).toThrow();
   });
 
   it('只允許 0 或 1', () => {
-    d1 = createD1();
+    d1 = createD1({ through: Infinity });
     d1.raw.prepare("INSERT INTO client_apps (client_id, client_type, app_name, redirect_uris, allowed_scopes) VALUES ('third', 'public', 't', '[]', '[]')").run();
     expect(() => d1.raw.prepare("UPDATE client_apps SET first_party = 2 WHERE client_id = 'third'").run()).toThrow();
   });
 
   it('tripline-web 與三個行動端 client 是第一方、public、啟用', () => {
-    d1 = createD1();
+    d1 = createD1({ through: Infinity });
     const byId = new Map(clients().map((c) => [c.client_id, c]));
     for (const id of ['tripline-web', 'tripline-mobile', 'tripline-mobile-beta', 'tripline-mobile-dev']) {
       const c = byId.get(id);
@@ -37,7 +37,7 @@ describe('0099 client_apps.first_party', () => {
   });
 
   it('除了這四個之外沒有任何 client 被標成第一方（不會誤放行）', () => {
-    d1 = createD1();
+    d1 = createD1({ through: Infinity });
     const firstParty = clients().filter((c) => c.first_party === 1).map((c) => c.client_id).sort();
     expect(firstParty).toEqual(['tripline-mobile', 'tripline-mobile-beta', 'tripline-mobile-dev', 'tripline-web']);
   });
@@ -67,7 +67,7 @@ describe('同步自 web 的 0097／0098', () => {
     expect(new Set(uris).size).toBe(uris.length);
   });
   it('0098：oauth_models 有 user_id 的運算式索引', () => {
-    d1 = createD1();
+    d1 = createD1({ through: Infinity });
     const idx = d1.raw.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_oauth_models_user_id'").get();
     expect(idx).toBeDefined();
   });

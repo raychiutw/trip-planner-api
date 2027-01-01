@@ -11,7 +11,7 @@ const event = (userId: string, version: string, ev: string) =>
 
 describe('0101 ai_data_consent_events', () => {
   it('寫入後有遞增 id 與 UTC ISO created_at；event 只接受 accepted／withdrawn', () => {
-    d1 = createD1();
+    d1 = createD1({ through: Infinity });
     addUser('u1');
     event('u1', 'ai-data-v1', 'accepted');
     event('u1', 'ai-data-v1', 'withdrawn');
@@ -22,13 +22,13 @@ describe('0101 ai_data_consent_events', () => {
     expect(() => event('u1', 'ai-data-v1', 'revoked')).toThrow();
   });
   it('user_id、version 不可為 NULL；使用者不存在不可寫入', () => {
-    d1 = createD1();
+    d1 = createD1({ through: Infinity });
     expect(() => event('ghost', 'ai-data-v1', 'accepted')).toThrow();
     addUser('u2');
     expect(() => d1.raw.prepare("INSERT INTO ai_data_consent_events (user_id, version, event) VALUES ('u2', NULL, 'accepted')").run()).toThrow();
   });
   it('刪除使用者（帳號刪除）會連動清掉該人的事件，別人的不受影響', () => {
-    d1 = createD1();
+    d1 = createD1({ through: Infinity });
     addUser('u3'); addUser('u4');
     event('u3', 'ai-data-v1', 'accepted');
     event('u4', 'ai-data-v1', 'accepted');
@@ -36,7 +36,7 @@ describe('0101 ai_data_consent_events', () => {
     expect(d1.raw.prepare('SELECT user_id FROM ai_data_consent_events').all()).toEqual([{ user_id: 'u4' }]);
   });
   it('有 (user_id, id) 索引（查最新事件用）', () => {
-    d1 = createD1();
+    d1 = createD1({ through: Infinity });
     const idx = d1.raw.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'ai_data_consent_events'").all() as Array<{ name: string }>;
     expect(idx.map((i) => i.name)).toContain('idx_ai_data_consent_user_id');
   });

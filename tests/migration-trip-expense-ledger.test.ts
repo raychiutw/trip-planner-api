@@ -25,7 +25,7 @@ describe('0115 分帳成員與支出', () => {
   });
 
   it('隨行程刪除（ON DELETE CASCADE）；指向 users 的外鍵一律 ON DELETE SET NULL', () => {
-    d1 = createD1();
+    d1 = createD1({ through: Infinity });
     for (const table of ['trip_expense_members', 'trip_expenses']) {
       const list = fks(d1.raw, table);
       expect(list.find((f) => f.table === 'trips')?.on_delete, table).toBe('CASCADE');
@@ -36,7 +36,7 @@ describe('0115 分帳成員與支出', () => {
   });
 
   it('同一趟行程裡一個帳號最多對應一位分帳成員；沒有對應帳號的成員不受限', () => {
-    d1 = createD1();
+    d1 = createD1({ through: Infinity });
     const raw = d1.raw;
     raw.prepare("INSERT INTO users (id, email) VALUES ('u1', 'a@example.com')").run();
     raw.prepare("INSERT INTO trips (id, name, owner_user_id, title) VALUES ('t1', 't1', 'u1', 'T'), ('t2', 't2', 'u1', 'T')").run();
@@ -45,7 +45,7 @@ describe('0115 分帳成員與支出', () => {
   });
 
   it('帳號刪除時成員的對應與建立者、修改者變成 NULL，資料列保留', () => {
-    d1 = createD1();
+    d1 = createD1({ through: Infinity });
     const raw = d1.raw;
     raw.prepare("INSERT INTO users (id, email) VALUES ('owner', 'o@example.com'), ('c', 'c@example.com')").run();
     raw.prepare("INSERT INTO trips (id, name, owner_user_id, title) VALUES ('t1', 't1', 'owner', 'T')").run();

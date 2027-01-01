@@ -11,6 +11,12 @@ declare module 'vitest' {
 
 export default function setup(project: TestProject): () => void {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tripline-test-db-'));
-  project.provide('migratedSnapshot', saveSnapshot(path.join(dir, 'migrated.sqlite')));
-  return () => fs.rmSync(dir, { recursive: true, force: true });
+  const cleanup = () => fs.rmSync(dir, { recursive: true, force: true });
+  try {
+    project.provide('migratedSnapshot', saveSnapshot(path.join(dir, 'migrated.sqlite')));
+  } catch (e) {
+    cleanup(); // 拋錯時 vitest 拿不到 teardown
+    throw e;
+  }
+  return cleanup;
 }

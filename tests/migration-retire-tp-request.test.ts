@@ -77,7 +77,7 @@ describe('0110 停用 tripline-tp-request', () => {
   });
 
   it('全新資料庫（沒有 tp-request）套用也不出錯', () => {
-    d1 = createD1();
+    d1 = createD1({ through: Infinity });
     expect(d1.raw.prepare('SELECT COUNT(*) AS n FROM client_apps WHERE client_id = ?').get(TP)).toEqual({ n: 0 });
   });
 });

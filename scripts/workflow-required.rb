@@ -14,9 +14,9 @@ jobs = doc["jobs"] || {}
 
 # ---- 實際會執行的指令:直接讀 workflow-guards.rb --print-commands-json(每個 job 每一步的指令,語法樹對應、不經字串標記)
 require "json"
-require "open3"
-out, st = Open3.capture2e("ruby", File.join(__dir__, "workflow-guards.rb"), path, "--print-commands-json")
-abort "#{path}: --print-commands-json 失敗:#{out}" unless st.success?
+require_relative "fork-ruby"
+ok, out = fork_ruby(File.join(__dir__, "workflow-guards.rb"), path, "--print-commands-json")
+abort "#{path}: --print-commands-json 失敗:#{out}" unless ok
 eff = Hash.new { |h, k| h[k] = [] }
 JSON.parse(out)["jobs"].each do |jn, steps|
   steps.each { |st2| eff[[jn, st2["index"]]] = st2["commands"].to_s.lines.map(&:strip).reject(&:empty?) }

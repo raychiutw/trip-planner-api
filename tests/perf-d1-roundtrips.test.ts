@@ -16,6 +16,8 @@ let tr: ReturnType<typeof traceD1>;
 let slowBuckets = false;
 let slowRevoke = false;
 let slowIssue = false;
+/** 設定後，每個請求走到 consume 都先等它：人數到齊才一起放行。 */
+let meetAtConsume: (() => Promise<void>) | undefined;
 let env: Env;
 let key: DpopKey;
 let SIGN_KEY: string;
@@ -34,7 +36,9 @@ beforeEach(() => {
   slowBuckets = false;
   slowRevoke = false;
   slowIssue = false;
+  meetAtConsume = undefined;
   tr = traceD1(d1.db, 25, (sql) =>
+    meetAtConsume && /^UPDATE oauth_models SET payload = json_set\(payload, \?, \?\)/.test(sql) ? meetAtConsume() :
     (slowBuckets && /rate_limit_buckets/.test(sql)) || (slowRevoke && /DELETE FROM oauth_models\s+WHERE name IN/.test(sql)) ||
     (slowIssue && /INSERT INTO oauth_models[^;]+SELECT \?, \?, \?, \? FROM oauth_models/.test(sql)) ? 300 : 0);
   env = { DB: tr.db, ALLOWED_ORIGINS: '', PUBLIC_ORIGIN: ORIGIN, OAUTH_SIGNING_PRIVATE_KEY: SIGN_KEY } as Env;
@@ -56,6 +60,12 @@ async function run(label: string, send: (ctx: ExecutionContext) => Promise<Respo
   const total = tr.calls.length;
   table.push({ 請求: label, 循序往返: crit.roundTrips, 回應前查詢數: crit.queries, 其中寫入: crit.writes, 回應後才完成: total - crit.queries });
   return { res, crit, flush };
+}
+
+/** n 個呼叫都到了才放行。並發測試用它確保每個請求都在 token 被消耗「之前」讀過，不受機器快慢影響。 */
+function meeting(n: number) {
+  const { promise, resolve } = Promise.withResolvers<void>();
+  return () => { if (--n === 0) resolve(); return promise; };
 }
 
 async function authedGet(path: string, ctx: ExecutionContext) {
@@ -90,6 +100,7 @@ describe('安全語意不因併發／合批而改變', () => {
 
   it('沒綁金鑰的 refresh token 並發使用：只有一個成功，另一個 invalid_grant 並撤銷整個 family', async () => {
     unbindRefresh();
+    meetAtConsume = meeting(2);
     slowRevoke = true;
     const [a, b] = await Promise.all([sendRefresh(), sendRefresh()]);
     expect([a.status, b.status].sort()).toEqual([200, 400]);
@@ -102,6 +113,7 @@ describe('安全語意不因併發／合批而改變', () => {
 
   it('沒綁金鑰的 refresh token 並發使用、撤銷早於發行：兩邊都 invalid_grant，沒有任何 token 可用', async () => {
     unbindRefresh();
+    meetAtConsume = meeting(2);
     slowIssue = true;
     const responses = await Promise.all([sendRefresh(), sendRefresh()]);
     expect(responses.map((r) => r.status)).toEqual([400, 400]);

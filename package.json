@@ -11,13 +11,13 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@hono/zod-openapi": "^1.7.0",
+    "@hono/zod-openapi": "^1.8.0",
     "@modelcontextprotocol/server": "^2.6.0",
-    "hono": "^5.0.5",
+    "hono": "^5.0.8",
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "^5.20261223.1",
+    "@cloudflare/workers-types": "^5.20261229.1",
     "@modelcontextprotocol/client": "^2.6.0",
     "@types/node": "^26.6.12",
     "typescript": "^7.1.2",

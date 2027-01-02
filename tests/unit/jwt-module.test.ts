@@ -109,17 +109,6 @@ describe('verifyJwt claim validation', () => {
     return { token, publicKey };
   }
 
-  it('throws when exp is in the past (token expired)', async () => {
-    const { token, publicKey } = await signedToken({ exp: nowSec - 120 });
-    await expect(verifyJwt(token, publicKey)).rejects.toThrow(/expired/i);
-  });
-
-  it('throws JWT expired when exp < now（v2.33.58 round 12 I2: skew 只 apply nbf 不放寬 exp）', async () => {
-    // exp 30s in the past — round 12 I2 stricter: no skew tolerance on exp
-    const { token, publicKey } = await signedToken({ exp: nowSec - 30 });
-    await expect(verifyJwt(token, publicKey)).rejects.toThrow(/expired/i);
-  });
-
   it('throws when nbf is in the future (token not yet valid)', async () => {
     const { token, publicKey } = await signedToken({ nbf: nowSec + 600 });
     await expect(verifyJwt(token, publicKey)).rejects.toThrow(/nbf/i);

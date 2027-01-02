@@ -5,18 +5,19 @@ cd "$(dirname "$0")/../.."
 fail=0
 pass() { printf 'ok   %s\n' "$1"; }
 bad() { printf 'FAIL %s\n' "$1"; fail=1; }
-expect_ok() { name="$1"; shift; if "$@" >/dev/null 2>&1; then pass "$name"; else bad "$name(預期通過卻失敗)"; fi; }
-expect_fail() { name="$1"; shift; if "$@" >/dev/null 2>&1; then bad "$name(預期失敗卻通過)"; else pass "$name"; fi; }
 work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
 wf=".github/workflows/deploy-production.yml"
-check() { sh scripts/check-production-workflow.sh "$1"; }
-expect_ok "目前的 production workflow 通過" check "$wf"
+entry() { sh scripts/check-production-workflow.sh "$1"; }
 . scripts/tests/mutation-helper.sh
+expect_ok "目前的 production workflow 通過" entry "$wf"
+# 入口腳本本身:兩層各給一個只有那一層擋得下的違反,證明它真的兩層都跑、而且會回報失敗
+sed_mutation "入口:測試步驟容錯" 's/^      - name: 測試$/&\
+        continue-on-error: true/' "$wf" "$work/entry.yml" && expect_fail "入口擋下 workflow-guards.rb 的違反" entry "$work/entry.yml"
+sed_mutation "入口:加上 push 觸發" 's/^  workflow_dispatch:/  push:\
+  workflow_dispatch:/' "$wf" "$work/entry.yml" && expect_fail "入口擋下 workflow-required.rb 的違反" entry "$work/entry.yml"
 mutate() {
   name="$1"; script="$2"
   sed_mutation "mutation:$name" "$script" "$wf" "$work/m.yml" || return 0
-  # mutation 本身必須是合法 YAML,否則守門是因為「讀不懂」而紅,不是因為抓到那個違反
-  ruby -rpsych -e 'Psych.parse_stream(File.read(ARGV[0]))' "$work/m.yml" 2>/dev/null || { bad "mutation 產生不合法 YAML:$name"; return 0; }
   expect_fail "mutation:$name" check "$work/m.yml"
 }
 # 觸發
@@ -78,15 +79,9 @@ mutate "CI 未通過時不再重跑(拿掉退路)" "s/needs\.check\.outputs\.tes
 mutate "test 不呼叫 ci.yml" 's/uses: \.\/\.github\/workflows\/ci\.yml/uses: .\/.github\/workflows\/x.yml/'
 mutate "test 沒有給 ci.yml 需要的權限(整個部署會無法啟動)" '/^  test:/,/^  stage-health:/{/actions: read/d;}'
 mutate "test 給的權限比 ci.yml 需要的多" '/^  test:/,/^  stage-health:/s/actions: read/actions: write/'
-# 機密只在 migrate 與 deploy
-mutate "verify 也拿到 Cloudflare token" '/^  verify:/,/^  migrate:/s/^    steps:/    env:\
-      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}\
-    steps:/'
 # 並行與權限
-mutate "concurrency 會取消進行中的部署" 's/cancel-in-progress: false/cancel-in-progress: true/'
 mutate "production 與 stage 共用 concurrency 組" 's/group: deploy-production$/group: deploy-staging/'
 mutate "production concurrency 組依 ref 分(各 run 互不排隊)" 's/group: deploy-production$/group: deploy-production-${{ github.run_id }}/'
-mutate "拿掉 concurrency" '/^concurrency:/,/cancel-in-progress/d'
 mutate "權限放寬" 's/^permissions:$/permissions: write-all\
 x:/'
 # P1:所有 job 的 checkout 都不得指定 ref(一律 github.sha,Re-run 才會跑同一個 commit)
@@ -99,13 +94,8 @@ mutate "deploy 的 checkout 指定 ref" '/^  deploy:/,/^  post-check:/s/- uses: 
         with:\
           ref: v0.0.1/'
 # P2:不容錯
-mutate "job 加 continue-on-error" 's/^    timeout-minutes: 15/    timeout-minutes: 15\
-    continue-on-error: true/'
 mutate "migrate 加 continue-on-error" '/^  migrate:/,/^  deploy:/s/^    timeout-minutes: 10/    timeout-minutes: 10\
     continue-on-error: true/'
-mutate "step 加 continue-on-error" 's/^      - name: 測試/      - name: 測試\
-        continue-on-error: true/'
-mutate "測試吞掉失敗(|| true)" 's/run: npm test/run: npm test || true/'
 mutate "migration 吞掉失敗(|| :)" 's/--env production --remote$/--env production --remote || :/'
 mutate "部署吞掉失敗(|| true)" 's/--var GIT_SHA:"\$GITHUB_SHA"$/--var GIT_SHA:"$GITHUB_SHA" || true/'
 mutate "stage health 的 curl 吞掉失敗" 's/curl -fsS "\$url"/curl -s "$url" || true/'
@@ -133,13 +123,11 @@ mutate "stage-sha-check 只剩行尾註解" 's/^          bash scripts\/stage-sh
 mutate "migration 只剩行尾註解" 's/^          npx wrangler d1 migrations apply DB --env production --remote$/          true # npx wrangler d1 migrations apply DB --env production --remote/'
 mutate "stage-sha-check 步驟加 if: false" 's/^      - name: stage 跑的就是要部署的 commit$/&\
         if: false/'
-mutate "migration 步驟加 if: false" 's/^      - name: 套用 migration$/&\
-        if: false/'
 mutate "migrate job 的 if 改成 false" "s/^    if: .*needs.verify.result == 'success' }}\$/    if: false/"
 mutate "verify 的 if 少了 !cancelled()(test 略過時整條會綠色空跑)" "s/!cancelled() \&\& \(.*needs.stage-health.result\)/\1/"
 mutate "deploy 的 if 沒看 migrate 結果" "s/ \&\& needs.migrate.result == 'success'//"
 
-guard_only() { ruby scripts/workflow-guards.rb "$1" --group deploy-production --tolerated scripts/workflow-tolerated/production.tsv --allowed-if scripts/workflow-tolerated/production-if.tsv; }
 . scripts/tests/workflow-guard-mutations.sh
 workflow_guard_mutations
+run_queued_cases production
 exit "$fail"

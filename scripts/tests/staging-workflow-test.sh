@@ -5,21 +5,22 @@ cd "$(dirname "$0")/../.."
 fail=0
 pass() { printf 'ok   %s\n' "$1"; }
 bad() { printf 'FAIL %s\n' "$1"; fail=1; }
-expect_ok() { name="$1"; shift; if "$@" >/dev/null 2>&1; then pass "$name"; else bad "$name(預期通過卻失敗)"; fi; }
-expect_fail() { name="$1"; shift; if "$@" >/dev/null 2>&1; then bad "$name(預期失敗卻通過)"; else pass "$name"; fi; }
 work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
 wf=".github/workflows/deploy-staging.yml"
-check() { sh scripts/check-staging-workflow.sh "$1"; }
-expect_ok "目前的 stage workflow 通過" check "$wf"
+entry() { sh scripts/check-staging-workflow.sh "$1"; }
+. scripts/tests/mutation-helper.sh
+expect_ok "目前的 stage workflow 通過" entry "$wf"
+# 入口腳本本身:兩層各給一個只有那一層擋得下的違反,證明它真的兩層都跑、而且會回報失敗
+sed_mutation "入口:測試步驟容錯" 's/^      - name: 測試$/&\
+        continue-on-error: true/' "$wf" "$work/entry.yml" && expect_fail "入口擋下 workflow-guards.rb 的違反" entry "$work/entry.yml"
+sed_mutation "入口:加上 pull_request 觸發" 's/^on:/on:\
+  pull_request:/' "$wf" "$work/entry.yml" && expect_fail "入口擋下 workflow-required.rb 的違反" entry "$work/entry.yml"
 expect_fail "舊的 deploy.yml 已移除" test -e .github/workflows/deploy.yml
 
 # sed 型 mutation:改完必須真的有差異,而且守門要轉紅。
-. scripts/tests/mutation-helper.sh
 mutate() {
   name="$1"; script="$2"
   sed_mutation "mutation:$name" "$script" "$wf" "$work/m.yml" || return 0
-  # mutation 本身必須是合法 YAML,否則守門是因為「讀不懂」而紅,不是因為抓到那個違反
-  ruby -rpsych -e 'Psych.parse_stream(File.read(ARGV[0]))' "$work/m.yml" 2>/dev/null || { bad "mutation 產生不合法 YAML:$name"; return 0; }
   expect_fail "mutation:$name" check "$work/m.yml"
 }
 mutate "改成不在 master 觸發" 's/branches: \[master\]/branches: [develop]/'
@@ -97,7 +98,7 @@ mutate "migration 步驟加 if: false" 's/^      - name: 套用 migration$/&\
 mutate "部署步驟加 if: false" 's/^      - name: \(.*部署.*\)$/&\
         if: false/'
 
-guard_only() { ruby scripts/workflow-guards.rb "$1" --group deploy-staging --tolerated scripts/workflow-tolerated/staging.tsv --allowed-if scripts/workflow-tolerated/staging-if.tsv; }
 . scripts/tests/workflow-guard-mutations.sh
 workflow_guard_mutations
+run_queued_cases staging
 exit "$fail"

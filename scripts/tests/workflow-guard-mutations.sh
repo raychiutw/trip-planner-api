@@ -1,8 +1,8 @@
 #!/bin/sh
 # 共用結構式守門 scripts/workflow-guards.rb 的 mutation。結構來自 purrdr.ios 543036b4 的 workflow-guard-mutations.sh,
 # 錨點改成 stage／production 兩支 workflow 通用的(verify job 的 `- name: 測試` 與 `run: npm test`,憑證步驟的 `: "${CLOUDFLARE_API_TOKEN:?…`)。
-# 載入前要先有 mutate、expect_ok、expect_fail、bad、work、wf、check,載入 scripts/tests/mutation-helper.sh(sed_mutation),
-# 並定義 guard_only <檔案>(只跑 workflow-guards.rb,參數同 check 腳本)。
+# 載入前要先有 mutate、bad、work、wf,並載入 scripts/tests/mutation-helper.sh(sed_mutation、expect_ok、expect_fail)。
+# 案例的 check 是兩層守門都跑,guard_only 只跑 workflow-guards.rb;呼叫端最後要執行 run_queued_cases。
 
 # 先以 sed 改成 m.yml,再整份改成 4 格縮排(Psych 重新輸出),驗證守門不依賴縮排風格。
 reindent() { ruby -ryaml -e 'puts YAML.dump(YAML.safe_load(File.read(ARGV[0])), indentation: 4)' "$1" > "$2"; }
@@ -40,7 +40,7 @@ workflow_guard_mutations() {
         with: "x"/'
   mutate_guard "其他步驟的 with 是運算式字串" 's/^      - name: 測試$/&\
         with: ${{ fromJSON(vars.W) }}/'
-  ruby -ryaml -e 'doc = YAML.safe_load(File.read(ARGV[0])); doc["jobs"].each_value { |j| j["steps"].each { |s| s["with"] = "${{ fromJSON(vars.W) }}" if s["uses"].to_s.start_with?("actions/checkout") } }; puts YAML.dump(doc)' "$wf" > "$work/with-expr.yml"
+  ruby -ryaml -e 'doc = YAML.safe_load(File.read(ARGV[0])); doc["jobs"].each_value { |j| (j["steps"] || []).each { |s| s["with"] = "${{ fromJSON(vars.W) }}" if s["uses"].to_s.start_with?("actions/checkout") } }; puts YAML.dump(doc)' "$wf" > "$work/with-expr.yml"
   expect_fail "mutation(語法樹):checkout 的 with 是運算式字串(藏 ref)" guard_only "$work/with-expr.yml"
 
   # shell:步驟層與任何層級的 defaults.run.shell 只能是字面 bash

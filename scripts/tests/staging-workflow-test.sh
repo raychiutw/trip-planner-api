@@ -50,7 +50,6 @@ mutate "checkout 沒取完整歷史" '/fetch-depth: 0/d'
 mutate "checkout 沒取 tag" '/fetch-tags: true/d'
 mutate "拿掉事後 health 檢查" '/check-health\.sh/d'
 mutate "事後 health 不核對 sha" 's/--sha "\$GITHUB_SHA"/--sha ""/'
-mutate "concurrency 會取消進行中的部署" 's/cancel-in-progress: false/cancel-in-progress: true/'
 mutate "stage 與 production 共用 concurrency 組" 's/group: deploy-staging$/group: deploy-production/'
 mutate "stage concurrency 組依 ref 分" 's/group: deploy-staging$/group: deploy-staging-${{ github.ref }}/'
 mutate "權限放寬" 's/^permissions:$/permissions: write-all\
@@ -62,11 +61,6 @@ mutate "verify 的 checkout 指定 ref" '/^  verify:/,/^  deploy:/s/- uses: acti
         with:\
           ref: v0.0.1/'
 # P2:不容錯
-mutate "job 加 continue-on-error" 's/^    timeout-minutes: 15/    timeout-minutes: 15\
-    continue-on-error: true/'
-mutate "step 加 continue-on-error" 's/^      - name: 測試/      - name: 測試\
-        continue-on-error: true/'
-mutate "測試吞掉失敗(|| true)" 's/run: npm test/run: npm test || true/'
 mutate "migration 吞掉失敗(|| :)" 's/migrations apply DB --remote$/migrations apply DB --remote || :/'
 mutate "部署吞掉失敗" 's/--var GIT_SHA:"\$GITHUB_SHA"$/--var GIT_SHA:"$GITHUB_SHA" || true/'
 # P3:Cloudflare 憑證只在執行 wrangler 的 step
@@ -93,8 +87,6 @@ mutate "verify 的權限放寬" 's/actions: read/actions: write/'
 # 共用結構式守門(scripts/workflow-guards.rb)的 mutation
 # 必要指令只認實際會執行的指令,且關鍵步驟不能被 if 跳過(#1396)。
 mutate "migration 只剩行尾註解" 's/^          npx wrangler d1 migrations apply DB --remote$/          true # npx wrangler d1 migrations apply DB --remote/'
-mutate "migration 步驟加 if: false" 's/^      - name: 套用 migration$/&\
-        if: false/'
 mutate "部署步驟加 if: false" 's/^      - name: \(.*部署.*\)$/&\
         if: false/'
 

@@ -11,6 +11,7 @@ vi.mock('../src/lib/password', async (orig) => {
   return { ...m, verifyPassword: vi.fn(m.verifyPassword) };
 });
 
+import './support/fast-pbkdf2'; // 鎖定測試連續登入三百多次
 import { createApp } from '../src/app';
 import type { Env } from '../src/env';
 import { hashPassword, verifyPassword } from '../src/lib/password';

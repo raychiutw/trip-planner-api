@@ -3,7 +3,7 @@
 Tripline 的後端 **api** 專案（Cloudflare Worker + Hono）。拆分計畫見
 [trip-planner#1462](https://github.com/raychiutw/trip-planner/issues/1462) 與 ADR-0011。
 
-- 契約：由 zod schema 產出 OpenAPI，`GET /openapi.json`。
+- 契約：由 zod schema 產出 OpenAPI，`GET /openapi.json`。下游的取得與比對方式見 [docs/api-contract.md](docs/api-contract.md)。
 - 目前是骨架（T7）：只有 `GET /api/health`。其餘 handler 依 #1474～#1476 逐批改寫。
 - 基準測試：`tests/` 的案例從舊入口原樣搬來，同一份行為舊入口與新 api 都要通過。
 

@@ -3,6 +3,7 @@
  * 與「重設密碼」不同：這裡用「目前密碼」確認本人，成功後登出其他裝置、保留目前這個 grant。
  */
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
+import '../support/fast-pbkdf2';
 import { createTestDb, disposeMiniflare } from './setup';
 import { mockEnv } from './helpers';
 import { createApi, type Api } from './http';
